@@ -1,0 +1,70 @@
+package main
+
+import (
+	"log"
+
+	"github.com/gin-gonic/gin"
+
+	"bigo-backend-go/internal/handler"
+	"bigo-backend-go/internal/middleware"
+	"bigo-backend-go/internal/repository"
+	"bigo-backend-go/internal/service"
+)
+
+func main() {
+	// 初始化数据库连接 (请根据实际情况修改 DSN)
+	dsn := "root:123456@tcp(127.0.0.1:3306)/bigo?charset=utf8mb4&parseTime=True&loc=Local"
+	repository.InitDB(dsn)
+
+	// 初始化 AI 模块
+	if err := service.InitAiService(); err != nil {
+		log.Fatalf("Failed to init AI service: %v", err)
+	}
+
+	r := gin.Default()
+
+	// 注册跨域等基础中间件 (可选)
+	// r.Use(middleware.Cors())
+
+	// API 路由组
+	apiV1 := r.Group("/api/v1")
+	{
+		// 注册认证路由 (开放)
+		authHandler := handler.NewAuthHandler()
+		authHandler.RegisterRoutes(apiV1)
+
+		// 需要 Token 认证的路由组
+		protectedV1 := apiV1.Group("")
+		protectedV1.Use(middleware.JWTAuthMiddleware())
+		{
+			// 测试自身信息
+			protectedV1.GET("/auth/me", func(c *gin.Context) {
+				userID := c.GetInt64("userID")
+				c.JSON(200, gin.H{
+					"code":    200,
+					"message": "success",
+					"data": gin.H{
+						"userId": userID,
+					},
+				})
+			})
+
+			// 注册用户路由
+			userHandler := handler.NewUserHandler()
+			userHandler.RegisterRoutes(protectedV1)
+
+			// 注册 AI 路由
+			aiHandler := handler.NewAiHandler()
+			aiHandler.RegisterRoutes(protectedV1)
+
+			// 注册题库路由
+			bankHandler := handler.NewBankHandler()
+			bankHandler.RegisterRoutes(protectedV1)
+		}
+	}
+
+	log.Println("Starting server on :8080...")
+	if err := r.Run(":8080"); err != nil {
+		log.Fatalf("Server startup failed: %v", err)
+	}
+}

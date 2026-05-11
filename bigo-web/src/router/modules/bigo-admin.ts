@@ -1,0 +1,47 @@
+import { AppRouteRecord } from '@/types/router'
+
+export const bigoAdminRoutes: AppRouteRecord = {
+  path: '/admin',
+  name: 'BigoAdmin',
+  component: '/index/index',
+  meta: {
+    title: '管理端',
+    icon: 'ri:settings-3-line',
+    roles: ['R_ADMIN', 'R_SUPER']
+  },
+  children: [
+    {
+      path: 'dashboard',
+      name: 'AdminDashboard',
+      component: '/bigo/admin/dashboard',
+      meta: {
+        title: '管理概览',
+        icon: 'ri:dashboard-line',
+        keepAlive: true,
+        roles: ['R_ADMIN', 'R_SUPER']
+      }
+    },
+    {
+      path: 'banks',
+      name: 'AdminBanks',
+      component: '/bigo/admin/banks',
+      meta: {
+        title: '题库管理',
+        icon: 'ri:stack-line',
+        keepAlive: true,
+        roles: ['R_ADMIN', 'R_SUPER']
+      }
+    },
+    {
+      path: 'questions',
+      name: 'AdminQuestions',
+      component: '/bigo/admin/questions',
+      meta: {
+        title: '题目管理',
+        icon: 'ri:file-list-3-line',
+        keepAlive: true,
+        roles: ['R_ADMIN', 'R_SUPER']
+      }
+    }
+  ]
+}

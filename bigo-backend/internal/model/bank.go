@@ -1,0 +1,61 @@
+package model
+
+type BankStatusEnum string
+
+const (
+	BankStatusDraft     BankStatusEnum = "DRAFT"
+	BankStatusPublished BankStatusEnum = "PUBLISHED"
+	BankStatusClosed    BankStatusEnum = "CLOSED"
+)
+
+// QuestionBank 对应 question_bank 表
+type QuestionBank struct {
+	BaseEntity
+	ID           int64          `gorm:"primaryKey;autoIncrement" json:"id"`
+	OwnerUserID  int64          `gorm:"column:owner_user_id;not null;index" json:"ownerUserId"`
+	Name         string         `gorm:"column:name;type:varchar(128);not null" json:"name"`
+	Description  string         `gorm:"column:description;type:varchar(512)" json:"description"`
+	CoverURL     string         `gorm:"column:cover_url;type:varchar(255)" json:"coverUrl"`
+	Progress     int            `gorm:"column:progress;not null;default:0" json:"progress"`
+	StudiedCount int            `gorm:"column:studied_count;not null;default:0" json:"studiedCount"`
+	TotalCount   int            `gorm:"column:total_count;not null;default:0" json:"totalCount"`
+	Favorite     bool           `gorm:"column:favorite;not null;default:false" json:"favorite"`
+	NeedReview   bool           `gorm:"column:need_review;not null;default:false" json:"needReview"`
+	Status       BankStatusEnum `gorm:"column:status;type:varchar(32);not null" json:"status"`
+}
+
+func (QuestionBank) TableName() string {
+	return "question_bank"
+}
+
+// QuestionBankTag 对应 question_bank_tag 表
+type QuestionBankTag struct {
+	BaseEntity
+	ID      int64  `gorm:"primaryKey;autoIncrement" json:"id"`
+	BankID  int64  `gorm:"column:bank_id;not null;index" json:"bankId"`
+	TagName string `gorm:"column:tag_name;type:varchar(64);not null" json:"tagName"`
+}
+
+func (QuestionBankTag) TableName() string {
+	return "question_bank_tag"
+}
+
+// QuestionItem 对应 question_item 表
+type QuestionItem struct {
+	BaseEntity
+	ID                  int64   `gorm:"primaryKey;autoIncrement" json:"id"`
+	BankID              int64   `gorm:"column:bank_id;not null;index" json:"bankId"`
+	QuestionTitle       string  `gorm:"column:question_title;type:varchar(255);not null" json:"questionTitle"`
+	QuestionType        string  `gorm:"column:question_type;type:varchar(32);not null" json:"questionType"`
+	QuestionChapter     string  `gorm:"column:question_chapter;type:varchar(128)" json:"questionChapter"`
+	QuestionOptionsJSON string  `gorm:"column:question_options_json;type:text" json:"questionOptionsJson"`
+	QuestionAnalysis    string  `gorm:"column:question_analysis;type:text" json:"questionAnalysis"`
+	CorrectAnswer       string  `gorm:"column:correct_answer;type:varchar(512)" json:"correctAnswer"`
+	SortNo              int     `gorm:"column:sort_no;not null;default:0" json:"sortNo"`
+	Completed           bool    `gorm:"column:completed;not null;default:false" json:"completed"`
+	CorrectFlag         *bool   `gorm:"column:correct_flag" json:"correctFlag"`
+}
+
+func (QuestionItem) TableName() string {
+	return "question_item"
+}

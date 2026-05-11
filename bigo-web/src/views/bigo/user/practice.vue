@@ -1,0 +1,896 @@
+<template>
+  <div class="p-4">
+    <ElCard>
+      <template #header>
+        <div class="flex items-center justify-between gap-4">
+          <div class="truncate">
+            <div class="text-base font-semibold">{{ bankDetail?.name || `题库 #${bankId}` }}</div>
+            <div class="text-xs text-gray-500 mt-1">{{ modeLabel(practiceMode) }} · {{ modeDetailText }}</div>
+          </div>
+          <ElSpace>
+            <ElButton @click="openAnswerSheet">答题卡</ElButton>
+            <ElButton @click="openModeDialog">刷题模式</ElButton>
+            <ElButton type="danger" plain @click="resetPractice">从头再来</ElButton>
+          </ElSpace>
+        </div>
+      </template>
+
+      <ElAlert v-if="questions.length === 0" type="warning" :closable="false" title="当前模式下暂无可练习题目" />
+
+      <template v-else>
+        <div class="mb-4">
+          <div class="text-sm text-gray-600 mb-2">
+            第 {{ currentIndex + 1 }} / {{ questions.length }} 题 · 已完成 {{ practiceStats.answered }} 题
+          </div>
+          <ElProgress :percentage="Math.min(100, Math.round((practiceStats.answered / Math.max(1, practiceStats.total)) * 100))" />
+        </div>
+
+        <ElCard shadow="never" class="question-card">
+          <template #header>
+            <div class="flex items-center justify-between gap-3">
+              <ElTag>{{ questionTypeLabel(currentQuestion.type) }}</ElTag>
+              <ElTag effect="plain" type="info">{{ questionChapter(currentQuestion) }}</ElTag>
+            </div>
+          </template>
+
+          <div class="question-title">{{ currentQuestion.title }}</div>
+
+          <div v-if="isChoiceQuestion(currentQuestion.type)" class="option-list mt-4">
+            <div
+              v-for="(option, index) in normalizedOptions"
+              :key="index"
+              class="option-item"
+              :class="optionClass(option.label)"
+              @click="onChoiceOptionClick(option.label)"
+            >
+              <span class="label">{{ option.label }}</span>
+              <span class="text">{{ option.text }}</span>
+            </div>
+
+            <div v-if="isMultiChoice(currentQuestion.type)" class="mt-4">
+              <ElButton type="primary" :disabled="answering || questionAnswered" @click="submitMultiChoice">
+                提交多选答案
+              </ElButton>
+            </div>
+          </div>
+
+          <div v-if="isBlankQuestion(currentQuestion.type)" class="mt-4">
+            <ElInput
+              v-model.trim="blankAnswer"
+              placeholder="请输入填空答案"
+              :disabled="answering || questionAnswered"
+              @keyup.enter="submitBlankAnswer"
+            />
+            <ElButton
+              class="mt-3"
+              type="primary"
+              :disabled="answering || questionAnswered"
+              @click="submitBlankAnswer"
+            >
+              提交答案
+            </ElButton>
+          </div>
+
+          <div class="mt-4">
+            <ElCheckbox v-model="autoNextOnCorrect">答对自动下一题</ElCheckbox>
+          </div>
+
+          <div v-if="questionAnswered" class="answer-result mt-4">
+            <ElAlert
+              :type="answerCorrect ? 'success' : 'error'"
+              :title="answerCorrect ? '回答正确' : '回答错误'"
+              :closable="false"
+            />
+            <div class="result-item mt-3"><strong>正确答案：</strong>{{ answerText }}</div>
+            <div v-if="answerAnalysis" class="result-item mt-2"><strong>解析：</strong>{{ answerAnalysis }}</div>
+          </div>
+
+          <div class="mt-4 ai-box">
+            <div class="flex items-center justify-between">
+              <div class="font-semibold">AI 解析</div>
+              <ElButton link :loading="aiLoading" @click="generateAiExplain">{{ aiContent ? '重新生成' : '生成解析' }}</ElButton>
+            </div>
+            <ElAlert v-if="aiError" type="error" :closable="false" :title="aiError" class="mt-2" />
+            <div class="text-sm leading-6 mt-2">{{ aiContent || '点击“生成解析”获取 AI 讲解。' }}</div>
+          </div>
+        </ElCard>
+
+        <ElCard v-if="practiceStats.total > 0 && practiceStats.remaining === 0" class="mt-4" shadow="never">
+          <template #header>
+            <span>本轮完成</span>
+          </template>
+          <ElDescriptions :column="2" border>
+            <ElDescriptionsItem label="正确题数">{{ practiceStats.correct }}</ElDescriptionsItem>
+            <ElDescriptionsItem label="错误题数">{{ practiceStats.wrong }}</ElDescriptionsItem>
+            <ElDescriptionsItem label="正确率">{{ practiceStats.accuracy.toFixed(2) }}%</ElDescriptionsItem>
+            <ElDescriptionsItem label="得分">{{ practiceStats.score.toFixed(1) }}</ElDescriptionsItem>
+          </ElDescriptions>
+        </ElCard>
+      </template>
+    </ElCard>
+
+    <ElDialog v-model="modeDialogVisible" title="选择刷题模式" width="520px" destroy-on-close>
+      <ElForm label-width="110px">
+        <ElFormItem label="刷题模式">
+          <ElRadioGroup v-model="draftMode">
+            <ElRadio value="sequential">顺序刷题</ElRadio>
+            <ElRadio value="random">随机刷题</ElRadio>
+            <ElRadio value="chapter">按章节顺序</ElRadio>
+            <ElRadio value="type">按类型刷题</ElRadio>
+            <ElRadio value="wrong">错题本</ElRadio>
+          </ElRadioGroup>
+        </ElFormItem>
+        <ElFormItem v-if="draftMode === 'type'" label="题型">
+          <ElSelect v-model="draftType" placeholder="请选择题型">
+            <ElOption v-for="item in availableTypes" :key="item" :label="questionTypeLabel(item)" :value="item" />
+          </ElSelect>
+        </ElFormItem>
+        <ElFormItem v-if="draftMode === 'chapter'" label="章节">
+          <ElSelect v-model="draftChapter" clearable placeholder="不选则按全部章节顺序">
+            <ElOption v-for="item in availableChapters" :key="item" :label="item" :value="item" />
+          </ElSelect>
+        </ElFormItem>
+      </ElForm>
+      <template #footer>
+        <ElButton @click="modeDialogVisible = false">取消</ElButton>
+        <ElButton type="primary" @click="applyModeChange">应用模式</ElButton>
+      </template>
+    </ElDialog>
+
+    <ElDrawer v-model="answerSheetVisible" title="答题卡" size="560px">
+      <ElDescriptions :column="2" border>
+        <ElDescriptionsItem label="当前题">{{ currentIndex + 1 }} / {{ practiceStats.total }}</ElDescriptionsItem>
+        <ElDescriptionsItem label="剩余题数">{{ practiceStats.remaining }}</ElDescriptionsItem>
+        <ElDescriptionsItem label="正确题数">
+          <span class="text-green-600 font-semibold">{{ practiceStats.correct }}</span>
+        </ElDescriptionsItem>
+        <ElDescriptionsItem label="错误题数">
+          <span class="text-red-500 font-semibold">{{ practiceStats.wrong }}</span>
+        </ElDescriptionsItem>
+        <ElDescriptionsItem label="正确率">{{ practiceStats.accuracy.toFixed(2) }}%</ElDescriptionsItem>
+        <ElDescriptionsItem label="得分">{{ practiceStats.score.toFixed(1) }}</ElDescriptionsItem>
+      </ElDescriptions>
+
+      <div class="sheet-grid mt-4">
+        <div
+          v-for="(item, index) in questions"
+          :key="item.id || index"
+          class="sheet-item"
+          :class="sheetItemClass(item, index)"
+          @click="switchQuestion(index)"
+        >
+          {{ index + 1 }}
+        </div>
+      </div>
+
+      <template #footer>
+        <ElButton type="danger" plain @click="resetPractice">清空答题状态</ElButton>
+      </template>
+    </ElDrawer>
+  </div>
+</template>
+
+<script setup lang="ts">
+  import { fetchAiChat, fetchBankDetail, fetchResetPractice, fetchSubmitQuestion } from '@/api/bigo'
+  import { ElMessageBox } from 'element-plus'
+
+  defineOptions({ name: 'BigoUserPractice' })
+
+  type PracticeMode = 'sequential' | 'random' | 'chapter' | 'type' | 'wrong'
+
+  interface OptionItem {
+    label: string
+    text: string
+  }
+
+  const route = useRoute()
+  const bankId = computed(() => Number(route.params.bankId || 0))
+
+  const bankDetail = ref<Api.Bigo.BankDetail>()
+  const allQuestions = ref<Api.Bigo.QuestionItem[]>([])
+  const questions = ref<Api.Bigo.QuestionItem[]>([])
+  const allowCompletedPractice = ref(false)
+  const currentIndex = ref(0)
+  const randomSeed = Date.now()
+
+  const practiceMode = ref<PracticeMode>('sequential')
+  const typeFilter = ref<string>()
+  const chapterFilter = ref<string>()
+
+  const selectedOptions = ref<string[]>([])
+  const correctOptions = ref<string[]>([])
+  const blankAnswer = ref('')
+  const questionAnswered = ref(false)
+  const answerCorrect = ref(false)
+  const answerText = ref('')
+  const answerAnalysis = ref('')
+  const answering = ref(false)
+  const autoNextOnCorrect = ref(false)
+
+  const aiLoading = ref(false)
+  const aiContent = ref('')
+  const aiError = ref('')
+
+  const modeDialogVisible = ref(false)
+  const draftMode = ref<PracticeMode>('sequential')
+  const draftType = ref<string>()
+  const draftChapter = ref<string>()
+
+  const answerSheetVisible = ref(false)
+
+  const currentQuestion = computed<Api.Bigo.QuestionItem>(() => {
+    return questions.value[currentIndex.value] || ({} as Api.Bigo.QuestionItem)
+  })
+
+  const normalizedOptions = computed<OptionItem[]>(() => {
+    const question = currentQuestion.value
+    const rawOptions = (question.options || []).map((item) => String(item || '').trim()).filter(Boolean)
+
+    if (isJudgeQuestion(question.type) && rawOptions.length === 0) {
+      return [
+        { label: 'A', text: '正确' },
+        { label: 'B', text: '错误' }
+      ]
+    }
+
+    return rawOptions.map((text, index) => ({
+      label: optionLabel(index),
+      text
+    }))
+  })
+
+  const availableTypes = computed<string[]>(() => {
+    const set = new Set<string>()
+    allQuestions.value.forEach((item) => {
+      const normalized = normalizeQuestionType(item.type)
+      if (normalized) {
+        set.add(normalized)
+      }
+    })
+    return Array.from(set)
+  })
+
+  const availableChapters = computed<string[]>(() => {
+    const set = new Set<string>()
+    allQuestions.value.forEach((item) => {
+      set.add(questionChapter(item))
+    })
+    return Array.from(set)
+  })
+
+  const modeDetailText = computed(() => {
+    if (practiceMode.value === 'type' && typeFilter.value) {
+      return questionTypeLabel(typeFilter.value)
+    }
+    if (practiceMode.value === 'chapter' && chapterFilter.value) {
+      return chapterFilter.value
+    }
+    return ''
+  })
+
+  const practiceStats = computed(() => {
+    const total = questions.value.length
+    const correct = questions.value.filter((item) => item.correct === true).length
+    const wrong = questions.value.filter((item) => item.correct === false).length
+    const answered = correct + wrong
+    const remaining = Math.max(total - answered, 0)
+    const accuracy = answered > 0 ? (correct / answered) * 100 : 0
+    const score = total > 0 ? (correct / total) * 100 : 0
+
+    return {
+      total,
+      correct,
+      wrong,
+      answered,
+      remaining,
+      accuracy,
+      score
+    }
+  })
+
+  const normalizeMode = (value: unknown): PracticeMode => {
+    const mode = String(value || '').trim().toLowerCase()
+    if (['sequential', 'random', 'chapter', 'type', 'wrong'].includes(mode)) {
+      return mode as PracticeMode
+    }
+    if (mode === 'normal') {
+      return 'sequential'
+    }
+    return 'sequential'
+  }
+
+  const modeLabel = (mode: PracticeMode) => {
+    const map: Record<PracticeMode, string> = {
+      sequential: '顺序刷题',
+      random: '随机刷题',
+      chapter: '按章节顺序',
+      type: '按类型刷题',
+      wrong: '错题本'
+    }
+    return map[mode]
+  }
+
+  const questionTypeLabel = (type: string | undefined) => {
+    const normalized = normalizeQuestionType(type)
+    const map: Record<string, string> = {
+      single: '单选题',
+      multi: '多选题',
+      judge: '判断题',
+      blank: '填空题'
+    }
+    return map[normalized] || (type || '未知题型')
+  }
+
+  const normalizeQuestionType = (type: string | undefined) => {
+    const value = String(type || '').trim().toLowerCase()
+    if (!value) {
+      return 'single'
+    }
+    if (['single', 'single_choice', 'single-choice', 'radio'].includes(value)) {
+      return 'single'
+    }
+    if (['multi', 'multiple', 'multiple_choice', 'multiple-choice', 'checkbox'].includes(value)) {
+      return 'multi'
+    }
+    if (['judge', 'boolean', 'true_false', 'judgement'].includes(value)) {
+      return 'judge'
+    }
+    if (['blank', 'fill', 'fill_blank', 'fill-in-the-blank'].includes(value)) {
+      return 'blank'
+    }
+    return value
+  }
+
+  const isMultiChoice = (type: string | undefined) => normalizeQuestionType(type) === 'multi'
+  const isJudgeQuestion = (type: string | undefined) => normalizeQuestionType(type) === 'judge'
+  const isBlankQuestion = (type: string | undefined) => normalizeQuestionType(type) === 'blank'
+  const isChoiceQuestion = (type: string | undefined) => !isBlankQuestion(type)
+
+  const optionLabel = (index: number) => String.fromCharCode(65 + index)
+
+  const questionChapter = (question: Api.Bigo.QuestionItem) => {
+    const value = String(question.chapter || '').trim()
+    return value || '未分章'
+  }
+
+  const questionSortNo = (question: Api.Bigo.QuestionItem) => {
+    return Number(question.id || 0)
+  }
+
+  const parseOptionLabels = (value: string): string[] => {
+    return value
+      .split(/[，,、\s]+/)
+      .map((item) => item.trim().toUpperCase())
+      .filter((item) => /^[A-H]$/.test(item))
+  }
+
+  const joinOptionLabels = (labels: string[]) => labels.map((item) => item.trim().toUpperCase()).join(',')
+
+  const optionClass = (label: string) => {
+    if (questionAnswered.value) {
+      if (correctOptions.value.includes(label)) {
+        return 'is-correct'
+      }
+      if (selectedOptions.value.includes(label) && !correctOptions.value.includes(label)) {
+        return 'is-wrong'
+      }
+      return ''
+    }
+
+    if (selectedOptions.value.includes(label)) {
+      return 'is-selected'
+    }
+    return ''
+  }
+
+  const resetQuestionState = () => {
+    selectedOptions.value = []
+    correctOptions.value = []
+    blankAnswer.value = ''
+    questionAnswered.value = false
+    answerCorrect.value = false
+    answerText.value = ''
+    answerAnalysis.value = ''
+    aiContent.value = ''
+    aiError.value = ''
+  }
+
+  const resolveNextIndex = () => {
+    if (questions.value.length === 0) {
+      currentIndex.value = 0
+      return
+    }
+
+    if (!allowCompletedPractice.value) {
+      const index = questions.value.findIndex((item) => item.completed !== true)
+      if (index >= 0) {
+        currentIndex.value = index
+        return
+      }
+    }
+    currentIndex.value = 0
+  }
+
+  const arrangeQuestionsForMode = (source: Api.Bigo.QuestionItem[]) => {
+    const arranged = source.map((item) => ({ ...item }))
+
+    if (practiceMode.value === 'type' && typeFilter.value) {
+      const normalizedType = normalizeQuestionType(typeFilter.value)
+      return arranged.filter((item) => normalizeQuestionType(item.type) === normalizedType)
+    }
+
+    if (practiceMode.value === 'chapter' && chapterFilter.value) {
+      return arranged.filter((item) => questionChapter(item) === chapterFilter.value)
+    }
+
+    if (practiceMode.value === 'random') {
+      return arranged.sort((left, right) => {
+        const leftScore = Number(left.id || 0) ^ randomSeed
+        const rightScore = Number(right.id || 0) ^ randomSeed
+        if (leftScore !== rightScore) {
+          return leftScore - rightScore
+        }
+        return questionSortNo(left) - questionSortNo(right)
+      })
+    }
+
+    if (practiceMode.value === 'chapter') {
+      return arranged.sort((left, right) => {
+        const chapterCompare = questionChapter(left).localeCompare(questionChapter(right))
+        if (chapterCompare !== 0) {
+          return chapterCompare
+        }
+        return questionSortNo(left) - questionSortNo(right)
+      })
+    }
+
+    return arranged.sort((left, right) => questionSortNo(left) - questionSortNo(right))
+  }
+
+  const refreshQuestions = () => {
+    const sourceQuestions = allQuestions.value
+
+    if (practiceMode.value === 'wrong') {
+      allowCompletedPractice.value = true
+      questions.value = arrangeQuestionsForMode(sourceQuestions.filter((item) => item.correct === false))
+      resolveNextIndex()
+      return
+    }
+
+    const hasIncomplete = sourceQuestions.some((item) => item.completed !== true)
+
+    let base = sourceQuestions
+    allowCompletedPractice.value = false
+
+    if (!hasIncomplete) {
+      const wrongQuestions = sourceQuestions.filter((item) => item.correct === false)
+      if (wrongQuestions.length > 0) {
+        base = wrongQuestions
+        allowCompletedPractice.value = true
+      }
+    }
+
+    questions.value = arrangeQuestionsForMode(base)
+    resolveNextIndex()
+  }
+
+  const loadBankDetail = async () => {
+    if (!bankId.value) {
+      return
+    }
+
+    const detail = await fetchBankDetail(bankId.value)
+    bankDetail.value = detail
+    allQuestions.value = detail.questions || []
+    refreshQuestions()
+    resetQuestionState()
+  }
+
+  const updateLocalQuestionResult = (questionId: number, correct: boolean) => {
+    allQuestions.value = allQuestions.value.map((item) => {
+      if (item.id === questionId) {
+        return {
+          ...item,
+          completed: true,
+          correct
+        }
+      }
+      return item
+    })
+
+    questions.value = questions.value.map((item) => {
+      if (item.id === questionId) {
+        return {
+          ...item,
+          completed: true,
+          correct
+        }
+      }
+      return item
+    })
+  }
+
+  const buildCorrectAnswerText = (correctAnswer: string) => {
+    if (isBlankQuestion(currentQuestion.value.type)) {
+      return correctAnswer || '-'
+    }
+
+    const labels = parseOptionLabels(correctAnswer)
+    if (labels.length === 0) {
+      return correctAnswer || '-'
+    }
+
+    return labels
+      .map((label) => {
+        const index = label.charCodeAt(0) - 65
+        const optionText = normalizedOptions.value[index]?.text || ''
+        return optionText ? `${label}. ${optionText}` : label
+      })
+      .join('；')
+  }
+
+  const submitAnswer = async (payload: { selectedOption?: string; correct?: boolean }) => {
+    if (!bankId.value || !currentQuestion.value?.id || answering.value) {
+      return
+    }
+
+    answering.value = true
+    try {
+      const result = await fetchSubmitQuestion(bankId.value, currentQuestion.value.id, {
+        selectedOption: payload.selectedOption,
+        correct: payload.correct,
+        durationSeconds: 45
+      })
+
+      const correct = result.correct === true
+      const correctAnswer = String(result.correctAnswer || '').trim()
+      questionAnswered.value = true
+      answerCorrect.value = correct
+      answerText.value = buildCorrectAnswerText(correctAnswer)
+      answerAnalysis.value = String(currentQuestion.value.analysis || '').trim()
+
+      if (isBlankQuestion(currentQuestion.value.type)) {
+        correctOptions.value = []
+      } else {
+        correctOptions.value = parseOptionLabels(correctAnswer)
+      }
+
+      updateLocalQuestionResult(currentQuestion.value.id, correct)
+
+      if (autoNextOnCorrect.value && correct) {
+        window.setTimeout(() => {
+          goNextQuestion()
+        }, 400)
+      }
+    } finally {
+      answering.value = false
+    }
+  }
+
+  const onChoiceOptionClick = async (label: string) => {
+    if (!isChoiceQuestion(currentQuestion.value.type) || questionAnswered.value || answering.value) {
+      return
+    }
+
+    if (isMultiChoice(currentQuestion.value.type)) {
+      if (selectedOptions.value.includes(label)) {
+        selectedOptions.value = selectedOptions.value.filter((item) => item !== label)
+      } else {
+        selectedOptions.value = [...selectedOptions.value, label]
+      }
+      return
+    }
+
+    selectedOptions.value = [label]
+    await submitAnswer({ selectedOption: label })
+  }
+
+  const submitMultiChoice = async () => {
+    if (!isMultiChoice(currentQuestion.value.type) || questionAnswered.value || answering.value) {
+      return
+    }
+    if (selectedOptions.value.length === 0) {
+      ElMessage.warning('请先选择至少一个选项')
+      return
+    }
+
+    await submitAnswer({
+      selectedOption: joinOptionLabels(selectedOptions.value)
+    })
+  }
+
+  const submitBlankAnswer = async () => {
+    if (!isBlankQuestion(currentQuestion.value.type) || questionAnswered.value || answering.value) {
+      return
+    }
+    const value = blankAnswer.value.trim()
+    if (!value) {
+      ElMessage.warning('请先填写答案')
+      return
+    }
+
+    await submitAnswer({ selectedOption: value })
+  }
+
+  const goNextQuestion = () => {
+    if (questions.value.length === 0) {
+      return
+    }
+
+    if (currentIndex.value < questions.value.length - 1) {
+      currentIndex.value += 1
+      resetQuestionState()
+      return
+    }
+
+    refreshQuestions()
+    resetQuestionState()
+  }
+
+  const switchQuestion = (index: number) => {
+    currentIndex.value = index
+    resetQuestionState()
+    answerSheetVisible.value = false
+  }
+
+  const sheetItemClass = (item: Api.Bigo.QuestionItem, index: number) => {
+    if (index === currentIndex.value) {
+      return 'is-current'
+    }
+    if (item.correct === true) {
+      return 'is-correct'
+    }
+    if (item.correct === false) {
+      return 'is-wrong'
+    }
+    return 'is-default'
+  }
+
+  const resetPractice = async () => {
+    if (!bankId.value) {
+      return
+    }
+
+    await ElMessageBox.confirm('将清空当前题库作答状态，是否继续？', '从头再来', {
+      type: 'warning'
+    })
+
+    await fetchResetPractice(bankId.value)
+    await loadBankDetail()
+    answerSheetVisible.value = false
+  }
+
+  const buildAiPrompt = () => {
+    const title = currentQuestion.value.title || ''
+    const type = questionTypeLabel(currentQuestion.value.type)
+    const chapter = questionChapter(currentQuestion.value)
+    const options = normalizedOptions.value
+
+    const lines = [
+      '请对下面这道题进行简明解析，帮助考生快速复盘。',
+      `题型：${type}`,
+      `章节：${chapter}`,
+      `题目：${title}`
+    ]
+
+    if (options.length > 0) {
+      options.forEach((item) => {
+        lines.push(`${item.label}. ${item.text}`)
+      })
+    }
+
+    if (answerText.value) {
+      lines.push(`正确答案：${answerText.value}`)
+    }
+
+    if (answerAnalysis.value) {
+      lines.push(`已有解析：${answerAnalysis.value}`)
+    }
+
+    lines.push('请按“结论-推理步骤-易错点”输出。')
+    return lines.join('\n')
+  }
+
+  const generateAiExplain = async () => {
+    if (!bankId.value || !currentQuestion.value?.id) {
+      return
+    }
+
+    aiLoading.value = true
+    aiError.value = ''
+    try {
+      const result = await fetchAiChat({
+        message: buildAiPrompt(),
+        contextBankId: bankId.value
+      })
+      const content = String(result.content || result.insight?.content || '').trim()
+      aiContent.value = content || '暂无 AI 解析，请稍后重试。'
+    } catch (error: any) {
+      aiError.value = error?.message || '生成失败，请稍后重试'
+    } finally {
+      aiLoading.value = false
+    }
+  }
+
+  const openModeDialog = () => {
+    draftMode.value = practiceMode.value
+    draftType.value = typeFilter.value
+    draftChapter.value = chapterFilter.value
+    modeDialogVisible.value = true
+  }
+
+  const applyModeChange = () => {
+    if (draftMode.value === 'type' && !draftType.value && availableTypes.value.length > 0) {
+      draftType.value = availableTypes.value[0]
+    }
+
+    practiceMode.value = draftMode.value
+    typeFilter.value = draftMode.value === 'type' ? draftType.value : undefined
+    chapterFilter.value = draftMode.value === 'chapter' ? draftChapter.value : undefined
+
+    modeDialogVisible.value = false
+    refreshQuestions()
+    resetQuestionState()
+  }
+
+  const openAnswerSheet = () => {
+    answerSheetVisible.value = true
+  }
+
+  watch(
+    () => route.query,
+    (query) => {
+      const mode = normalizeMode(query.mode)
+      const type = String(query.type || '').trim()
+      const chapter = String(query.chapter || '').trim()
+
+      practiceMode.value = mode
+      typeFilter.value = type || undefined
+      chapterFilter.value = chapter || undefined
+
+      if (allQuestions.value.length > 0) {
+        refreshQuestions()
+        resetQuestionState()
+      }
+    },
+    { immediate: true }
+  )
+
+  watch(
+    () => route.params.bankId,
+    () => {
+      loadBankDetail()
+    },
+    { immediate: true }
+  )
+</script>
+
+<style scoped>
+  .question-card {
+    border-radius: 12px;
+  }
+
+  .question-title {
+    font-size: 18px;
+    font-weight: 700;
+    color: var(--art-gray-900);
+    line-height: 1.6;
+  }
+
+  .option-list {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .option-item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 14px;
+    border: 1px solid var(--art-border-color);
+    border-radius: 10px;
+    cursor: pointer;
+    transition: all 0.2s;
+  }
+
+  .option-item:hover {
+    border-color: var(--el-color-primary);
+  }
+
+  .option-item .label {
+    width: 28px;
+    height: 28px;
+    border-radius: 999px;
+    text-align: center;
+    line-height: 28px;
+    background: #f3f4f6;
+    color: #374151;
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+
+  .option-item.is-selected {
+    border-color: var(--el-color-primary);
+    background: #eff6ff;
+  }
+
+  .option-item.is-correct {
+    border-color: #16a34a;
+    background: #ecfdf3;
+  }
+
+  .option-item.is-correct .label {
+    background: #16a34a;
+    color: #fff;
+  }
+
+  .option-item.is-wrong {
+    border-color: #ef4444;
+    background: #fef2f2;
+  }
+
+  .option-item.is-wrong .label {
+    background: #ef4444;
+    color: #fff;
+  }
+
+  .answer-result {
+    padding: 12px;
+    border-radius: 10px;
+    background: #f8fafc;
+  }
+
+  .result-item {
+    font-size: 14px;
+    line-height: 1.7;
+  }
+
+  .ai-box {
+    border: 1px dashed var(--art-border-color);
+    border-radius: 10px;
+    padding: 12px;
+    background: #f8fbff;
+  }
+
+  .sheet-grid {
+    display: grid;
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .sheet-item {
+    height: 36px;
+    border-radius: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 700;
+    cursor: pointer;
+    border: 1px solid transparent;
+    background: #f3f4f6;
+    color: #4b5563;
+  }
+
+  .sheet-item.is-current {
+    border-color: var(--el-color-primary);
+    color: var(--el-color-primary);
+    background: #eef4ff;
+  }
+
+  .sheet-item.is-correct {
+    color: #15803d;
+    background: #e8f9ee;
+  }
+
+  .sheet-item.is-wrong {
+    color: #dc2626;
+    background: #feecec;
+  }
+
+  @media (max-width: 768px) {
+    .sheet-grid {
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+    }
+  }
+</style>

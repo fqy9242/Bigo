@@ -1,0 +1,155 @@
+import request from '@/utils/http'
+
+export function fetchHomeStats() {
+  return request.get<Api.Bigo.HomeStats>({
+    url: '/user/home/stats'
+  })
+}
+
+export function fetchProfile() {
+  return request.get<Api.Bigo.Profile>({
+    url: '/user/profile'
+  })
+}
+
+export function fetchStatsAnalysis() {
+  return request.get<Api.Bigo.StatsAnalysis>({
+    url: '/user/stats/analysis'
+  })
+}
+
+export function fetchBankList(filter: string = 'all') {
+  return request.get<Api.Bigo.BankItem[]>({
+    url: '/banks',
+    params: {
+      filter
+    }
+  })
+}
+
+export function fetchSubjectList() {
+  return request.get<any[]>({
+    url: '/banks/subjects'
+  })
+}
+
+export function fetchCreateSubject(payload: { name: string; description?: string }) {
+  return request.post<any>({
+    url: '/banks/subjects',
+    params: payload,
+    showSuccessMessage: true
+  })
+}
+
+export function fetchCreateCategory(payload: { subjectId: number; name: string; description?: string }) {
+  return request.post<any>({
+    url: '/banks/categories',
+    params: payload,
+    showSuccessMessage: true
+  })
+}
+
+export function fetchCreateBank(payload: {
+  name: string
+  subjectId: number
+  categoryId: number
+  description?: string
+  coverUrl?: string
+  tags?: string[]
+}) {
+  return request.post<Api.Bigo.BankItem>({
+    url: '/banks',
+    params: payload,
+    showSuccessMessage: true
+  })
+}
+
+export function fetchDeleteBank(bankId: number) {
+  return request.del<boolean>({
+    url: `/banks/${bankId}`,
+    showSuccessMessage: true
+  })
+}
+
+export function fetchBankDetail(bankId: number) {
+  return request.get<Api.Bigo.BankDetail>({
+    url: `/banks/${bankId}`
+  })
+}
+
+export function fetchPracticeOverview(bankId: number) {
+  return request.get<Api.Bigo.PracticeOverview>({
+    url: `/banks/${bankId}/practice`
+  })
+}
+
+export function fetchResetPractice(bankId: number) {
+  return request.post<boolean>({
+    url: `/banks/${bankId}/practice/reset`,
+    showSuccessMessage: true
+  })
+}
+
+export function fetchCreateQuestion(
+  bankId: number,
+  payload: {
+    title: string
+    type: string
+    options?: string[]
+    answer?: string
+    chapter?: string
+    analysis?: string
+  }
+) {
+  return request.post<Api.Bigo.QuestionItem>({
+    url: `/banks/${bankId}/questions`,
+    params: payload,
+    showSuccessMessage: true
+  })
+}
+
+export function fetchImportQuestions(bankId: number, file: File) {
+  const formData = new FormData()
+  formData.append('file', file)
+
+  return request.post<Api.Bigo.ImportResult>({
+    url: `/banks/${bankId}/questions/import`,
+    data: formData,
+    headers: {
+      'Content-Type': 'multipart/form-data'
+    },
+    showSuccessMessage: true
+  })
+}
+
+export function fetchSubmitQuestion(
+  bankId: number,
+  questionId: number,
+  payload: {
+    correct?: boolean
+    selectedOption?: string
+    durationSeconds?: number
+  }
+) {
+  return request.post<Api.Bigo.SubmitResult>({
+    url: `/banks/${bankId}/questions/${questionId}/submit`,
+    params: payload
+  })
+}
+
+export function fetchAiChat(payload: Api.Bigo.AiChatRequest) {
+  return request.post<Api.Bigo.AiChatResponse>({
+    url: '/ai/chat',
+    params: payload
+  })
+}
+
+export function fetchAiHistory(page: number = 1, limit: number = 20) {
+  return request.get<Api.Bigo.AiHistory>({
+    url: '/ai/chat/history',
+    params: {
+      page,
+      limit
+    }
+  })
+}

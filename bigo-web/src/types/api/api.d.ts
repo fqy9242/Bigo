@@ -1,0 +1,246 @@
+/**
+ * API 接口类型定义
+ */
+
+declare namespace Api {
+  namespace Common {
+    interface PaginationParams {
+      current: number
+      size: number
+      total: number
+    }
+
+    type CommonSearchParams = Pick<PaginationParams, 'current' | 'size'>
+
+    interface PaginatedResponse<T = any> {
+      records: T[]
+      current: number
+      size: number
+      total: number
+    }
+
+    type EnableStatus = '1' | '2'
+  }
+
+  namespace Auth {
+    interface LoginParams {
+      account?: string
+      userName?: string
+      password: string
+      loginType?: string
+    }
+
+    interface RegisterParams {
+      account: string
+      password: string
+      code: string
+    }
+
+    interface LoginUser {
+      id: number
+      account?: string
+      name: string
+      avatar?: string
+      roles?: string[]
+      permissions?: string[]
+    }
+
+    interface LoginResponse {
+      token: string
+      refreshToken?: string
+      user: LoginUser
+    }
+
+    interface UserInfo {
+      buttons: string[]
+      roles: string[]
+      userId: number
+      userName: string
+      email?: string
+      avatar?: string
+    }
+  }
+
+  namespace Bigo {
+    type QuestionType = 'single' | 'multi' | 'judge' | 'blank' | string
+
+    interface BankItem {
+      id: number
+      name: string
+      description?: string
+      coverUrl?: string
+      tags?: string[]
+      progress: number
+      studiedCount: number
+      totalCount: number
+      updatedAt?: string
+    }
+
+    interface QuestionItem {
+      id: number
+      title: string
+      type: QuestionType
+      chapter?: string
+      options?: string[]
+      analysis?: string
+      completed?: boolean
+      correct?: boolean
+    }
+
+    interface BankDetail {
+      id: number
+      name: string
+      description?: string
+      progress: number
+      studiedCount: number
+      totalCount: number
+      tags?: string[]
+      questions: QuestionItem[]
+    }
+
+    interface PracticeOverview {
+      bankId: number
+      bankName: string
+      progress: number
+      studiedCount: number
+      totalCount: number
+      remainingCount: number
+      nextQuestion?: QuestionItem
+    }
+
+    interface SubmitResult {
+      questionId: number
+      completed: boolean
+      correct: boolean
+      selectedOption?: string
+      correctAnswer?: string
+      bankProgress: number
+      bankStudiedCount: number
+      bankTotalCount: number
+      questionsToday?: number
+      defeatRate?: number
+      userAccuracyRate?: number
+      userTotalQuestions?: number
+    }
+
+    interface ImportResult {
+      detectedCount: number
+      importedCount: number
+      failedCount: number
+      failureReasons?: string[]
+    }
+
+    interface HomeStats {
+      defeatRate: number
+      questionsToday: number
+      studyHoursToday: number
+      recentBank?: {
+        id: number
+        name: string
+        progress: number
+      }
+    }
+
+    interface Profile {
+      userId: number
+      name: string
+      avatarUrl?: string
+      level?: number
+      studyDays?: number
+      points?: number
+      title?: string
+      totalQuestions?: number
+      accuracyRate?: number
+      weeklyGrowth?: number
+      badges?: Array<{ name: string; icon?: string; obtainedAt?: string }>
+    }
+
+    interface StatsAnalysis {
+      totalQuestions: number
+      weeklyIncreasePercent: number
+      accuracyRate: number
+      totalHours: number
+      focusLevel: string
+      radarChart?: Array<{ name: string; value: number }>
+      analysisTags?: Array<{ name: string; value?: string }>
+      aiRecommendation?: { title?: string; content?: string }
+    }
+
+    interface AiChatRequest {
+      message: string
+      imageUrl?: string
+      contextBankId?: number
+      sessionId?: number
+    }
+
+    interface AiChatResponse {
+      messageId: string
+      sessionId: number
+      content: string
+      insight?: {
+        title?: string
+        content?: string
+        tags?: string[]
+      }
+      suggestedQuestions?: string[]
+    }
+
+    interface AiHistoryItem {
+      role: string
+      content: string
+      createdAt: string
+    }
+
+    interface AiHistory {
+      list: AiHistoryItem[]
+      page: number
+      limit: number
+      total: number
+    }
+  }
+
+  namespace SystemManage {
+    type UserList = Api.Common.PaginatedResponse<UserListItem>
+
+    interface UserListItem {
+      id: number
+      avatar: string
+      status: string
+      userName: string
+      userGender: string
+      nickName: string
+      userPhone: string
+      userEmail: string
+      userRoles: string[]
+      createBy: string
+      createTime: string
+      updateBy: string
+      updateTime: string
+    }
+
+    type UserSearchParams = Partial<
+      Pick<UserListItem, 'id' | 'userName' | 'userGender' | 'userPhone' | 'userEmail' | 'status'> &
+        Api.Common.CommonSearchParams
+    >
+
+    type RoleList = Api.Common.PaginatedResponse<RoleListItem>
+
+    interface RoleListItem {
+      roleId: number
+      roleName: string
+      roleCode: string
+      description: string
+      enabled: boolean
+      createTime: string
+    }
+
+    type RoleSearchParams = Partial<
+      Pick<RoleListItem, 'roleId' | 'roleName' | 'roleCode' | 'description' | 'enabled'> &
+        Api.Common.CommonSearchParams & {
+          startTime: string | null
+          endTime: string | null
+        }
+    >
+  }
+}
+

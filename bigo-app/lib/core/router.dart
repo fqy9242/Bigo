@@ -1,0 +1,82 @@
+import 'package:go_router/go_router.dart';
+import '../screens/splash_screen.dart';
+import '../screens/login_screen.dart';
+import '../screens/register_screen.dart';
+import '../screens/main_scaffold.dart';
+import '../screens/home_screen.dart';
+import '../screens/banks_screen.dart';
+import '../screens/ai_screen.dart';
+import '../screens/stats_screen.dart';
+import '../screens/profile_screen.dart';
+import '../screens/bank_detail_screen.dart';
+import '../screens/practice_screen.dart';
+
+final GoRouter appRouter = GoRouter(
+  initialLocation: '/splash',
+  routes: [
+    GoRoute(
+      path: '/splash',
+      builder: (context, state) => const SplashScreen(),
+    ),
+    GoRoute(
+      path: '/login',
+      builder: (context, state) => const LoginScreen(),
+    ),
+    GoRoute(
+      path: '/register',
+      builder: (context, state) => const RegisterScreen(),
+    ),
+    GoRoute(
+      path: '/bank_detail/:id',
+      builder: (context, state) {
+        final id = state.pathParameters['id']!;
+        return BankDetailScreen(id: id);
+      },
+    ),
+    GoRoute(
+      path: '/practice/:id',
+      builder: (context, state) {
+        final id = state.pathParameters['id']!;
+        final mode = state.uri.queryParameters['mode'] ?? 'normal';
+        final type = state.uri.queryParameters['type'];
+        final chapter = state.uri.queryParameters['chapter'];
+        return PracticeScreen(
+          bankId: id,
+          mode: mode,
+          type: type,
+          chapter: chapter,
+        );
+      },
+    ),
+    ShellRoute(
+      builder: (context, state, child) {
+        return MainScaffold(child: child);
+      },
+      routes: [
+        GoRoute(
+          path: '/home',
+          builder: (context, state) => const HomeScreen(),
+        ),
+        GoRoute(
+          path: '/banks',
+          builder: (context, state) => const BanksScreen(),
+        ),
+        GoRoute(
+          path: '/ai',
+          builder: (context, state) => const AiScreen(),
+        ),
+        GoRoute(
+          path: '/stats',
+          builder: (context, state) => const StatsScreen(),
+        ),
+        GoRoute(
+          path: '/profile',
+          builder: (context, state) => const ProfileScreen(),
+        ),
+      ],
+    ),
+  ],
+);
+
+
+

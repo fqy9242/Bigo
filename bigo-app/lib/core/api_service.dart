@@ -1,0 +1,388 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+
+import 'session_store.dart';
+
+class ApiException implements Exception {
+  ApiException(this.message);
+
+  final String message;
+
+  @override
+  String toString() {
+    return message;
+  }
+}
+
+class ApiService {
+  ApiService._();
+
+  static final ApiService instance = ApiService._();
+
+  static String get _baseUrl {
+    const String envUrl = String.fromEnvironment(
+      'API_BASE_URL',
+      defaultValue: '',
+    );
+    if (envUrl.isNotEmpty) {
+      return envUrl;
+    }
+    if (kIsWeb) {
+      return 'http://127.0.0.1:8080/api/v1';
+    }
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      return 'http://10.0.2.2:8080/api/v1';
+    }
+    return 'http://127.0.0.1:8080/api/v1';
+  }
+
+  final http.Client _client = http.Client();
+
+  Future<Map<String, dynamic>> login({
+    required String account,
+    required String password,
+  }) async {
+    final Map<String, dynamic> data = await _requestMap(
+      method: 'POST',
+      path: '/auth/login',
+      body: <String, dynamic>{
+        'account': account,
+        'password': password,
+        'login_type': 'password',
+      },
+      withAuth: false,
+    );
+
+    final dynamic user = data['user'];
+    if (user is Map<String, dynamic>) {
+      SessionStore.instance.updateSession(
+        token: (data['token'] ?? '').toString(),
+        userId: _parseInt(user['id']),
+      );
+    }
+    return data;
+  }
+
+
+  Future<Map<String, dynamic>> register({
+    required String account,
+    required String password,
+    required String code,
+  }) async {
+    final Map<String, dynamic> data = await _requestMap(
+      method: 'POST',
+      path: '/auth/register',
+      body: <String, dynamic>{
+        'account': account,
+        'password': password,
+        'code': code,
+      },
+      withAuth: false,
+    );
+
+    final dynamic user = data['user'];
+    if (user is Map<String, dynamic>) {
+      SessionStore.instance.updateSession(
+        token: (data['token'] ?? '').toString(),
+        userId: _parseInt(user['id']),
+      );
+    }
+    return data;
+  }
+  Future<Map<String, dynamic>> getHomeStats() {
+    return _requestMap(method: 'GET', path: '/user/home/stats');
+  }
+
+  Future<Map<String, dynamic>> getProfile() {
+    return _requestMap(method: 'GET', path: '/user/profile');
+  }
+
+  Future<Map<String, dynamic>> getStatsAnalysis() {
+    return _requestMap(method: 'GET', path: '/user/stats/analysis');
+  }
+
+  Future<List<dynamic>> getBanks({String filter = 'all'}) async {
+    final dynamic data = await _request(
+      method: 'GET',
+      path: '/banks?filter=$filter',
+    );
+    if (data is List<dynamic>) {
+      return data;
+    }
+    return <dynamic>[];
+  }
+
+  Future<Map<String, dynamic>> createBank({
+    required String name,
+    required String description,
+    required List<String> tags,
+  }) {
+    return _requestMap(
+      method: 'POST',
+      path: '/banks',
+      body: <String, dynamic>{
+        'name': name,
+        'description': description,
+        'tags': tags,
+      },
+    );
+  }
+
+
+  Future<void> deleteBank(String bankId) async {
+    await _request(
+      method: 'DELETE',
+      path: '/banks/$bankId',
+    );
+  }
+  Future<Map<String, dynamic>> getBankDetail(String bankId) {
+    return _requestMap(method: 'GET', path: '/banks/$bankId');
+  }
+
+  Future<Map<String, dynamic>> getPracticeOverview(String bankId) {
+    return _requestMap(method: 'GET', path: '/banks/$bankId/practice');
+  }
+
+  Future<void> resetPractice(String bankId) async {
+    await _request(
+      method: 'POST',
+      path: '/banks/$bankId/practice/reset',
+    );
+  }
+
+  Future<Map<String, dynamic>> createQuestion({
+    required String bankId,
+    required String title,
+    required String type,
+    List<String>? options,
+    String? answer,
+    String? chapter,
+    String? analysis,
+  }) {
+    return _requestMap(
+      method: 'POST',
+      path: '/banks/$bankId/questions',
+      body: <String, dynamic>{
+        'title': title,
+        'type': type,
+        'options': options,
+        'answer': answer,
+        'chapter': chapter,
+        'analysis': analysis,
+      }..removeWhere((String key, dynamic value) {
+          if (value == null) {
+            return true;
+          }
+          if (value is String && value.trim().isEmpty) {
+            return true;
+          }
+          if (value is List && value.isEmpty) {
+            return true;
+          }
+          return false;
+        }),
+    );
+  }
+
+
+  Future<Map<String, dynamic>> importQuestionsByDocument({
+    required String bankId,
+    required List<int> fileBytes,
+    required String fileName,
+  }) async {
+    if (fileBytes.isEmpty) {
+      throw ApiException('上传文件为空');
+    }
+    final Uri uri = Uri.parse('$_baseUrl/banks/$bankId/questions/import');
+    final SessionStore sessionStore = SessionStore.instance;
+
+    final http.MultipartRequest request = http.MultipartRequest('POST', uri);
+    if (sessionStore.userId != null) {
+      request.headers['X-USER-ID'] = sessionStore.userId.toString();
+    }
+    if (sessionStore.token?.isNotEmpty == true) {
+      request.headers['Authorization'] = 'Bearer ${sessionStore.token}';
+    }
+    request.files.add(
+      http.MultipartFile.fromBytes(
+        'file',
+        fileBytes,
+        filename: fileName,
+      ),
+    );
+
+    http.Response response;
+    try {
+      final http.StreamedResponse streamed = await request.send();
+      response = await http.Response.fromStream(streamed);
+    } catch (exception) {
+      throw ApiException('网络请求失败: $exception');
+    }
+
+    if (response.body.isEmpty) {
+      throw ApiException('服务端返回空响应');
+    }
+
+    final dynamic decoded = jsonDecode(response.body);
+    if (decoded is! Map<String, dynamic>) {
+      throw ApiException('响应格式错误');
+    }
+
+    final int code = _parseInt(decoded['code']);
+    final String message = (decoded['message'] ?? '请求失败').toString();
+    if (code != 200) {
+      throw ApiException(message);
+    }
+
+    final dynamic data = decoded['data'];
+    if (data is Map<String, dynamic>) {
+      return data;
+    }
+    if (data is Map) {
+      return Map<String, dynamic>.from(data);
+    }
+    throw ApiException('响应数据格式错误');
+  }
+  Future<Map<String, dynamic>> submitQuestion({
+    required String bankId,
+    required String questionId,
+    bool? correct,
+    String? selectedOption,
+    int durationSeconds = 45,
+  }) {
+    final String normalizedOption = (selectedOption ?? '').trim();
+    if (correct == null && normalizedOption.isEmpty) {
+      throw ApiException('请提交作答选项或自评结果');
+    }
+    return _requestMap(
+      method: 'POST',
+      path: '/banks/$bankId/questions/$questionId/submit',
+      body: <String, dynamic>{
+        'correct': correct,
+        'selected_option': normalizedOption.isEmpty ? null : normalizedOption,
+        'duration_seconds': durationSeconds,
+      }..removeWhere((String key, dynamic value) => value == null),
+    );
+  }
+
+  Future<Map<String, dynamic>> chat({
+    required String message,
+    String? imageUrl,
+    int? contextBankId,
+    int? sessionId,
+  }) {
+    return _requestMap(
+      method: 'POST',
+      path: '/ai/chat',
+      body: <String, dynamic>{
+        'message': message,
+        'image_url': imageUrl,
+        'context_bank_id': contextBankId,
+        'session_id': sessionId,
+      }..removeWhere((String key, dynamic value) => value == null),
+    );
+  }
+
+  Future<Map<String, dynamic>> chatHistory({int page = 1, int limit = 50}) {
+    return _requestMap(
+      method: 'GET',
+      path: '/ai/chat/history?page=$page&limit=$limit',
+    );
+  }
+
+  Future<Map<String, dynamic>> _requestMap({
+    required String method,
+    required String path,
+    Map<String, dynamic>? body,
+    bool withAuth = true,
+  }) async {
+    final dynamic data = await _request(
+      method: method,
+      path: path,
+      body: body,
+      withAuth: withAuth,
+    );
+    if (data is Map<String, dynamic>) {
+      return data;
+    }
+    if (data is Map) {
+      return Map<String, dynamic>.from(data);
+    }
+    throw ApiException('响应数据格式错误');
+  }
+
+  Future<dynamic> _request({
+    required String method,
+    required String path,
+    Map<String, dynamic>? body,
+    bool withAuth = true,
+  }) async {
+    final Uri uri = Uri.parse('$_baseUrl$path');
+    final Map<String, String> headers = <String, String>{
+      'Content-Type': 'application/json',
+    };
+
+    final SessionStore sessionStore = SessionStore.instance;
+    if (withAuth) {
+      if (sessionStore.userId != null) {
+        headers['X-USER-ID'] = sessionStore.userId.toString();
+      }
+      if (sessionStore.token?.isNotEmpty == true) {
+        headers['Authorization'] = 'Bearer ${sessionStore.token}';
+      }
+    }
+
+    late http.Response response;
+    final String normalizedMethod = method.toUpperCase();
+    try {
+      switch (normalizedMethod) {
+        case 'POST':
+          response = await _client.post(
+            uri,
+            headers: headers,
+            body: jsonEncode(body ?? <String, dynamic>{}),
+          );
+          break;
+        case 'GET':
+          response = await _client.get(uri, headers: headers);
+          break;
+        case 'DELETE':
+          response = await _client.delete(uri, headers: headers);
+          break;
+        default:
+          throw ApiException('不支持的请求方法: $normalizedMethod');
+      }
+    } catch (exception) {
+      throw ApiException('网络请求失败: $exception');
+    }
+
+    if (response.body.isEmpty) {
+      throw ApiException('服务端返回空响应');
+    }
+
+    final dynamic decoded = jsonDecode(response.body);
+    if (decoded is! Map<String, dynamic>) {
+      throw ApiException('响应格式错误');
+    }
+
+    final int code = _parseInt(decoded['code']);
+    final String message = (decoded['message'] ?? '请求失败').toString();
+    if (code != 200) {
+      throw ApiException(message);
+    }
+    return decoded['data'];
+  }
+
+  int _parseInt(dynamic value) {
+    if (value is int) {
+      return value;
+    }
+    if (value is num) {
+      return value.toInt();
+    }
+    return int.tryParse(value?.toString() ?? '') ?? 0;
+  }
+}
+

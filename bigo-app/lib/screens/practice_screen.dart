@@ -1,0 +1,1850 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+
+import '../core/api_service.dart';
+
+class PracticeScreen extends StatefulWidget {
+  const PracticeScreen({
+    super.key,
+    required this.bankId,
+    this.mode = 'normal',
+    this.type,
+    this.chapter,
+  });
+
+  final String bankId;
+  final String mode;
+  final String? type;
+  final String? chapter;
+
+  @override
+  State<PracticeScreen> createState() => _PracticeScreenState();
+}
+
+class _PracticeScreenState extends State<PracticeScreen> {
+  bool _loading = true;
+  bool _submitting = false;
+  String? _error;
+  Map<String, dynamic>? _bankDetail;
+  final List<Map<String, dynamic>> _practiceQuestions = <Map<String, dynamic>>[];
+  bool _allowCompletedPractice = false;
+  int _currentIndex = 0;
+
+  static const String _modeSequential = 'sequential';
+  static const String _modeRandom = 'random';
+  static const String _modeChapter = 'chapter';
+  static const String _modeType = 'type';
+  static const String _modeWrong = 'wrong';
+
+  // Legacy mode values for backward compatibility.
+  static const String _modeTypeSingle = 'type-single';
+  static const String _modeTypeMulti = 'type-multi';
+  static const String _modeTypeJudge = 'type-judge';
+  static const String _modeTypeBlank = 'type-blank';
+
+  late String _practiceMode;
+  String? _typeFilter;
+  String? _chapterFilter;
+  final int _randomSeed = DateTime.now().millisecondsSinceEpoch;
+
+  final Set<String> _selectedOptions = <String>{};
+  final Set<String> _correctOptions = <String>{};
+  bool? _answerCorrect;
+  bool _currentAnswered = false;
+  bool _autoNextOnCorrect = false;
+  String? _correctTextAnswer;
+  String _resultMessage = '';
+  String _resultAnalysis = '';
+
+  final Map<String, _AiExplainState> _aiExplainCache = <String, _AiExplainState>{};
+
+  final TextEditingController _blankAnswerController = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _practiceMode = _normalizePracticeMode(widget.mode);
+    _typeFilter = _trimToNull(widget.type);
+    _chapterFilter = _trimToNull(widget.chapter);
+    _loadBankDetail();
+  }
+
+  @override
+  void dispose() {
+    _blankAnswerController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadBankDetail() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final Map<String, dynamic> data = await ApiService.instance.getBankDetail(
+        widget.bankId,
+      );
+
+      final List<Map<String, dynamic>> allQuestions =
+          (data['questions'] as List<dynamic>? ?? <dynamic>[])
+              .map((dynamic item) => Map<String, dynamic>.from(item as Map))
+              .toList();
+      final _PracticeSelection selection = _selectPracticeQuestions(allQuestions);
+
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _bankDetail = data;
+        _practiceQuestions
+          ..clear()
+          ..addAll(selection.questions);
+        _allowCompletedPractice = selection.allowCompletedPractice;
+        _currentIndex = _resolveNextIndex(
+          selection.questions,
+          selection.allowCompletedPractice,
+        );
+        _resetAnswerState();
+        _syncAiExplainState();
+      });
+    } catch (exception) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _error = exception.toString().replaceFirst('ApiException: ', '');
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+        });
+      }
+    }
+  }
+
+  _PracticeSelection _selectPracticeQuestions(
+    List<Map<String, dynamic>> allQuestions,
+  ) {
+    if (_practiceMode == _modeWrong) {
+      final List<Map<String, dynamic>> wrongQuestions = allQuestions
+          .where((Map<String, dynamic> item) => item['correct'] == false)
+          .toList();
+      return _PracticeSelection(
+        questions: _arrangeQuestionsForMode(wrongQuestions),
+        allowCompletedPractice: true,
+      );
+    }
+
+    final bool hasIncomplete = allQuestions.any(
+      (Map<String, dynamic> item) => item['completed'] != true,
+    );
+
+    final List<Map<String, dynamic>> baseQuestions;
+    final bool allowCompletedPractice;
+    if (hasIncomplete) {
+      baseQuestions = allQuestions;
+      allowCompletedPractice = false;
+    } else {
+      final List<Map<String, dynamic>> wrongQuestions = allQuestions
+          .where((Map<String, dynamic> item) => item['correct'] == false)
+          .toList();
+      if (wrongQuestions.isNotEmpty) {
+        baseQuestions = wrongQuestions;
+        allowCompletedPractice = true;
+      } else {
+        baseQuestions = allQuestions;
+        allowCompletedPractice = false;
+      }
+    }
+
+    return _PracticeSelection(
+      questions: _arrangeQuestionsForMode(baseQuestions),
+      allowCompletedPractice: allowCompletedPractice,
+    );
+  }
+
+  List<Map<String, dynamic>> _arrangeQuestionsForMode(
+    List<Map<String, dynamic>> source,
+  ) {
+    final List<Map<String, dynamic>> arranged = source
+        .map((Map<String, dynamic> item) => Map<String, dynamic>.from(item))
+        .toList();
+
+    if (_practiceMode == _modeType && _typeFilter != null) {
+      arranged.retainWhere((Map<String, dynamic> item) {
+        return _readQuestionType(item).trim() == _typeFilter;
+      });
+    } else if (_practiceMode == _modeTypeSingle ||
+        _practiceMode == _modeTypeMulti ||
+        _practiceMode == _modeTypeJudge ||
+        _practiceMode == _modeTypeBlank) {
+      arranged.retainWhere((Map<String, dynamic> item) {
+        return _matchesTypeMode(_readQuestionType(item));
+      });
+    }
+
+    if (_practiceMode == _modeChapter && _chapterFilter != null) {
+      arranged.retainWhere((Map<String, dynamic> item) {
+        return _normalizeChapter(item) == _chapterFilter;
+      });
+    }
+
+    if (_practiceMode == _modeRandom) {
+      arranged.sort((Map<String, dynamic> left, Map<String, dynamic> right) {
+        final int leftScore = _questionStableRandomScore(left);
+        final int rightScore = _questionStableRandomScore(right);
+        if (leftScore != rightScore) {
+          return leftScore.compareTo(rightScore);
+        }
+        return _questionSortNo(left).compareTo(_questionSortNo(right));
+      });
+      return arranged;
+    }
+
+    if (_practiceMode == _modeChapter) {
+      arranged.sort((Map<String, dynamic> left, Map<String, dynamic> right) {
+        final int chapterCompare = _normalizeChapter(left).compareTo(_normalizeChapter(right));
+        if (chapterCompare != 0) {
+          return chapterCompare;
+        }
+        return _questionSortNo(left).compareTo(_questionSortNo(right));
+      });
+      return arranged;
+    }
+
+    arranged.sort((Map<String, dynamic> left, Map<String, dynamic> right) {
+      return _questionSortNo(left).compareTo(_questionSortNo(right));
+    });
+    return arranged;
+  }
+
+  bool _matchesTypeMode(String questionType) {
+    if (_practiceMode == _modeTypeMulti) {
+      return _isMultiChoiceType(questionType);
+    }
+    if (_practiceMode == _modeTypeJudge) {
+      return _isJudgeType(questionType);
+    }
+    if (_practiceMode == _modeTypeBlank) {
+      return _isFillBlankType(questionType);
+    }
+    if (_practiceMode == _modeTypeSingle) {
+      return !_isMultiChoiceType(questionType) &&
+          !_isJudgeType(questionType) &&
+          !_isFillBlankType(questionType);
+    }
+    return true;
+  }
+
+  int _questionSortNo(Map<String, dynamic> item) {
+    const List<String> keys = <String>['sort_no', 'sortNo', 'order_no'];
+    for (final String key in keys) {
+      final int value = _asInt(item[key]);
+      if (value > 0) {
+        return value;
+      }
+    }
+    return 0;
+  }
+
+  String _normalizeChapter(Map<String, dynamic> item) {
+    final String value =
+        (item['chapter'] ?? item['question_chapter'] ?? '').toString().trim();
+    return value.isEmpty ? '未分章' : value;
+  }
+
+  String _questionKey(Map<String, dynamic> item) {
+    return (item['id'] ?? item['question_id'] ?? '').toString().trim();
+  }
+
+  int _questionStableRandomScore(Map<String, dynamic> item) {
+    final String key = _questionKey(item);
+    if (key.isEmpty) {
+      return _questionSortNo(item) ^ _randomSeed;
+    }
+    return key.hashCode ^ _randomSeed;
+  }
+
+  String _normalizePracticeMode(String rawMode) {
+    final String normalized = rawMode.trim().toLowerCase();
+    switch (normalized) {
+      case _modeWrong:
+      case _modeRandom:
+      case _modeChapter:
+      case _modeType:
+      case _modeSequential:
+        return normalized;
+      case _modeTypeSingle:
+      case _modeTypeMulti:
+      case _modeTypeJudge:
+      case _modeTypeBlank:
+        return normalized;
+      case 'normal':
+      default:
+        return _modeSequential;
+    }
+  }
+
+  String _modeLabel(String mode) {
+    switch (mode) {
+      case _modeRandom:
+        return '随机刷题';
+      case _modeChapter:
+        return '按章节顺序';
+      case _modeType:
+        return '按类型刷题';
+      case _modeTypeSingle:
+      case _modeTypeMulti:
+      case _modeTypeJudge:
+      case _modeTypeBlank:
+        return '按类型刷题';
+      case _modeWrong:
+        return '错题本';
+      case _modeSequential:
+      default:
+        return '顺序刷题';
+    }
+  }
+
+  String? _trimToNull(String? value) {
+    final String normalized = (value ?? '').trim();
+    return normalized.isEmpty ? null : normalized;
+  }
+
+  List<String> _availableTypes() {
+    final List<dynamic> rawList =
+        _bankDetail?['questions'] as List<dynamic>? ?? <dynamic>[];
+    final Set<String> result = <String>{};
+    for (final dynamic item in rawList) {
+      if (item is! Map) {
+        continue;
+      }
+      final String type = _readQuestionType(Map<String, dynamic>.from(item));
+      if (type.isNotEmpty) {
+        result.add(type);
+      }
+    }
+    final List<String> list = result.toList()..sort();
+    return list;
+  }
+
+  List<String> _availableChapters() {
+    final List<dynamic> rawList =
+        _bankDetail?['questions'] as List<dynamic>? ?? <dynamic>[];
+    final Set<String> result = <String>{};
+    for (final dynamic item in rawList) {
+      if (item is! Map) {
+        continue;
+      }
+      result.add(_normalizeChapter(Map<String, dynamic>.from(item)));
+    }
+    final List<String> list = result.toList()..sort();
+    return list;
+  }
+
+  String _modeDetailText() {
+    if (_practiceMode == _modeType && _typeFilter != null) {
+      return _typeFilter!;
+    }
+    if (_practiceMode == _modeChapter && _chapterFilter != null) {
+      return _chapterFilter!;
+    }
+    return '';
+  }
+
+  void _resetAnswerState() {
+    _selectedOptions.clear();
+    _correctOptions.clear();
+    _answerCorrect = null;
+    _currentAnswered = false;
+    _correctTextAnswer = null;
+    _resultMessage = '';
+    _resultAnalysis = '';
+    _blankAnswerController.clear();
+  }
+
+  String _currentQuestionKey() {
+    if (_currentIndex < 0 || _currentIndex >= _practiceQuestions.length) {
+      return '';
+    }
+    return _questionKey(_practiceQuestions[_currentIndex]);
+  }
+
+  void _syncAiExplainState() {
+    final String currentKey = _currentQuestionKey();
+    for (final String key in _aiExplainCache.keys.toList()) {
+      if (key != currentKey && _aiExplainCache[key]?.content == null) {
+        _aiExplainCache.remove(key);
+      }
+    }
+  }
+  int _resolveNextIndex(
+    List<Map<String, dynamic>> questions,
+    bool allowCompletedPractice,
+  ) {
+    if (questions.isEmpty) {
+      return 0;
+    }
+    if (!allowCompletedPractice) {
+      final int nextIndex = questions.indexWhere(
+        (Map<String, dynamic> item) => item['completed'] != true,
+      );
+      if (nextIndex >= 0) {
+        return nextIndex;
+      }
+    }
+    return 0;
+  }
+
+  Future<void> _submitResult({
+    bool? correct,
+    String? selectedOption,
+    bool refreshAfterSubmit = true,
+  }) async {
+    if (_submitting) {
+      return;
+    }
+
+    if (_practiceQuestions.isEmpty || _currentIndex >= _practiceQuestions.length) {
+      return;
+    }
+
+    final Map<String, dynamic> current = _practiceQuestions[_currentIndex];
+    final String questionId = (current['id'] ?? '').toString();
+    if (questionId.isEmpty) {
+      return;
+    }
+
+    setState(() {
+      _submitting = true;
+    });
+
+    try {
+      final Map<String, dynamic> result = await ApiService.instance.submitQuestion(
+        bankId: widget.bankId,
+        questionId: questionId,
+        correct: correct,
+        selectedOption: selectedOption,
+      );
+      if (!mounted) {
+        return;
+      }
+
+      final bool isCorrect = result['correct'] == true;
+      final String correctAnswer = (result['correct_answer'] ?? '').toString().trim();
+      final String questionType = _readQuestionType(current);
+      final String analysis = _readQuestionAnalysis(current);
+
+      if ((selectedOption ?? '').isNotEmpty) {
+        setState(() {
+          if (_isFillBlankType(questionType)) {
+            _selectedOptions.clear();
+            _correctOptions.clear();
+          } else {
+            _selectedOptions
+              ..clear()
+              ..addAll(_parseOptionLabels(selectedOption!));
+            _correctOptions
+              ..clear()
+              ..addAll(_parseOptionLabels(correctAnswer));
+          }
+          _correctTextAnswer = _isFillBlankType(questionType)
+              ? correctAnswer
+              : null;
+          _answerCorrect = isCorrect;
+          _currentAnswered = true;
+          _resultMessage = isCorrect ? '回答正确' : '回答错误';
+          _resultAnalysis = analysis;
+          current['completed'] = true;
+          current['correct'] = isCorrect;
+        });
+      }
+      if (_autoNextOnCorrect && isCorrect && !refreshAfterSubmit) {
+        await Future<void>.delayed(const Duration(milliseconds: 350));
+        if (mounted) {
+          await _goNextQuestion();
+        }
+        return;
+      }
+
+      if (refreshAfterSubmit) {
+        await _loadBankDetail();
+      }
+    } catch (exception) {
+      if (!mounted) {
+        return;
+      }
+      if ((selectedOption ?? '').isNotEmpty) {
+        setState(() {
+          _selectedOptions.clear();
+        });
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            exception.toString().replaceFirst('ApiException: ', ''),
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _submitting = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _submitSingleChoiceOption(String optionLabel) async {
+    if (_submitting || _currentAnswered) {
+      return;
+    }
+    setState(() {
+      _selectedOptions
+        ..clear()
+        ..add(optionLabel);
+    });
+    await _submitResult(
+      selectedOption: optionLabel,
+      refreshAfterSubmit: false,
+    );
+  }
+
+  void _toggleMultiOption(String optionLabel) {
+    if (_submitting || _currentAnswered) {
+      return;
+    }
+    setState(() {
+      if (_selectedOptions.contains(optionLabel)) {
+        _selectedOptions.remove(optionLabel);
+      } else {
+        _selectedOptions.add(optionLabel);
+      }
+    });
+  }
+
+  Future<void> _submitMultiOptions() async {
+    if (_submitting || _currentAnswered) {
+      return;
+    }
+    if (_selectedOptions.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('请先选择至少一个选项')),
+      );
+      return;
+    }
+    await _submitResult(
+      selectedOption: _joinOptionLabels(_selectedOptions),
+      refreshAfterSubmit: false,
+    );
+  }
+
+  Future<void> _submitFillBlankAnswer() async {
+    if (_submitting || _currentAnswered) {
+      return;
+    }
+    final String answer = _blankAnswerController.text.trim();
+    if (answer.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('请先填写答案')),
+      );
+      return;
+    }
+    await _submitResult(
+      selectedOption: answer,
+      refreshAfterSubmit: false,
+    );
+  }
+
+  Future<void> _goNextQuestion() async {
+    await _loadBankDetail();
+  }
+
+  Future<void> _showModeSelector() async {
+    final List<String> typeOptions = _availableTypes();
+    final List<String> chapterOptions = _availableChapters();
+
+    String draftMode = _practiceMode;
+    String? draftType = _typeFilter;
+    String? draftChapter = _chapterFilter;
+
+    final bool? confirmed = await showModalBottomSheet<bool>(
+      context: context,
+      builder: (BuildContext context) {
+        return StatefulBuilder(
+          builder: (BuildContext context, StateSetter setSheetState) {
+            return SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    const Text(
+                      '选择刷题模式',
+                      style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 12),
+                    ...<String>[
+                      _modeSequential,
+                      _modeRandom,
+                      _modeChapter,
+                      _modeType,
+                      _modeWrong,
+                    ].map((String mode) {
+                      return RadioListTile<String>(
+                        value: mode,
+                        groupValue: draftMode,
+                        contentPadding: EdgeInsets.zero,
+                        dense: true,
+                        title: Text(_modeLabel(mode)),
+                        onChanged: (String? value) {
+                          if (value == null) {
+                            return;
+                          }
+                          setSheetState(() {
+                            draftMode = value;
+                            if (value != _modeType) {
+                              draftType = null;
+                            }
+                            if (value != _modeChapter) {
+                              draftChapter = null;
+                            }
+                          });
+                        },
+                      );
+                    }),
+                    if (draftMode == _modeType) ...<Widget>[
+                      const SizedBox(height: 8),
+                      DropdownButtonFormField<String>(
+                        value: draftType,
+                        decoration: const InputDecoration(labelText: '题型'),
+                        hint: const Text('请选择题型'),
+                        items: typeOptions
+                            .map((String type) => DropdownMenuItem<String>(
+                                  value: type,
+                                  child: Text(type),
+                                ))
+                            .toList(),
+                        onChanged: (String? value) {
+                          setSheetState(() {
+                            draftType = value;
+                          });
+                        },
+                      ),
+                    ],
+                    if (draftMode == _modeChapter) ...<Widget>[
+                      const SizedBox(height: 8),
+                      DropdownButtonFormField<String?>(
+                        value: draftChapter,
+                        decoration: const InputDecoration(labelText: '章节（可选）'),
+                        hint: const Text('不选则按全部章节顺序'),
+                        items: <DropdownMenuItem<String?>>[
+                          const DropdownMenuItem<String?>(
+                            value: null,
+                            child: Text('全部章节'),
+                          ),
+                          ...chapterOptions.map((String chapter) {
+                            return DropdownMenuItem<String?>(
+                              value: chapter,
+                              child: Text(chapter),
+                            );
+                          }),
+                        ],
+                        onChanged: (String? value) {
+                          setSheetState(() {
+                            draftChapter = value;
+                          });
+                        },
+                      ),
+                    ],
+                    const SizedBox(height: 16),
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton(
+                        onPressed: () => Navigator.of(context).pop(true),
+                        child: const Text('应用模式'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+    if (confirmed != true || !mounted) {
+      return;
+    }
+
+    if (draftMode == _modeType && draftType == null && typeOptions.isNotEmpty) {
+      draftType = typeOptions.first;
+    }
+
+    setState(() {
+      _practiceMode = draftMode;
+      _typeFilter = draftMode == _modeType ? draftType : null;
+      _chapterFilter = draftMode == _modeChapter ? draftChapter : null;
+    });
+    await _loadBankDetail();
+  }
+
+  String _buildAiPrompt(
+    Map<String, dynamic> question,
+    String questionType,
+    List<String> options,
+  ) {
+    final String title = _readQuestionTitle(question);
+    final String chapter = _normalizeChapter(question);
+    final String analysis = _readQuestionAnalysis(question);
+    final String knownAnswer =
+        _currentAnswered ? _buildCorrectAnswerText(questionType, options) : '';
+
+    final StringBuffer prompt = StringBuffer();
+    prompt.writeln('请对下面这道题给出简明解析，适合考生快速复盘。');
+    prompt.writeln('题型：$questionType');
+    prompt.writeln('章节：$chapter');
+    prompt.writeln('题目：$title');
+    if (options.isNotEmpty) {
+      for (int i = 0; i < options.length; i++) {
+        prompt.writeln('${_optionLabel(i)}. ${options[i]}');
+      }
+    }
+    if (knownAnswer.isNotEmpty) {
+      prompt.writeln('已知正确答案：$knownAnswer');
+    }
+    if (analysis.isNotEmpty) {
+      prompt.writeln('已有解析：$analysis');
+    }
+    prompt.writeln('请按“结论-推理步骤-易错点”输出。');
+    return prompt.toString();
+  }
+
+  Future<void> _requestAiExplanation(
+    Map<String, dynamic> question,
+    String questionType,
+    List<String> options,
+  ) async {
+    final String questionKey = _questionKey(question);
+    if (questionKey.isEmpty) {
+      return;
+    }
+
+    final _AiExplainState previous =
+        _aiExplainCache[questionKey] ?? const _AiExplainState(loading: false);
+    if (previous.loading) {
+      return;
+    }
+
+    setState(() {
+      _aiExplainCache[questionKey] = _AiExplainState(
+        loading: true,
+        content: previous.content,
+      );
+    });
+
+    try {
+      final int bankId = int.tryParse(widget.bankId) ?? 0;
+      final Map<String, dynamic> result = await ApiService.instance.chat(
+        message: _buildAiPrompt(question, questionType, options),
+        contextBankId: bankId > 0 ? bankId : null,
+      );
+
+      String content = (result['content'] ?? '').toString().trim();
+      if (content.isEmpty) {
+        final dynamic insight = result['insight'];
+        if (insight is Map) {
+          content = (insight['content'] ?? '').toString().trim();
+        }
+      }
+      if (content.isEmpty) {
+        content = '暂无 AI 解析，请稍后重试。';
+      }
+
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _aiExplainCache[questionKey] = _AiExplainState(
+          loading: false,
+          content: content,
+        );
+      });
+    } catch (exception) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _aiExplainCache[questionKey] = _AiExplainState(
+          loading: false,
+          content: previous.content,
+          error: exception.toString().replaceFirst('ApiException: ', ''),
+        );
+      });
+    }
+  }
+
+  Widget _buildAiExplainSection(
+    Map<String, dynamic> question,
+    String questionType,
+    List<String> options,
+  ) {
+    final String questionKey = _questionKey(question);
+    final _AiExplainState state =
+        _aiExplainCache[questionKey] ?? const _AiExplainState(loading: false);
+
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(top: 14),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF3F7FF),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              const Expanded(
+                child: Text(
+                  'AI解析',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+              ),
+              TextButton(
+                onPressed: state.loading
+                    ? null
+                    : () => _requestAiExplanation(question, questionType, options),
+                child: Text(
+                  state.loading
+                      ? '生成中...'
+                      : (state.content?.isNotEmpty == true ? '重新生成' : '生成解析'),
+                ),
+              ),
+            ],
+          ),
+          if (state.loading)
+            const Padding(
+              padding: EdgeInsets.only(top: 6),
+              child: LinearProgressIndicator(minHeight: 4),
+            ),
+          if (state.error?.isNotEmpty == true) ...<Widget>[
+            const SizedBox(height: 8),
+            Text(
+              state.error!,
+              style: const TextStyle(color: Color(0xFFBA1A1A), fontSize: 12),
+            ),
+          ],
+          const SizedBox(height: 8),
+          Text(
+            (state.content?.trim().isNotEmpty == true)
+                ? state.content!.trim()
+                : '点击“生成解析”获取 AI 讲解。',
+            style: const TextStyle(color: Color(0xFF0F172A), height: 1.5),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showAnswerSheet() async {
+    if (_practiceQuestions.isEmpty) {
+      return;
+    }
+    final _PracticeStats stats = _buildPracticeStats(_practiceQuestions);
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (BuildContext context) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                const Text(
+                  '答题卡',
+                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 8),
+                Text('当前第 ${_currentIndex + 1} 题 / 共 ${stats.total} 题'),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 8,
+                  children: <Widget>[
+                    _buildStatChip('剩余 ${stats.remaining}', const Color(0xFF747687)),
+                    _buildStatChip('正确 ${stats.correct}', const Color(0xFF006E28)),
+                    _buildStatChip('错误 ${stats.wrong}', const Color(0xFFBA1A1A)),
+                    _buildStatChip(
+                      '正确率 ${stats.accuracy.toStringAsFixed(1)}%',
+                      const Color(0xFF0041D8),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                SizedBox(
+                  height: 190,
+                  child: GridView.builder(
+                    itemCount: _practiceQuestions.length,
+                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: 6,
+                      mainAxisSpacing: 8,
+                      crossAxisSpacing: 8,
+                    ),
+                    itemBuilder: (BuildContext context, int index) {
+                      final Map<String, dynamic> item = _practiceQuestions[index];
+                      final bool isCurrent = index == _currentIndex;
+                      final bool? correct = item['correct'] as bool?;
+                      Color bgColor = const Color(0xFFF3F4F5);
+                      Color textColor = const Color(0xFF747687);
+                      if (correct == true) {
+                        bgColor = const Color(0xFFE8F5E9);
+                        textColor = const Color(0xFF006E28);
+                      } else if (correct == false) {
+                        bgColor = const Color(0xFFFFEBEE);
+                        textColor = const Color(0xFFBA1A1A);
+                      }
+
+                      return InkWell(
+                        borderRadius: BorderRadius.circular(10),
+                        onTap: () {
+                          setState(() {
+                            _currentIndex = index;
+                            _resetAnswerState();
+                            _syncAiExplainState();
+                          });
+                          Navigator.of(context).pop();
+                        },
+                        child: Container(
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: bgColor,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: isCurrent
+                                  ? const Color(0xFF0041D8)
+                                  : Colors.transparent,
+                              width: 2,
+                            ),
+                          ),
+                          child: Text(
+                            '${index + 1}',
+                            style: TextStyle(
+                              color: textColor,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton(
+                    onPressed: () async {
+                      Navigator.of(context).pop();
+                      await _confirmAndResetPractice();
+                    },
+                    style: OutlinedButton.styleFrom(
+                      side: const BorderSide(color: Color(0xFFBA1A1A)),
+                    ),
+                    child: const Text(
+                      '清空答题状态',
+                      style: TextStyle(color: Color(0xFFBA1A1A)),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildStatChip(String text, Color color) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.1),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(
+          color: color,
+          fontWeight: FontWeight.bold,
+          fontSize: 12,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _confirmAndResetPractice() async {
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext context) {
+        return AlertDialog(
+          title: const Text('从头再来'),
+          content: const Text('将清空当前题库的作答状态，是否继续？'),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFFBA1A1A),
+              ),
+              child: const Text('清空'),
+            ),
+          ],
+        );
+      },
+    );
+    if (confirmed != true) {
+      return;
+    }
+
+    try {
+      await ApiService.instance.resetPractice(widget.bankId);
+      if (!mounted) {
+        return;
+      }
+      await _loadBankDetail();
+    } catch (exception) {
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            exception.toString().replaceFirst('ApiException: ', ''),
+          ),
+        ),
+      );
+    }
+  }
+
+  _PracticeStats _buildPracticeStats(List<Map<String, dynamic>> questions) {
+    final int total = questions.length;
+    final int completed = questions.where((Map<String, dynamic> item) {
+      return item['completed'] == true;
+    }).length;
+    final int correct = questions.where((Map<String, dynamic> item) {
+      return item['correct'] == true;
+    }).length;
+    final int wrong = questions.where((Map<String, dynamic> item) {
+      return item['correct'] == false;
+    }).length;
+    final int remaining = (total - completed).clamp(0, total);
+    final double accuracy = completed == 0 ? 0 : (correct * 100.0 / completed);
+    final int score = total == 0 ? 0 : (correct * 100 / total).round();
+
+    return _PracticeStats(
+      total: total,
+      completed: completed,
+      correct: correct,
+      wrong: wrong,
+      remaining: remaining,
+      accuracy: accuracy,
+      score: score,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool hasQuestions = _practiceQuestions.isNotEmpty;
+    final bool allCompleted = hasQuestions &&
+        !_allowCompletedPractice &&
+        _practiceQuestions.every((Map<String, dynamic> item) => item['completed'] == true);
+    final Map<String, dynamic>? current =
+        hasQuestions && _currentIndex < _practiceQuestions.length && _currentIndex >= 0
+            ? _practiceQuestions[_currentIndex]
+            : null;
+    final String questionType = current == null ? '' : _readQuestionType(current);
+    final List<String> options =
+        current == null ? <String>[] : _extractEffectiveOptions(current, questionType);
+    final bool isChoiceQuestion = options.isNotEmpty;
+    final bool isFillBlank = _isFillBlankType(questionType);
+
+    return Scaffold(
+      backgroundColor: const Color(0xFFF8F9FA),
+      appBar: AppBar(
+        title: Text(
+          _practiceMode == _modeWrong
+              ? '${(_bankDetail?['name'] ?? '刷题练习').toString()} - 错题本'
+              : (_bankDetail?['name'] ?? '刷题练习').toString(),
+        ),
+        actions: <Widget>[
+          IconButton(
+            onPressed: _showModeSelector,
+            icon: const Icon(Icons.tune),
+            tooltip: '刷题模式',
+          ),
+          IconButton(
+            onPressed: _showAnswerSheet,
+            icon: const Icon(Icons.dashboard_outlined),
+            tooltip: '答题卡',
+          ),
+          IconButton(
+            onPressed: _loadBankDetail,
+            icon: const Icon(Icons.refresh),
+          ),
+        ],
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : _error != null
+              ? Center(
+                  child: TextButton(
+                    onPressed: _loadBankDetail,
+                    child: Text('$_error，点击重试'),
+                  ),
+                )
+              : RefreshIndicator(
+                  onRefresh: _loadBankDetail,
+                  child: SingleChildScrollView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.all(20),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        _buildSummaryCard(),
+                        const SizedBox(height: 20),
+                        if (!hasQuestions)
+                          _buildEmptyState()
+                        else if (allCompleted)
+                          _buildCompletedState(_practiceQuestions)
+                        else if (current != null)
+                          _buildQuestionCard(
+                            question: current,
+                            total: _practiceQuestions.length,
+                            questionType: questionType,
+                            options: options,
+                          )
+                        else
+                          const Text('暂无可练习题目'),
+                      ],
+                    ),
+                  ),
+                ),
+      bottomNavigationBar: _loading ||
+              _error != null ||
+              !hasQuestions ||
+              allCompleted ||
+              isChoiceQuestion ||
+              isFillBlank
+          ? null
+          : SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+                child: _buildSelfEvalBar(),
+              ),
+            ),
+    );
+  }
+
+  Widget _buildSummaryCard() {
+    final int progress = _asInt(_bankDetail?['progress']);
+    final int studied = _asInt(_bankDetail?['studied_count']);
+    final int total = _asInt(_bankDetail?['total_count']);
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            '进度 $progress%',
+            style: const TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text('已完成 $studied / $total 题'),
+          const SizedBox(height: 4),
+          Text(
+            _modeDetailText().isEmpty
+                ? '当前模式：${_modeLabel(_practiceMode)}'
+                : '当前模式：${_modeLabel(_practiceMode)}（${_modeDetailText()}）',
+            style: const TextStyle(color: Color(0xFF5F6368), fontSize: 12),
+          ),
+          const SizedBox(height: 10),
+          LinearProgressIndicator(
+            value: total == 0 ? 0 : (studied / total).clamp(0, 1),
+            minHeight: 8,
+            borderRadius: BorderRadius.circular(4),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEmptyState() {
+    final String text = _practiceMode == _modeWrong
+        ? '当前没有错题，可返回继续正常刷题。'
+        : '这个题库还没有题目，请先在题库详情页新增题目。';
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Text(text),
+    );
+  }
+
+  Widget _buildCompletedState(List<Map<String, dynamic>> questions) {
+    final _PracticeStats stats = _buildPracticeStats(questions);
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          const Text(
+            '本轮已完成',
+            style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 8),
+          Text('得分 ${stats.score} 分'),
+          const SizedBox(height: 6),
+          Text(
+            '正确 ${stats.correct} 题，错误 ${stats.wrong} 题，正确率 ${stats.accuracy.toStringAsFixed(1)}%',
+          ),
+          const SizedBox(height: 16),
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: _confirmAndResetPractice,
+                  style: OutlinedButton.styleFrom(
+                    side: const BorderSide(color: Color(0xFFBA1A1A)),
+                  ),
+                  child: const Text(
+                    '从头再来',
+                    style: TextStyle(color: Color(0xFFBA1A1A)),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: ElevatedButton(
+                  onPressed: _loadBankDetail,
+                  child: const Text('刷新状态'),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildQuestionCard({
+    required Map<String, dynamic> question,
+    required int total,
+    required String questionType,
+    required List<String> options,
+  }) {
+    final String title = _readQuestionTitle(question);
+    final bool isChoiceQuestion = options.isNotEmpty;
+    final bool isMultiChoice = _isMultiChoiceType(questionType);
+    final bool isFillBlank = _isFillBlankType(questionType);
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            '第 ${_currentIndex + 1} / $total 题',
+            style: const TextStyle(
+              color: Color(0xFF747687),
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            title.isEmpty ? '（题目内容为空）' : title,
+            style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: BoxDecoration(
+              color: const Color(0xFFE3F2FD),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Text(
+              questionType,
+              style: const TextStyle(color: Color(0xFF0041D8)),
+            ),
+          ),
+          if (isChoiceQuestion) ...<Widget>[
+            const SizedBox(height: 20),
+            Text(
+              isMultiChoice ? '请选择一个或多个答案' : '请选择一个答案',
+              style: const TextStyle(
+                color: Color(0xFF747687),
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 10),
+            ...List<Widget>.generate(options.length, (int index) {
+              final String optionLabel = _optionLabel(index);
+              final _OptionStyle style = _buildOptionStyle(optionLabel);
+
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: OutlinedButton(
+                  onPressed: (_submitting || _currentAnswered)
+                      ? null
+                      : () {
+                          if (isMultiChoice) {
+                            _toggleMultiOption(optionLabel);
+                          } else {
+                            _submitSingleChoiceOption(optionLabel);
+                          }
+                        },
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.all(12),
+                    alignment: Alignment.centerLeft,
+                    backgroundColor: style.backgroundColor,
+                    side: BorderSide(color: style.borderColor),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Container(
+                        width: 22,
+                        height: 22,
+                        decoration: BoxDecoration(
+                          color: style.labelBackgroundColor,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Center(
+                          child: Text(
+                            optionLabel,
+                            style: TextStyle(
+                              color: style.labelTextColor,
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          options[index],
+                          style: TextStyle(
+                            color: style.textColor,
+                            fontSize: 14,
+                            fontWeight: style.fontWeight,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }),
+            if (isMultiChoice && !_currentAnswered) ...<Widget>[
+              const SizedBox(height: 6),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  onPressed: _submitting ? null : _submitMultiOptions,
+                  child: const Text('提交答案'),
+                ),
+              ),
+            ],
+          ],
+          if (isFillBlank) ...<Widget>[
+            const SizedBox(height: 20),
+            const Text(
+              '请输入答案',
+              style: TextStyle(
+                color: Color(0xFF747687),
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _blankAnswerController,
+              enabled: !_currentAnswered && !_submitting,
+              decoration: const InputDecoration(
+                hintText: '输入你的答案',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton(
+                onPressed: _submitting ? null : _submitFillBlankAnswer,
+                child: const Text('提交答案'),
+              ),
+            ),
+          ],
+          if (_currentAnswered) ...<Widget>[
+            const SizedBox(height: 14),
+            _buildResultPanel(questionType, options),
+            if (!(_autoNextOnCorrect && _answerCorrect == true)) ...<Widget>[
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  onPressed: _submitting ? null : _goNextQuestion,
+                  child: const Text('下一题'),
+                ),
+              ),
+            ],
+          ],
+          _buildAiExplainSection(question, questionType, options),
+          const SizedBox(height: 12),
+          Row(
+            children: <Widget>[
+              Checkbox(
+                value: _autoNextOnCorrect,
+                onChanged: (bool? value) {
+                  setState(() {
+                    _autoNextOnCorrect = value ?? false;
+                  });
+                },
+              ),
+              const Text('答对后自动下一题'),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildResultPanel(String questionType, List<String> options) {
+    final bool isCorrect = _answerCorrect == true;
+    final String answerText = _buildCorrectAnswerText(questionType, options);
+    final String analysisText = _resultAnalysis.trim().isEmpty
+        ? '暂无解析'
+        : _resultAnalysis.trim();
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: isCorrect ? const Color(0xFFE8F5E9) : const Color(0xFFFFEBEE),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            _resultMessage,
+            style: TextStyle(
+              color: isCorrect ? const Color(0xFF006E28) : const Color(0xFFBA1A1A),
+              fontWeight: FontWeight.bold,
+              fontSize: 16,
+            ),
+          ),
+          if (answerText.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 6),
+            Text(
+              '正确答案：$answerText',
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+          ],
+          const SizedBox(height: 6),
+          Text('解析：$analysisText'),
+        ],
+      ),
+    );
+  }
+
+  String _buildCorrectAnswerText(String questionType, List<String> options) {
+    if (_isFillBlankType(questionType)) {
+      return (_correctTextAnswer ?? '').trim();
+    }
+    if (_correctOptions.isEmpty) {
+      return '';
+    }
+    final List<String> labels = _correctOptions.toList()..sort();
+    final List<String> textList = <String>[];
+    for (final String label in labels) {
+      textList.add(_labelWithOptionText(label, options, questionType));
+    }
+    return textList.join('；');
+  }
+
+  String _labelWithOptionText(
+    String label,
+    List<String> options,
+    String questionType,
+  ) {
+    final int index = label.codeUnitAt(0) - 'A'.codeUnitAt(0);
+    if (index < 0 || index >= options.length) {
+      return label;
+    }
+    if (_isJudgeType(questionType)) {
+      return options[index];
+    }
+    return '$label. ${options[index]}';
+  }
+  _OptionStyle _buildOptionStyle(String optionLabel) {
+    final bool isSelected = _selectedOptions.contains(optionLabel);
+    final bool isCorrectOption = _currentAnswered && _correctOptions.contains(optionLabel);
+    final bool isWrongSelected =
+        _currentAnswered && isSelected && !_correctOptions.contains(optionLabel);
+
+    if (isCorrectOption) {
+      return const _OptionStyle(
+        borderColor: Color(0xFF006E28),
+        backgroundColor: Color(0xFFE8F5E9),
+        labelBackgroundColor: Color(0xFF006E28),
+        labelTextColor: Colors.white,
+        textColor: Color(0xFF006E28),
+        fontWeight: FontWeight.bold,
+      );
+    }
+    if (isWrongSelected) {
+      return const _OptionStyle(
+        borderColor: Color(0xFFBA1A1A),
+        backgroundColor: Color(0xFFFFEBEE),
+        labelBackgroundColor: Color(0xFFBA1A1A),
+        labelTextColor: Colors.white,
+        textColor: Color(0xFFBA1A1A),
+        fontWeight: FontWeight.bold,
+      );
+    }
+    if (isSelected) {
+      return const _OptionStyle(
+        borderColor: Color(0xFF0041D8),
+        backgroundColor: Color(0xFFE8F0FF),
+        labelBackgroundColor: Color(0xFF0041D8),
+        labelTextColor: Colors.white,
+        textColor: Color(0xFF0F172A),
+        fontWeight: FontWeight.w600,
+      );
+    }
+    return const _OptionStyle(
+      borderColor: Color(0xFFE1E3E4),
+      backgroundColor: Colors.white,
+      labelBackgroundColor: Color(0xFFF3F4F5),
+      labelTextColor: Color(0xFF747687),
+      textColor: Color(0xFF212121),
+      fontWeight: FontWeight.normal,
+    );
+  }
+
+  Widget _buildSelfEvalBar() {
+    return Row(
+      children: <Widget>[
+        Expanded(
+          child: OutlinedButton(
+            onPressed: _submitting ? null : () => _submitResult(correct: false),
+            style: OutlinedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(vertical: 14),
+              side: const BorderSide(color: Color(0xFFBA1A1A)),
+            ),
+            child: _submitting
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Text(
+                    '答错了',
+                    style: TextStyle(color: Color(0xFFBA1A1A)),
+                  ),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: ElevatedButton(
+            onPressed: _submitting ? null : () => _submitResult(correct: true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF006E28),
+              padding: const EdgeInsets.symmetric(vertical: 14),
+            ),
+            child: _submitting
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white,
+                    ),
+                  )
+                : const Text('答对了'),
+          ),
+        ),
+      ],
+    );
+  }
+
+  String _readQuestionTitle(Map<String, dynamic> question) {
+    const List<String> candidates = <String>[
+      'title',
+      'question_title',
+      'content',
+      'stem',
+      'question',
+    ];
+    for (final String key in candidates) {
+      final String value = (question[key] ?? '').toString().trim();
+      if (value.isNotEmpty) {
+        return value;
+      }
+    }
+    return '';
+  }
+
+  String _readQuestionType(Map<String, dynamic> question) {
+    const List<String> candidates = <String>['type', 'question_type'];
+    for (final String key in candidates) {
+      final String value = (question[key] ?? '').toString().trim();
+      if (value.isNotEmpty) {
+        return value;
+      }
+    }
+    return '';
+  }
+
+  String _readQuestionAnalysis(Map<String, dynamic> question) {
+    const List<String> candidates = <String>[
+      'analysis',
+      'explanation',
+      'answer_analysis',
+      'parse',
+      '解析',
+    ];
+    for (final String key in candidates) {
+      final String value = (question[key] ?? '').toString().trim();
+      if (value.isNotEmpty) {
+        return value;
+      }
+    }
+    return '';
+  }
+
+  List<String> _extractOptions(Map<String, dynamic> question) {
+    final dynamic rawOptions = question['options'] ??
+        question['question_options'] ??
+        question['option_list'] ??
+        question['question_options_json'];
+    if (rawOptions is List) {
+      return rawOptions
+          .map((dynamic item) => item.toString().trim())
+          .where((String item) => item.isNotEmpty)
+          .toList();
+    }
+    if (rawOptions is String) {
+      final String text = rawOptions.trim();
+      if (text.isEmpty) {
+        return <String>[];
+      }
+      try {
+        final dynamic decoded = jsonDecode(text);
+        if (decoded is List) {
+          return decoded
+              .map((dynamic item) => item.toString().trim())
+              .where((String item) => item.isNotEmpty)
+              .toList();
+        }
+      } catch (_) {
+        return <String>[];
+      }
+    }
+
+    final List<String> optionFields = <String>[
+      'option_a',
+      'optionA',
+      'a',
+      'option_b',
+      'optionB',
+      'b',
+      'option_c',
+      'optionC',
+      'c',
+      'option_d',
+      'optionD',
+      'd',
+    ];
+    final List<String> fromFields = <String>[];
+    for (final String key in optionFields) {
+      final String value = (question[key] ?? '').toString().trim();
+      if (value.isNotEmpty) {
+        fromFields.add(value);
+      }
+    }
+    return fromFields;
+  }
+
+  List<String> _extractEffectiveOptions(
+    Map<String, dynamic> question,
+    String questionType,
+  ) {
+    final List<String> rawOptions = _extractOptions(question);
+    if (rawOptions.isNotEmpty) {
+      return rawOptions;
+    }
+    if (_isJudgeType(questionType)) {
+      return const <String>['正确', '错误'];
+    }
+    return <String>[];
+  }
+
+  bool _isMultiChoiceType(String questionType) {
+    final String normalized = questionType.toLowerCase();
+    return questionType.contains('多选') || normalized.contains('multi');
+  }
+
+  bool _isJudgeType(String questionType) {
+    final String normalized = questionType.toLowerCase();
+    return questionType.contains('判断') ||
+        normalized.contains('judge') ||
+        normalized.contains('true/false') ||
+        normalized.contains('truefalse');
+  }
+
+  bool _isFillBlankType(String questionType) {
+    final String normalized = questionType.toLowerCase();
+    return questionType.contains('填空') || normalized.contains('blank') || normalized.contains('fill');
+  }
+
+  Set<String> _parseOptionLabels(String rawAnswer) {
+    final String normalized = rawAnswer.trim().toUpperCase();
+    if (normalized.isEmpty) {
+      return <String>{};
+    }
+    final List<String> parts = normalized
+        .split(RegExp(r'[,，、\s]+'))
+        .map((String item) => item.trim())
+        .where((String item) => item.isNotEmpty)
+        .toList();
+    final Set<String> result = <String>{};
+    for (final String item in parts) {
+      if (item.length == 1 && item.codeUnitAt(0) >= 65 && item.codeUnitAt(0) <= 90) {
+        result.add(item);
+      }
+    }
+    return result;
+  }
+
+  String _joinOptionLabels(Set<String> labels) {
+    final List<String> ordered = labels.toList()
+      ..sort((String left, String right) => left.compareTo(right));
+    return ordered.join(',');
+  }
+
+  String _optionLabel(int index) {
+    if (index < 0 || index >= 26) {
+      return '${index + 1}';
+    }
+    final int code = 'A'.codeUnitAt(0) + index;
+    return String.fromCharCode(code);
+  }
+
+  int _asInt(dynamic value) {
+    if (value is int) {
+      return value;
+    }
+    if (value is num) {
+      return value.toInt();
+    }
+    return int.tryParse(value?.toString() ?? '') ?? 0;
+  }
+
+}
+
+class _PracticeSelection {
+  _PracticeSelection({
+    required this.questions,
+    required this.allowCompletedPractice,
+  });
+
+  final List<Map<String, dynamic>> questions;
+  final bool allowCompletedPractice;
+}
+
+class _PracticeStats {
+  _PracticeStats({
+    required this.total,
+    required this.completed,
+    required this.correct,
+    required this.wrong,
+    required this.remaining,
+    required this.accuracy,
+    required this.score,
+  });
+
+  final int total;
+  final int completed;
+  final int correct;
+  final int wrong;
+  final int remaining;
+  final double accuracy;
+  final int score;
+}
+class _AiExplainState {
+  const _AiExplainState({
+    required this.loading,
+    this.content,
+    this.error,
+  });
+
+  final bool loading;
+  final String? content;
+  final String? error;
+}
+
+class _OptionStyle {
+  const _OptionStyle({
+    required this.borderColor,
+    required this.backgroundColor,
+    required this.labelBackgroundColor,
+    required this.labelTextColor,
+    required this.textColor,
+    required this.fontWeight,
+  });
+
+  final Color borderColor;
+  final Color backgroundColor;
+  final Color labelBackgroundColor;
+  final Color labelTextColor;
+  final Color textColor;
+  final FontWeight fontWeight;
+}
+

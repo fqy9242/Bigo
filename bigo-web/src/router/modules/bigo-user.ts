@@ -1,0 +1,74 @@
+import { AppRouteRecord } from '@/types/router'
+
+export const bigoUserRoutes: AppRouteRecord[] = [
+  {
+    path: '/user-home',
+    name: 'UserHome',
+    component: '/bigo/user/home',
+    meta: {
+      title: '学习概览',
+      icon: 'ri:home-5-line',
+      keepAlive: true,
+      roles: ['R_USER']
+    }
+  },
+  {
+    path: '/user-banks',
+    name: 'UserBanks',
+    component: '/bigo/user/banks',
+    meta: {
+      title: '我的题库',
+      icon: 'ri:book-2-line',
+      keepAlive: true,
+      roles: ['R_USER']
+    }
+  },
+  {
+    path: '/user-import',
+    name: 'UserImport',
+    component: '/bigo/user/import',
+    meta: {
+      title: '导入题库',
+      icon: 'ri:file-upload-line',
+      isHide: true,
+      activePath: '/user-banks',
+      keepAlive: true,
+      roles: ['R_USER']
+    }
+  },
+  {
+    path: '/user-wrong-book',
+    name: 'UserWrongBook',
+    component: '/bigo/user/wrong-book',
+    meta: {
+      title: '错题本',
+      icon: 'ri:error-warning-line',
+      keepAlive: true,
+      roles: ['R_USER']
+    }
+  },
+  {
+    path: '/user-ai',
+    name: 'UserAi',
+    component: '/bigo/user/ai',
+    meta: {
+      title: 'AI 助教',
+      icon: 'ri:robot-2-line',
+      keepAlive: true,
+      roles: ['R_USER']
+    }
+  },
+  {
+    path: '/user-practice/:bankId',
+    name: 'UserPractice',
+    component: '/bigo/user/practice',
+    meta: {
+      title: '刷题练习',
+      icon: 'ri:edit-2-line',
+      isHide: true,
+      isHideTab: true,
+      activePath: '/user-banks',
+      roles: ['R_USER']
+    }
+  }
+]
