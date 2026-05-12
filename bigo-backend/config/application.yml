@@ -1,0 +1,24 @@
+# 默认配置文件。
+# 可通过 BIGO_CONFIG_PATH 指定其他配置文件；也可以创建 config/application.local.yml 覆盖本地配置。
+# 支持 Spring Boot 风格环境变量占位符：${ENV_NAME} 或 ${ENV_NAME:默认值}。
+
+server:
+  port: "${BIGO_SERVER_PORT:8080}"
+
+database:
+  dsn: "${BIGO_DATABASE_DSN:root:123456@tcp(127.0.0.1:3306)/bigo?charset=utf8mb4&parseTime=True&loc=Local}"
+  max_idle_conns: ${BIGO_DATABASE_MAX_IDLE_CONNS:10}
+  max_open_conns: ${BIGO_DATABASE_MAX_OPEN_CONNS:100}
+  conn_max_lifetime: "${BIGO_DATABASE_CONN_MAX_LIFETIME:1h}"
+  log_level: "${BIGO_DATABASE_LOG_LEVEL:info}"
+  auto_migrate: ${BIGO_DATABASE_AUTO_MIGRATE:true}
+
+ai:
+  chat:
+    model: "${BIGO_AI_CHAT_MODEL:${BIGO_AI_MODEL:mimo-v2.5-pro}}"
+    api_key: "${BIGO_AI_CHAT_API_KEY:${MIMO_KEY}}"
+    base_url: "${BIGO_AI_CHAT_BASE_URL:${BIGO_OPENAI_BASE_URL:https://token-plan-cn.xiaomimimo.com/v1}}"
+  multimodal:
+    model: "${BIGO_AI_MULTIMODAL_MODEL:${BIGO_AI_MODEL:mimo-v2.5}}"
+    api_key: "${BIGO_AI_MULTIMODAL_API_KEY:${MIMO_KEY}}"
+    base_url: "${BIGO_AI_MULTIMODAL_BASE_URL:${BIGO_OPENAI_BASE_URL:https://token-plan-cn.xiaomimimo.com/v1}}"

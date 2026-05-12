@@ -5,6 +5,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"bigo-backend-go/internal/config"
 	"bigo-backend-go/internal/handler"
 	"bigo-backend-go/internal/middleware"
 	"bigo-backend-go/internal/repository"
@@ -12,12 +13,15 @@ import (
 )
 
 func main() {
-	// 初始化数据库连接 (请根据实际情况修改 DSN)
-	dsn := "root:123456@tcp(127.0.0.1:3306)/bigo?charset=utf8mb4&parseTime=True&loc=Local"
-	repository.InitDB(dsn)
+	cfg, err := config.Load()
+	if err != nil {
+		log.Fatalf("Failed to load config: %v", err)
+	}
+
+	repository.InitDB(cfg.Database)
 
 	// 初始化 AI 模块
-	if err := service.InitAiService(); err != nil {
+	if err := service.InitAiService(cfg.AI); err != nil {
 		log.Fatalf("Failed to init AI service: %v", err)
 	}
 
@@ -63,8 +67,9 @@ func main() {
 		}
 	}
 
-	log.Println("Starting server on :8080...")
-	if err := r.Run(":8080"); err != nil {
+	addr := cfg.Server.Address()
+	log.Printf("Starting server on %s...", addr)
+	if err := r.Run(addr); err != nil {
 		log.Fatalf("Server startup failed: %v", err)
 	}
 }

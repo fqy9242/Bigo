@@ -1,0 +1,19 @@
+# 本地覆盖配置示例。
+# 复制为 config/application.local.yml 后填写本机配置。
+# 支持 ${ENV_NAME} 和 ${ENV_NAME:默认值}。
+
+server:
+  port: "${BIGO_SERVER_PORT:8080}"
+
+database:
+  dsn: "${BIGO_DATABASE_DSN:root:123456@tcp(127.0.0.1:3306)/bigo?charset=utf8mb4&parseTime=True&loc=Local}"
+
+ai:
+  chat:
+    model: "${BIGO_AI_CHAT_MODEL:${BIGO_AI_MODEL:gpt-4o-mini}}"
+    api_key: "${BIGO_AI_CHAT_API_KEY:${OPENAI_API_KEY}}"
+    base_url: "${BIGO_AI_CHAT_BASE_URL:${BIGO_OPENAI_BASE_URL}}"
+  multimodal:
+    model: "${BIGO_AI_MULTIMODAL_MODEL:${BIGO_AI_MODEL:gpt-4o-mini}}"
+    api_key: "${BIGO_AI_MULTIMODAL_API_KEY:${OPENAI_API_KEY}}"
+    base_url: "${BIGO_AI_MULTIMODAL_BASE_URL:${BIGO_OPENAI_BASE_URL}}"

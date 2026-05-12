@@ -1,5 +1,32 @@
 package model
 
+// CourseSubject 对应 course_subject 表
+type CourseSubject struct {
+	BaseEntity
+	ID          int64  `gorm:"primaryKey;autoIncrement" json:"id"`
+	OwnerUserID int64  `gorm:"column:owner_user_id;not null;index" json:"ownerUserId"`
+	Name        string `gorm:"column:name;type:varchar(128);not null" json:"name"`
+	Description string `gorm:"column:description;type:varchar(512)" json:"description"`
+}
+
+func (CourseSubject) TableName() string {
+	return "course_subject"
+}
+
+// CourseCategory 对应 course_category 表
+type CourseCategory struct {
+	BaseEntity
+	ID          int64  `gorm:"primaryKey;autoIncrement" json:"id"`
+	SubjectID   int64  `gorm:"column:subject_id;not null;index" json:"subjectId"`
+	OwnerUserID int64  `gorm:"column:owner_user_id;not null;index" json:"ownerUserId"`
+	Name        string `gorm:"column:name;type:varchar(128);not null" json:"name"`
+	Description string `gorm:"column:description;type:varchar(512)" json:"description"`
+}
+
+func (CourseCategory) TableName() string {
+	return "course_category"
+}
+
 type BankStatusEnum string
 
 const (
@@ -14,6 +41,8 @@ type QuestionBank struct {
 	ID           int64          `gorm:"primaryKey;autoIncrement" json:"id"`
 	OwnerUserID  int64          `gorm:"column:owner_user_id;not null;index" json:"ownerUserId"`
 	Name         string         `gorm:"column:name;type:varchar(128);not null" json:"name"`
+	SubjectID    int64          `gorm:"column:subject_id;index" json:"subjectId"`
+	CategoryID   int64          `gorm:"column:category_id;index" json:"categoryId"`
 	Description  string         `gorm:"column:description;type:varchar(512)" json:"description"`
 	CoverURL     string         `gorm:"column:cover_url;type:varchar(255)" json:"coverUrl"`
 	Progress     int            `gorm:"column:progress;not null;default:0" json:"progress"`

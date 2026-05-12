@@ -1,0 +1,69 @@
+package config
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestExpandEnvPlaceholders(t *testing.T) {
+	t.Setenv("BIGO_TEST_API_KEY", "test-key")
+	t.Setenv("BIGO_TEST_LEGACY_KEY", "legacy-key")
+
+	content := strings.Join([]string{
+		`api_key: "${BIGO_TEST_API_KEY}"`,
+		`model: "${BIGO_TEST_MODEL:gpt-4o-mini}"`,
+		`base_url: "${BIGO_TEST_BASE_URL}"`,
+		`fallback_key: "${BIGO_TEST_CHAT_KEY:${BIGO_TEST_LEGACY_KEY}}"`,
+	}, "\n")
+
+	expanded := expandEnvPlaceholders(content)
+	if !strings.Contains(expanded, `api_key: "test-key"`) {
+		t.Fatalf("expected api key placeholder to be expanded, got: %s", expanded)
+	}
+	if !strings.Contains(expanded, `model: "gpt-4o-mini"`) {
+		t.Fatalf("expected default value to be used, got: %s", expanded)
+	}
+	if !strings.Contains(expanded, `base_url: ""`) {
+		t.Fatalf("expected missing placeholder to become empty string, got: %s", expanded)
+	}
+	if !strings.Contains(expanded, `fallback_key: "legacy-key"`) {
+		t.Fatalf("expected nested default placeholder to be expanded, got: %s", expanded)
+	}
+}
+
+func TestNormalizeAIConfigCopiesLegacyConfig(t *testing.T) {
+	cfg := &Config{
+		AI: AIConfig{
+			Model:   "legacy-model",
+			APIKey:  "legacy-key",
+			BaseURL: "https://legacy.example/v1",
+		},
+	}
+
+	normalizeAIConfig(cfg)
+
+	if cfg.AI.Chat.Model != "legacy-model" || cfg.AI.Multimodal.Model != "legacy-model" {
+		t.Fatalf("expected legacy model to fill both AI providers, got chat=%q multimodal=%q", cfg.AI.Chat.Model, cfg.AI.Multimodal.Model)
+	}
+	if cfg.AI.Chat.APIKey != "legacy-key" || cfg.AI.Multimodal.APIKey != "legacy-key" {
+		t.Fatalf("expected legacy api key to fill both AI providers")
+	}
+	if cfg.AI.Chat.BaseURL != "https://legacy.example/v1" || cfg.AI.Multimodal.BaseURL != "https://legacy.example/v1" {
+		t.Fatalf("expected legacy base url to fill both AI providers")
+	}
+}
+
+func TestApplicationYAMLParses(t *testing.T) {
+	cfg := defaultConfig()
+	if err := loadYAMLFile("../../config/application.yml", cfg, true); err != nil {
+		t.Fatalf("expected application.yml to parse: %v", err)
+	}
+	normalizeAIConfig(cfg)
+
+	if cfg.AI.Chat.Model == "" || cfg.AI.Multimodal.Model == "" {
+		t.Fatalf("expected both AI providers to have models")
+	}
+	if cfg.Database.MaxIdleConns == 0 || cfg.Database.MaxOpenConns == 0 {
+		t.Fatalf("expected database pool settings to parse")
+	}
+}

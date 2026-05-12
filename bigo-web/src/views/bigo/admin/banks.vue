@@ -102,6 +102,7 @@
           <template #default="scope">
             <ElSpace wrap>
               <ElButton size="small" @click="openDetail(scope.row)">详情</ElButton>
+              <ElButton size="small" @click="openEditDialog(scope.row)">编辑</ElButton>
               <ElButton size="small" type="primary" @click="manageQuestions(scope.row.id)">题目管理</ElButton>
               <ElButton size="small" @click="goImport(scope.row.id)">导入</ElButton>
               <ElPopconfirm title="确认删除该题库吗？" @confirm="removeBank(scope.row.id)">
@@ -115,7 +116,7 @@
       </ElTable>
     </ElCard>
 
-    <ElDialog v-model="createVisible" title="新建题库" width="560px" destroy-on-close>
+    <ElDialog v-model="createVisible" :title="bankDialogTitle" width="560px" destroy-on-close>
       <ElForm ref="formRef" :model="createForm" :rules="rules" label-width="90px">
         <ElFormItem label="名称" prop="name">
           <ElInput v-model.trim="createForm.name" maxlength="128" show-word-limit />
@@ -148,7 +149,7 @@
       </ElForm>
       <template #footer>
         <ElButton @click="createVisible = false">取消</ElButton>
-        <ElButton type="primary" :loading="saving" @click="createBank">创建</ElButton>
+        <ElButton type="primary" :loading="saving" @click="submitBank">{{ bankSubmitText }}</ElButton>
       </template>
     </ElDialog>
 
@@ -186,7 +187,7 @@
 </template>
 
 <script setup lang="ts">
-  import { fetchBankDetail, fetchBankList, fetchCreateBank, fetchDeleteBank } from '@/api/bigo'
+  import { fetchBankDetail, fetchBankList, fetchCreateBank, fetchDeleteBank, fetchUpdateBank } from '@/api/bigo'
   import { ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 
   defineOptions({ name: 'BigoAdminBanks' })
@@ -204,6 +205,7 @@
   const sortBy = ref<'updated_desc' | 'progress_desc' | 'count_desc'>('updated_desc')
 
   const createVisible = ref(false)
+  const editingBank = ref<Api.Bigo.BankItem | null>(null)
   const formRef = ref<FormInstance>()
   const tagInput = ref('')
   const createForm = reactive({
@@ -219,6 +221,10 @@
   const rules = reactive<FormRules>({
     name: [{ required: true, message: '请输入题库名称', trigger: 'blur' }]
   })
+
+  const bankDialogTitle = computed(() => (editingBank.value ? '编辑题库' : '新建题库'))
+
+  const bankSubmitText = computed(() => (editingBank.value ? '保存修改' : '创建'))
 
   const summaryCards = computed(() => {
     const totalBanks = banks.value.length
@@ -363,9 +369,19 @@
   }
 
   const openCreateDialog = () => {
+    editingBank.value = null
     createForm.name = ''
     createForm.description = ''
     createForm.tags = []
+    tagInput.value = ''
+    createVisible.value = true
+  }
+
+  const openEditDialog = (bank: Api.Bigo.BankItem) => {
+    editingBank.value = bank
+    createForm.name = bank.name || ''
+    createForm.description = bank.description || ''
+    createForm.tags = [...(bank.tags || [])]
     tagInput.value = ''
     createVisible.value = true
   }
@@ -385,7 +401,7 @@
     createForm.tags = createForm.tags.filter((item) => item !== tag)
   }
 
-  const createBank = async () => {
+  const submitBank = async () => {
     if (!formRef.value) {
       return
     }
@@ -393,12 +409,23 @@
 
     saving.value = true
     try {
-      await fetchCreateBank({
-        name: createForm.name,
-        description: createForm.description,
-        tags: createForm.tags
-      })
+      if (editingBank.value) {
+        await fetchUpdateBank(editingBank.value.id, {
+          name: createForm.name,
+          subjectId: editingBank.value.subjectId,
+          categoryId: editingBank.value.categoryId,
+          description: createForm.description,
+          tags: createForm.tags
+        })
+      } else {
+        await fetchCreateBank({
+          name: createForm.name,
+          description: createForm.description,
+          tags: createForm.tags
+        })
+      }
       createVisible.value = false
+      editingBank.value = null
       await refresh()
     } finally {
       saving.value = false

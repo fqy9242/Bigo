@@ -67,6 +67,10 @@ declare namespace Api {
     interface BankItem {
       id: number
       name: string
+      subjectId?: number
+      subjectName?: string
+      categoryId?: number
+      categoryName?: string
       description?: string
       coverUrl?: string
       tags?: string[]
@@ -82,6 +86,7 @@ declare namespace Api {
       type: QuestionType
       chapter?: string
       options?: string[]
+      answer?: string
       analysis?: string
       completed?: boolean
       correct?: boolean
@@ -90,6 +95,10 @@ declare namespace Api {
     interface BankDetail {
       id: number
       name: string
+      subjectId?: number
+      subjectName?: string
+      categoryId?: number
+      categoryName?: string
       description?: string
       progress: number
       studiedCount: number
@@ -128,6 +137,22 @@ declare namespace Api {
       importedCount: number
       failedCount: number
       failureReasons?: string[]
+    }
+
+    interface AIImportQuestionDraft {
+      tempId: string
+      title: string
+      type: QuestionType
+      chapter?: string
+      options?: string[]
+      answer?: string
+      analysis?: string
+    }
+
+    interface AIQuestionParseResult {
+      questions: AIImportQuestionDraft[]
+      rawText?: string
+      warnings?: string[]
     }
 
     interface HomeStats {

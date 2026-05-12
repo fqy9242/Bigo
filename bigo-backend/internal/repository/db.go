@@ -3,30 +3,32 @@ package repository
 import (
 	"log"
 	"os"
+	"strings"
 	"time"
 
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"bigo-backend-go/internal/config"
 	"bigo-backend-go/internal/model"
 )
 
 var DB *gorm.DB
 
 // InitDB 初始化数据库连接
-func InitDB(dsn string) {
+func InitDB(cfg config.DatabaseConfig) {
 	newLogger := logger.New(
 		log.New(os.Stdout, "\r\n", log.LstdFlags), // io writer
 		logger.Config{
 			SlowThreshold:             time.Second, // Slow SQL threshold
-			LogLevel:                  logger.Info, // Log level
-			IgnoreRecordNotFoundError: true,        // Ignore ErrRecordNotFound error for logger
-			Colorful:                  true,        // Disable color
+			LogLevel:                  parseLogLevel(cfg.LogLevel),
+			IgnoreRecordNotFoundError: true, // Ignore ErrRecordNotFound error for logger
+			Colorful:                  true, // Disable color
 		},
 	)
 
-	db, err := gorm.Open(mysql.Open(dsn), &gorm.Config{
+	db, err := gorm.Open(mysql.Open(cfg.DSN), &gorm.Config{
 		Logger: newLogger,
 	})
 	if err != nil {
@@ -38,25 +40,27 @@ func InitDB(dsn string) {
 		log.Fatalf("failed to get sql.DB: %v", err)
 	}
 
-	// SetMaxIdleConns sets the maximum number of connections in the idle connection pool.
-	sqlDB.SetMaxIdleConns(10)
-
-	// SetMaxOpenConns sets the maximum number of open connections to the database.
-	sqlDB.SetMaxOpenConns(100)
-
-	// SetConnMaxLifetime sets the maximum amount of time a connection may be reused.
-	sqlDB.SetConnMaxLifetime(time.Hour)
+	sqlDB.SetMaxIdleConns(cfg.MaxIdleConns)
+	sqlDB.SetMaxOpenConns(cfg.MaxOpenConns)
+	connMaxLifetime, err := cfg.ConnMaxLifetimeDuration()
+	if err != nil {
+		log.Fatalf("invalid database config: %v", err)
+	}
+	sqlDB.SetConnMaxLifetime(connMaxLifetime)
 
 	DB = db
 
-	// 自动迁移表结构 (这里可以手动控制或按需迁移)
-	autoMigrate()
+	if cfg.AutoMigrate {
+		autoMigrate()
+	}
 }
 
 func autoMigrate() {
 	err := DB.AutoMigrate(
 		&model.UserAccount{},
 		&model.AuthTokenSession{},
+		&model.CourseSubject{},
+		&model.CourseCategory{},
 		&model.SysRole{},
 		&model.SysPermission{},
 		&model.SysUserRole{},
@@ -73,4 +77,17 @@ func autoMigrate() {
 		log.Fatalf("auto migrate failed: %v", err)
 	}
 	log.Println("Database migration completed.")
+}
+
+func parseLogLevel(value string) logger.LogLevel {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "silent":
+		return logger.Silent
+	case "error":
+		return logger.Error
+	case "warn", "warning":
+		return logger.Warn
+	default:
+		return logger.Info
+	}
 }

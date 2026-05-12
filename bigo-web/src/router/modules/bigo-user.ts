@@ -37,6 +37,19 @@ export const bigoUserRoutes: AppRouteRecord[] = [
     }
   },
   {
+    path: '/user-questions',
+    name: 'UserQuestions',
+    component: '/bigo/admin/questions',
+    meta: {
+      title: '题目管理',
+      icon: 'ri:file-list-3-line',
+      isHide: true,
+      activePath: '/user-banks',
+      keepAlive: true,
+      roles: ['R_USER']
+    }
+  },
+  {
     path: '/user-wrong-book',
     name: 'UserWrongBook',
     component: '/bigo/user/wrong-book',

@@ -51,14 +51,32 @@ export function fetchCreateCategory(payload: { subjectId: number; name: string; 
 
 export function fetchCreateBank(payload: {
   name: string
-  subjectId: number
-  categoryId: number
+  subjectId?: number
+  categoryId?: number
   description?: string
   coverUrl?: string
   tags?: string[]
 }) {
   return request.post<Api.Bigo.BankItem>({
     url: '/banks',
+    params: payload,
+    showSuccessMessage: true
+  })
+}
+
+export function fetchUpdateBank(
+  bankId: number,
+  payload: {
+    name: string
+    subjectId?: number
+    categoryId?: number
+    description?: string
+    coverUrl?: string
+    tags?: string[]
+  }
+) {
+  return request.put<Api.Bigo.BankItem>({
+    url: `/banks/${bankId}`,
     params: payload,
     showSuccessMessage: true
   })
@@ -108,6 +126,32 @@ export function fetchCreateQuestion(
   })
 }
 
+export function fetchUpdateQuestion(
+  bankId: number,
+  questionId: number,
+  payload: {
+    title: string
+    type: string
+    options?: string[]
+    answer?: string
+    chapter?: string
+    analysis?: string
+  }
+) {
+  return request.put<Api.Bigo.QuestionItem>({
+    url: `/banks/${bankId}/questions/${questionId}`,
+    params: payload,
+    showSuccessMessage: true
+  })
+}
+
+export function fetchDeleteQuestion(bankId: number, questionId: number) {
+  return request.del<boolean>({
+    url: `/banks/${bankId}/questions/${questionId}`,
+    showSuccessMessage: true
+  })
+}
+
 export function fetchImportQuestions(bankId: number, file: File) {
   const formData = new FormData()
   formData.append('file', file)
@@ -117,6 +161,35 @@ export function fetchImportQuestions(bankId: number, file: File) {
     data: formData,
     headers: {
       'Content-Type': 'multipart/form-data'
+    },
+    showSuccessMessage: true
+  })
+}
+
+export function fetchAiParseQuestions(bankId: number, questionFiles: File[], answerFiles: File[] = []) {
+  const formData = new FormData()
+  questionFiles.forEach((file) => {
+    formData.append('questionFiles', file)
+  })
+  answerFiles.forEach((file) => {
+    formData.append('answerFiles', file)
+  })
+
+  return request.post<Api.Bigo.AIQuestionParseResult>({
+    url: `/banks/${bankId}/questions/ai-parse`,
+    data: formData,
+    timeout: 120000,
+    headers: {
+      'Content-Type': 'multipart/form-data'
+    }
+  })
+}
+
+export function fetchConfirmAiImportQuestions(bankId: number, questions: Api.Bigo.AIImportQuestionDraft[]) {
+  return request.post<Api.Bigo.ImportResult>({
+    url: `/banks/${bankId}/questions/ai-confirm`,
+    params: {
+      questions
     },
     showSuccessMessage: true
   })

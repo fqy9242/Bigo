@@ -20,7 +20,7 @@
           </ElSelect>
         </ElFormItem>
         <ElFormItem label="关键字">
-          <ElInput v-model.trim="filters.keyword" placeholder="题干/章节/解析" clearable style="width: 220px" />
+          <ElInput v-model.trim="filters.keyword" placeholder="题干/答案/解析" clearable style="width: 220px" />
         </ElFormItem>
         <ElFormItem label="题型">
           <ElSelect v-model="filters.type" style="width: 140px">
@@ -29,12 +29,6 @@
             <ElOption label="多选题" value="multi" />
             <ElOption label="判断题" value="judge" />
             <ElOption label="填空题" value="blank" />
-          </ElSelect>
-        </ElFormItem>
-        <ElFormItem label="章节">
-          <ElSelect v-model="filters.chapter" style="width: 160px">
-            <ElOption label="全部章节" value="all" />
-            <ElOption v-for="chapter in chapterOptions" :key="chapter" :label="chapter" :value="chapter" />
           </ElSelect>
         </ElFormItem>
         <ElFormItem label="状态">
@@ -81,7 +75,7 @@
               <div class="title">{{ scope.row.title }}</div>
               <div class="meta">
                 <ElTag size="small" type="info">{{ typeLabel(scope.row.type) }}</ElTag>
-                <ElTag size="small" effect="plain">{{ scope.row.chapter || '未分章' }}</ElTag>
+                <ElTag size="small" effect="plain">{{ questionChapter(scope.row) }}</ElTag>
               </div>
             </div>
           </template>
@@ -96,11 +90,17 @@
             <ElTag v-else type="info">未作答</ElTag>
           </template>
         </ElTableColumn>
-        <ElTableColumn label="操作" width="200" fixed="right">
+        <ElTableColumn label="操作" width="320" fixed="right">
           <template #default="scope">
-            <ElSpace>
+            <ElSpace wrap>
               <ElButton size="small" @click="openDetail(scope.row)">详情</ElButton>
+              <ElButton size="small" type="primary" @click="openEditQuestion(scope.row)">编辑</ElButton>
               <ElButton size="small" type="primary" plain @click="cloneQuestion(scope.row)">复制新增</ElButton>
+              <ElPopconfirm title="确认删除该题目吗？" @confirm="removeQuestion(scope.row)">
+                <template #reference>
+                  <ElButton size="small" type="danger" plain>删除</ElButton>
+                </template>
+              </ElPopconfirm>
             </ElSpace>
           </template>
         </ElTableColumn>
@@ -111,13 +111,14 @@
       <template v-if="detailQuestion">
         <ElDescriptions :column="1" border>
           <ElDescriptionsItem label="题型">{{ typeLabel(detailQuestion.type) }}</ElDescriptionsItem>
-          <ElDescriptionsItem label="章节">{{ detailQuestion.chapter || '未分章' }}</ElDescriptionsItem>
+          <ElDescriptionsItem label="章节">{{ questionChapter(detailQuestion) }}</ElDescriptionsItem>
           <ElDescriptionsItem label="作答状态">
             <ElTag v-if="detailQuestion.correct === true" type="success">已答对</ElTag>
             <ElTag v-else-if="detailQuestion.correct === false" type="danger">已答错</ElTag>
             <ElTag v-else type="info">未作答</ElTag>
           </ElDescriptionsItem>
           <ElDescriptionsItem label="题干">{{ detailQuestion.title }}</ElDescriptionsItem>
+          <ElDescriptionsItem label="答案">{{ detailQuestion.answer || '-' }}</ElDescriptionsItem>
         </ElDescriptions>
 
         <div class="section-block" v-if="normalizeOptions(detailQuestion).length > 0">
@@ -140,7 +141,7 @@
       </template>
     </ElDrawer>
 
-    <ElDialog v-model="createVisible" title="新增题目" width="760px" destroy-on-close>
+    <ElDialog v-model="createVisible" :title="questionDialogTitle" width="760px" destroy-on-close>
       <ElForm ref="formRef" :model="createForm" :rules="rules" label-width="90px">
         <ElFormItem label="题干" prop="title">
           <ElInput v-model.trim="createForm.title" type="textarea" :rows="3" maxlength="1000" show-word-limit />
@@ -153,10 +154,6 @@
             <ElOption label="填空题" value="blank" />
           </ElSelect>
         </ElFormItem>
-        <ElFormItem label="章节">
-          <ElInput v-model.trim="createForm.chapter" placeholder="可选，不填表示未分章" />
-        </ElFormItem>
-
         <ElFormItem label="选项" v-if="createForm.type !== 'blank'">
           <div class="option-editor">
             <div class="option-row" v-for="(item, index) in optionInputs" :key="index">
@@ -192,7 +189,7 @@
       </ElForm>
       <template #footer>
         <ElButton @click="createVisible = false">取消</ElButton>
-        <ElButton type="primary" :loading="submitting" @click="submitCreate">保存</ElButton>
+        <ElButton type="primary" :loading="submitting" @click="submitQuestion">{{ questionSubmitText }}</ElButton>
       </template>
     </ElDialog>
 
@@ -234,7 +231,14 @@
 </template>
 
 <script setup lang="ts">
-  import { fetchBankDetail, fetchBankList, fetchCreateQuestion, fetchImportQuestions } from '@/api/bigo'
+  import {
+    fetchBankDetail,
+    fetchBankList,
+    fetchCreateQuestion,
+    fetchDeleteQuestion,
+    fetchImportQuestions,
+    fetchUpdateQuestion
+  } from '@/api/bigo'
   import { ElMessage, type FormInstance, type FormRules, type UploadFile, type UploadUserFile } from 'element-plus'
 
   defineOptions({ name: 'BigoAdminQuestions' })
@@ -250,12 +254,12 @@
   const banks = ref<Api.Bigo.BankItem[]>([])
   const currentBankId = ref<number>()
   const currentBankName = ref('')
+  const currentChapterName = ref('')
   const questions = ref<Api.Bigo.QuestionItem[]>([])
 
   const filters = reactive({
     keyword: '',
     type: 'all' as QuestionTypeFilter,
-    chapter: 'all',
     status: 'all' as QuestionStatusFilter,
     sort: 'id_desc' as QuestionSort
   })
@@ -264,13 +268,13 @@
   const detailQuestion = ref<Api.Bigo.QuestionItem>()
 
   const createVisible = ref(false)
+  const editingQuestion = ref<Api.Bigo.QuestionItem | null>(null)
   const formRef = ref<FormInstance>()
   const submitting = ref(false)
   const optionInputs = ref<string[]>(['', ''])
   const createForm = reactive({
     title: '',
     type: 'single',
-    chapter: '',
     answer: '',
     analysis: ''
   })
@@ -287,6 +291,10 @@
     answer: [{ required: true, message: '请输入答案', trigger: 'blur' }]
   })
 
+  const questionDialogTitle = computed(() => (editingQuestion.value ? '编辑题目' : '新增题目'))
+
+  const questionSubmitText = computed(() => (editingQuestion.value ? '保存修改' : '保存'))
+
   const answerPlaceholder = computed(() => {
     const normalized = normalizeType(createForm.type)
     if (normalized === 'single') {
@@ -299,17 +307,6 @@
       return '示例：A（正确）或 B（错误）'
     }
     return '填空题请输入文本答案'
-  })
-
-  const chapterOptions = computed(() => {
-    const set = new Set<string>()
-    questions.value.forEach((item) => {
-      const chapter = String(item.chapter || '').trim()
-      if (chapter) {
-        set.add(chapter)
-      }
-    })
-    return Array.from(set.values())
   })
 
   const stats = computed(() => {
@@ -357,18 +354,14 @@
     if (keyword) {
       list = list.filter((item) => {
         const title = String(item.title || '').toLowerCase()
-        const chapter = String(item.chapter || '').toLowerCase()
+        const answer = String(item.answer || '').toLowerCase()
         const analysis = String(item.analysis || '').toLowerCase()
-        return title.includes(keyword) || chapter.includes(keyword) || analysis.includes(keyword)
+        return title.includes(keyword) || answer.includes(keyword) || analysis.includes(keyword)
       })
     }
 
     if (filters.type !== 'all') {
       list = list.filter((item) => normalizeType(item.type) === filters.type)
-    }
-
-    if (filters.chapter !== 'all') {
-      list = list.filter((item) => String(item.chapter || '').trim() === filters.chapter)
     }
 
     if (filters.status === 'correct') {
@@ -441,6 +434,10 @@
     return String.fromCharCode(65 + index)
   }
 
+  function questionChapter(question: Api.Bigo.QuestionItem | undefined): string {
+    return currentChapterName.value || String(question?.chapter || '').trim() || '未设置章节'
+  }
+
   function normalizeOptions(question: Api.Bigo.QuestionItem): string[] {
     return (question.options || [])
       .map((item) => String(item || '').trim())
@@ -464,9 +461,9 @@
   }
 
   function resetCreateForm(): void {
+    editingQuestion.value = null
     createForm.title = ''
     createForm.type = 'single'
-    createForm.chapter = ''
     createForm.answer = ''
     createForm.analysis = ''
     optionInputs.value = ['', '']
@@ -514,6 +511,7 @@
   const loadBankDetail = async (): Promise<void> => {
     if (!currentBankId.value) {
       currentBankName.value = ''
+      currentChapterName.value = ''
       questions.value = []
       return
     }
@@ -522,10 +520,8 @@
     try {
       const detail = await fetchBankDetail(currentBankId.value)
       currentBankName.value = detail.name
+      currentChapterName.value = detail.categoryName || ''
       questions.value = detail.questions || []
-      if (filters.chapter !== 'all' && !chapterOptions.value.includes(filters.chapter)) {
-        filters.chapter = 'all'
-      }
     } finally {
       tableLoading.value = false
     }
@@ -552,10 +548,10 @@
   }
 
   const cloneQuestion = (question: Api.Bigo.QuestionItem): void => {
+    editingQuestion.value = null
     createForm.title = question.title
     createForm.type = normalizeType(question.type)
-    createForm.chapter = question.chapter || ''
-    createForm.answer = ''
+    createForm.answer = question.answer || ''
     createForm.analysis = question.analysis || ''
 
     if (createForm.type === 'blank') {
@@ -571,7 +567,26 @@
     createVisible.value = true
   }
 
-  const submitCreate = async (): Promise<void> => {
+  const openEditQuestion = (question: Api.Bigo.QuestionItem): void => {
+    editingQuestion.value = question
+    createForm.title = question.title
+    createForm.type = normalizeType(question.type)
+    createForm.answer = question.answer || ''
+    createForm.analysis = question.analysis || ''
+
+    if (createForm.type === 'blank') {
+      optionInputs.value = []
+    } else if (createForm.type === 'judge') {
+      optionInputs.value = ['正确', '错误']
+    } else {
+      const options = normalizeOptions(question)
+      optionInputs.value = options.length > 0 ? options : ['', '']
+    }
+
+    createVisible.value = true
+  }
+
+  const submitQuestion = async (): Promise<void> => {
     if (!formRef.value || !currentBankId.value) {
       return
     }
@@ -586,19 +601,37 @@
 
     submitting.value = true
     try {
-      await fetchCreateQuestion(currentBankId.value, {
+      const payload = {
         title: createForm.title,
         type: createForm.type,
-        chapter: createForm.chapter || undefined,
         answer: createForm.answer,
         analysis: createForm.analysis || undefined,
         options: payloadOptions
-      })
+      }
+
+      if (editingQuestion.value) {
+        await fetchUpdateQuestion(currentBankId.value, editingQuestion.value.id, payload)
+      } else {
+        await fetchCreateQuestion(currentBankId.value, payload)
+      }
       createVisible.value = false
+      editingQuestion.value = null
       await loadBankDetail()
     } finally {
       submitting.value = false
     }
+  }
+
+  const removeQuestion = async (question: Api.Bigo.QuestionItem): Promise<void> => {
+    if (!currentBankId.value) {
+      return
+    }
+    await fetchDeleteQuestion(currentBankId.value, question.id)
+    if (detailQuestion.value?.id === question.id) {
+      detailVisible.value = false
+      detailQuestion.value = undefined
+    }
+    await loadBankDetail()
   }
 
   const openImportDialog = (): void => {
