@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"net/http"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
@@ -32,11 +33,13 @@ func (h *BankHandler) RegisterRoutes(r *gin.RouterGroup) {
 		bankGroup.PUT("/:bankId", h.UpdateBank)
 		bankGroup.GET("/:bankId/practice", h.Practice)
 		bankGroup.POST("/:bankId/practice/reset", h.ResetPractice)
+		bankGroup.GET("/:bankId/questions", h.ListQuestions)
 		bankGroup.POST("/:bankId/questions", h.CreateQuestion)
 		bankGroup.PUT("/:bankId/questions/:questionId", h.UpdateQuestion)
 		bankGroup.DELETE("/:bankId/questions/:questionId", h.DeleteQuestion)
 		bankGroup.POST("/:bankId/questions/import", h.ImportQuestions)
 		bankGroup.POST("/:bankId/questions/ai-parse", h.ParseQuestionsWithAI)
+		bankGroup.GET("/:bankId/questions/ai-parse", h.ParseQuestionsWithAIRequiresPost)
 		bankGroup.POST("/:bankId/questions/ai-confirm", h.ConfirmAIQuestionImport)
 		bankGroup.POST("/:bankId/questions/:questionId/submit", h.SubmitQuestion)
 		bankGroup.DELETE("/:bankId", h.DeleteBank)
@@ -185,6 +188,29 @@ func (h *BankHandler) CreateQuestion(c *gin.Context) {
 	response.Success(c, res)
 }
 
+func (h *BankHandler) ListQuestions(c *gin.Context) {
+	userID := c.GetInt64("userID")
+	bankID, _ := strconv.ParseInt(c.Param("bankId"), 10, 64)
+	page, _ := strconv.Atoi(firstNonEmpty(c.Query("current"), c.Query("page"), "1"))
+	size, _ := strconv.Atoi(firstNonEmpty(c.Query("size"), c.Query("pageSize"), "10"))
+
+	res, err := h.bankService.ListQuestions(
+		userID,
+		bankID,
+		page,
+		size,
+		c.Query("keyword"),
+		c.Query("type"),
+		c.Query("status"),
+		c.Query("sort"),
+	)
+	if err != nil {
+		response.Error(c, 500, err.Error())
+		return
+	}
+	response.Success(c, res)
+}
+
 func (h *BankHandler) UpdateQuestion(c *gin.Context) {
 	userID := c.GetInt64("userID")
 	bankID, _ := strconv.ParseInt(c.Param("bankId"), 10, 64)
@@ -247,12 +273,20 @@ func (h *BankHandler) ParseQuestionsWithAI(c *gin.Context) {
 	questionFiles := form.File["questionFiles"]
 	answerFiles := form.File["answerFiles"]
 
-	res, err := h.bankService.ParseQuestionsWithAI(userID, bankID, questionFiles, answerFiles)
+	res, err := h.bankService.ParseQuestionsWithAI(c.Request.Context(), userID, bankID, questionFiles, answerFiles)
 	if err != nil {
 		response.Error(c, 500, err.Error())
 		return
 	}
 	response.Success(c, res)
+}
+
+func (h *BankHandler) ParseQuestionsWithAIRequiresPost(c *gin.Context) {
+	c.JSON(http.StatusMethodNotAllowed, response.Result{
+		Code:    405,
+		Message: "AI 解析接口只支持 POST，请在导入页面点击“AI 解析并核对”提交图片",
+		Data:    nil,
+	})
 }
 
 func (h *BankHandler) ConfirmAIQuestionImport(c *gin.Context) {
@@ -284,12 +318,21 @@ func (h *BankHandler) SubmitQuestion(c *gin.Context) {
 		return
 	}
 
-	res, err := h.bankService.SubmitQuestion(userID, bankID, questionID, req)
+	res, err := h.bankService.SubmitQuestion(c.Request.Context(), userID, bankID, questionID, req)
 	if err != nil {
 		response.Error(c, 500, err.Error())
 		return
 	}
 	response.Success(c, res)
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if value != "" {
+			return value
+		}
+	}
+	return ""
 }
 
 func (h *BankHandler) DeleteBank(c *gin.Context) {

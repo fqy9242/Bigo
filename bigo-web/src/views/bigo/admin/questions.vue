@@ -8,6 +8,7 @@
         </div>
         <ElSpace>
           <ElButton @click="refresh" :loading="loading">刷新</ElButton>
+          <ElButton :disabled="!currentBankId" @click="openExportDialog">导出题目</ElButton>
           <ElButton type="primary" :disabled="!currentBankId" @click="openImportDialog">导入题目</ElButton>
           <ElButton type="success" :disabled="!currentBankId" @click="openCreateQuestion">新增题目</ElButton>
         </ElSpace>
@@ -29,6 +30,7 @@
             <ElOption label="多选题" value="multi" />
             <ElOption label="判断题" value="judge" />
             <ElOption label="填空题" value="blank" />
+            <ElOption label="问答题" value="open" />
           </ElSelect>
         </ElFormItem>
         <ElFormItem label="状态">
@@ -63,16 +65,23 @@
       <template #header>
         <div class="table-head">
           <span>{{ currentBankName || '题目列表' }}</span>
-          <span class="sub">共 {{ filteredQuestions.length }} 题</span>
+          <span class="sub">共 {{ pagination.total }} 题，已选 {{ selectedQuestions.length }} 题</span>
         </div>
       </template>
 
-      <ElTable :data="filteredQuestions" border height="560" v-loading="tableLoading">
+      <ElTable
+        :data="questions"
+        border
+        height="560"
+        v-loading="tableLoading"
+        @selection-change="onSelectionChange"
+      >
+        <ElTableColumn type="selection" width="48" />
         <ElTableColumn prop="id" label="ID" width="90" />
         <ElTableColumn label="题目信息" min-width="360">
           <template #default="scope">
             <div class="question-main">
-              <div class="title">{{ scope.row.title }}</div>
+              <div class="title">{{ questionTitleSummary(scope.row) }}</div>
               <div class="meta">
                 <ElTag size="small" type="info">{{ typeLabel(scope.row.type) }}</ElTag>
                 <ElTag size="small" effect="plain">{{ questionChapter(scope.row) }}</ElTag>
@@ -105,6 +114,18 @@
           </template>
         </ElTableColumn>
       </ElTable>
+
+      <div class="pagination-row">
+        <ElPagination
+          v-model:current-page="pagination.current"
+          v-model:page-size="pagination.size"
+          :page-sizes="[10, 20, 50, 100]"
+          layout="total, sizes, prev, pager, next, jumper"
+          :total="pagination.total"
+          @size-change="handlePageSizeChange"
+          @current-change="loadQuestionPage"
+        />
+      </div>
     </ElCard>
 
     <ElDrawer v-model="detailVisible" size="620px" :title="`题目详情 #${detailQuestion?.id || ''}`">
@@ -117,7 +138,9 @@
             <ElTag v-else-if="detailQuestion.correct === false" type="danger">已答错</ElTag>
             <ElTag v-else type="info">未作答</ElTag>
           </ElDescriptionsItem>
-          <ElDescriptionsItem label="题干">{{ detailQuestion.title }}</ElDescriptionsItem>
+          <ElDescriptionsItem label="题干">
+            <div class="markdown-body question-markdown" v-highlight v-html="renderQuestionMarkdown(detailQuestion.title)" />
+          </ElDescriptionsItem>
           <ElDescriptionsItem label="答案">{{ detailQuestion.answer || '-' }}</ElDescriptionsItem>
         </ElDescriptions>
 
@@ -138,23 +161,77 @@
           <h4>题目解析</h4>
           <ElAlert type="info" :closable="false">{{ detailQuestion.analysis }}</ElAlert>
         </div>
+
+        <div class="section-block" v-if="normalizeType(detailQuestion.type) === 'open' && detailQuestion.subQuestions?.length">
+          <h4>小问</h4>
+          <div v-for="(item, index) in detailQuestion.subQuestions" :key="item.id || index" class="sub-question-preview">
+            <div class="sub-question-title">小问 {{ index + 1 }}</div>
+            <div class="markdown-body question-markdown" v-highlight v-html="renderQuestionMarkdown(item.title)" />
+            <div v-if="item.answer" class="sub-question-meta"><strong>参考答案：</strong>{{ item.answer }}</div>
+            <div v-if="item.analysis" class="sub-question-meta"><strong>解析：</strong>{{ item.analysis }}</div>
+          </div>
+        </div>
       </template>
     </ElDrawer>
 
     <ElDialog v-model="createVisible" :title="questionDialogTitle" width="760px" destroy-on-close>
       <ElForm ref="formRef" :model="createForm" :rules="rules" label-width="90px">
-        <ElFormItem label="题干" prop="title">
-          <ElInput v-model.trim="createForm.title" type="textarea" :rows="3" maxlength="1000" show-word-limit />
-        </ElFormItem>
         <ElFormItem label="题型" prop="type">
           <ElSelect v-model="createForm.type" style="width: 200px" @change="handleTypeChange">
             <ElOption label="单选题" value="single" />
             <ElOption label="多选题" value="multi" />
             <ElOption label="判断题" value="judge" />
             <ElOption label="填空题" value="blank" />
+            <ElOption label="问答题" value="open" />
           </ElSelect>
         </ElFormItem>
-        <ElFormItem label="选项" v-if="createForm.type !== 'blank'">
+        <ElFormItem :label="normalizeType(createForm.type) === 'open' ? '图文题干' : '题干'" prop="title">
+          <BigoMarkdownEditor
+            v-if="normalizeType(createForm.type) === 'open'"
+            v-model="createForm.title"
+            placeholder="请输入 Markdown 题干，可粘贴、拖拽或选择图片"
+            :min-height="320"
+            :upload-image="uploadQuestionImage"
+          />
+          <ElInput v-else v-model.trim="createForm.title" type="textarea" :rows="5" maxlength="4000" show-word-limit />
+        </ElFormItem>
+        <ElFormItem v-if="normalizeType(createForm.type) === 'open'" label="小问">
+          <div class="sub-question-editor">
+            <div
+              v-for="(item, index) in createForm.subQuestions"
+              :key="item.id"
+              class="sub-question-item"
+            >
+              <div class="sub-question-head">
+                <span>小问 {{ index + 1 }}</span>
+                <ElButton type="danger" link @click="removeSubQuestion(index)">删除</ElButton>
+              </div>
+              <BigoMarkdownEditor
+                v-model="item.title"
+                placeholder="请输入小问题干，可粘贴、拖拽或选择图片"
+                :min-height="220"
+                :upload-image="uploadQuestionImage"
+              />
+              <ElInput
+                v-model.trim="item.answer"
+                class="mt-2"
+                type="textarea"
+                :rows="3"
+                placeholder="该小问参考答案"
+              />
+              <ElInput
+                v-model.trim="item.analysis"
+                class="mt-2"
+                type="textarea"
+                :rows="2"
+                placeholder="该小问解析，可空"
+              />
+            </div>
+
+            <ElButton plain @click="addSubQuestion">添加小问</ElButton>
+          </div>
+        </ElFormItem>
+        <ElFormItem label="选项" v-if="!isTextAnswerType(createForm.type)">
           <div class="option-editor">
             <div class="option-row" v-for="(item, index) in optionInputs" :key="index">
               <span class="index">{{ optionLabel(index) }}</span>
@@ -179,8 +256,13 @@
           </div>
         </ElFormItem>
 
-        <ElFormItem label="答案" prop="answer">
-          <ElInput v-model.trim="createForm.answer" :placeholder="answerPlaceholder" />
+        <ElFormItem :label="normalizeType(createForm.type) === 'open' ? '参考答案' : '答案'" prop="answer">
+          <ElInput
+            v-model.trim="createForm.answer"
+            :type="normalizeType(createForm.type) === 'open' ? 'textarea' : 'text'"
+            :rows="normalizeType(createForm.type) === 'open' ? 4 : undefined"
+            :placeholder="answerPlaceholder"
+          />
         </ElFormItem>
 
         <ElFormItem label="解析">
@@ -198,7 +280,7 @@
         type="info"
         show-icon
         :closable="false"
-        title="支持导入 .doc/.docx/.pdf/.txt 文件，推荐按模板排版后导入。"
+        title="支持导入从题目管理导出的 JSON 或 Markdown 文件。"
       />
 
       <ElUpload
@@ -206,7 +288,7 @@
         drag
         :auto-upload="false"
         :limit="1"
-        accept=".doc,.docx,.pdf,.txt,.md"
+        accept=".json,.md,.markdown"
         :file-list="importFileList"
         @change="handleImportFileChange"
         @remove="handleImportFileRemove"
@@ -227,23 +309,53 @@
         <ElButton type="primary" :loading="importing" :disabled="!importRawFile" @click="submitImport">开始导入</ElButton>
       </template>
     </ElDialog>
+
+    <ElDialog v-model="exportVisible" title="导出题目" width="520px" destroy-on-close>
+      <ElForm label-width="96px">
+        <ElFormItem label="导出范围">
+          <ElRadioGroup v-model="exportScope">
+            <ElRadio value="selected" :disabled="selectedQuestions.length === 0">已选题目</ElRadio>
+            <ElRadio value="page">当前页</ElRadio>
+          </ElRadioGroup>
+        </ElFormItem>
+        <ElFormItem label="文件格式">
+          <ElRadioGroup v-model="exportFormat">
+            <ElRadio value="json">JSON</ElRadio>
+            <ElRadio value="markdown">Markdown</ElRadio>
+          </ElRadioGroup>
+        </ElFormItem>
+      </ElForm>
+      <ElAlert
+        type="info"
+        :closable="false"
+        title="导出的 JSON/Markdown 都可以通过“导入题目”回导。Markdown 文件内会包含 bigo-json 数据块。"
+      />
+      <template #footer>
+        <ElButton @click="exportVisible = false">取消</ElButton>
+        <ElButton type="primary" @click="exportQuestions">导出</ElButton>
+      </template>
+    </ElDialog>
   </div>
 </template>
 
 <script setup lang="ts">
   import {
-    fetchBankDetail,
     fetchBankList,
     fetchCreateQuestion,
     fetchDeleteQuestion,
     fetchImportQuestions,
-    fetchUpdateQuestion
+    fetchQuestionPage,
+    fetchUpdateQuestion,
+    fetchUploadImage
   } from '@/api/bigo'
+  import BigoMarkdownEditor from '@/components/business/bigo-markdown-editor/index.vue'
+  import '@/assets/styles/core/md.scss'
+  import { renderQuestionMarkdown } from '@/utils/bigo/markdown'
   import { ElMessage, type FormInstance, type FormRules, type UploadFile, type UploadUserFile } from 'element-plus'
 
   defineOptions({ name: 'BigoAdminQuestions' })
 
-  type QuestionTypeFilter = 'all' | 'single' | 'multi' | 'judge' | 'blank'
+  type QuestionTypeFilter = 'all' | 'single' | 'multi' | 'judge' | 'blank' | 'open'
   type QuestionStatusFilter = 'all' | 'unanswered' | 'correct' | 'wrong'
   type QuestionSort = 'id_desc' | 'id_asc' | 'wrong_first' | 'unanswered_first'
 
@@ -256,6 +368,12 @@
   const currentBankName = ref('')
   const currentChapterName = ref('')
   const questions = ref<Api.Bigo.QuestionItem[]>([])
+  const selectedQuestions = ref<Api.Bigo.QuestionItem[]>([])
+  const pagination = reactive({
+    current: 1,
+    size: 10,
+    total: 0
+  })
 
   const filters = reactive({
     keyword: '',
@@ -276,7 +394,8 @@
     title: '',
     type: 'single',
     answer: '',
-    analysis: ''
+    analysis: '',
+    subQuestions: [] as Api.Bigo.OpenSubQuestion[]
   })
 
   const importVisible = ref(false)
@@ -284,6 +403,9 @@
   const importRawFile = ref<File>()
   const importFileList = ref<UploadUserFile[]>([])
   const importResult = ref<Api.Bigo.ImportResult>()
+  const exportVisible = ref(false)
+  const exportFormat = ref<'json' | 'markdown'>('json')
+  const exportScope = ref<'selected' | 'page'>('selected')
 
   const rules = reactive<FormRules>({
     title: [{ required: true, message: '请输入题干', trigger: 'blur' }],
@@ -306,6 +428,9 @@
     if (normalized === 'judge') {
       return '示例：A（正确）或 B（错误）'
     }
+    if (normalized === 'open') {
+      return '填写参考答案，AI 判分时会作为评分参考，不要求用户逐字一致'
+    }
     return '填空题请输入文本答案'
   })
 
@@ -315,6 +440,7 @@
     const multiCount = questions.value.filter((item) => normalizeType(item.type) === 'multi').length
     const judgeCount = questions.value.filter((item) => normalizeType(item.type) === 'judge').length
     const blankCount = questions.value.filter((item) => normalizeType(item.type) === 'blank').length
+    const openCount = questions.value.filter((item) => normalizeType(item.type) === 'open').length
 
     const answered = questions.value.filter((item) => item.correct === true || item.correct === false).length
     const correct = questions.value.filter((item) => item.correct === true).length
@@ -328,6 +454,7 @@
       multiCount,
       judgeCount,
       blankCount,
+      openCount,
       answered,
       wrong,
       accuracy
@@ -341,77 +468,29 @@
       { label: '多选题', value: stats.value.multiCount },
       { label: '判断题', value: stats.value.judgeCount },
       { label: '填空题', value: stats.value.blankCount },
+      { label: '问答题', value: stats.value.openCount },
       { label: '已作答', value: stats.value.answered },
       { label: '错题数', value: stats.value.wrong },
       { label: '正确率', value: `${stats.value.accuracy.toFixed(2)}%` }
     ]
   })
 
-  const filteredQuestions = computed(() => {
-    let list = [...questions.value]
-
-    const keyword = filters.keyword.trim().toLowerCase()
-    if (keyword) {
-      list = list.filter((item) => {
-        const title = String(item.title || '').toLowerCase()
-        const answer = String(item.answer || '').toLowerCase()
-        const analysis = String(item.analysis || '').toLowerCase()
-        return title.includes(keyword) || answer.includes(keyword) || analysis.includes(keyword)
-      })
-    }
-
-    if (filters.type !== 'all') {
-      list = list.filter((item) => normalizeType(item.type) === filters.type)
-    }
-
-    if (filters.status === 'correct') {
-      list = list.filter((item) => item.correct === true)
-    } else if (filters.status === 'wrong') {
-      list = list.filter((item) => item.correct === false)
-    } else if (filters.status === 'unanswered') {
-      list = list.filter((item) => item.correct !== true && item.correct !== false)
-    }
-
-    if (filters.sort === 'id_asc') {
-      list.sort((a, b) => a.id - b.id)
-    } else if (filters.sort === 'wrong_first') {
-      list.sort((a, b) => {
-        const scoreA = a.correct === false ? 0 : a.correct === true ? 1 : 2
-        const scoreB = b.correct === false ? 0 : b.correct === true ? 1 : 2
-        if (scoreA !== scoreB) {
-          return scoreA - scoreB
-        }
-        return a.id - b.id
-      })
-    } else if (filters.sort === 'unanswered_first') {
-      list.sort((a, b) => {
-        const scoreA = a.correct === undefined || a.correct === null ? 0 : a.correct === false ? 1 : 2
-        const scoreB = b.correct === undefined || b.correct === null ? 0 : b.correct === false ? 1 : 2
-        if (scoreA !== scoreB) {
-          return scoreA - scoreB
-        }
-        return a.id - b.id
-      })
-    } else {
-      list.sort((a, b) => b.id - a.id)
-    }
-
-    return list
-  })
-
   function normalizeType(type: string | undefined): QuestionTypeFilter {
     const value = String(type || '').trim().toLowerCase()
-    if (['single', 'single_choice', 'single-choice', 'radio'].includes(value)) {
+    if (['single', 'single_choice', 'single-choice', 'radio', '单选', '单选题'].includes(value)) {
       return 'single'
     }
-    if (['multi', 'multiple', 'multiple_choice', 'multiple-choice', 'checkbox'].includes(value)) {
+    if (['multi', 'multiple', 'multiple_choice', 'multiple-choice', 'checkbox', '多选', '多选题'].includes(value)) {
       return 'multi'
     }
-    if (['judge', 'boolean', 'true_false', 'judgement'].includes(value)) {
+    if (['judge', 'boolean', 'true_false', 'judgement', '判断', '判断题'].includes(value)) {
       return 'judge'
     }
-    if (['blank', 'fill', 'fill_blank', 'fill-in-the-blank'].includes(value)) {
+    if (['blank', 'fill', 'fill_blank', 'fill-in-the-blank', '填空', '填空题'].includes(value)) {
       return 'blank'
+    }
+    if (['open', 'qa', 'essay', 'short_answer', 'short-answer', '问答', '问答题', '开放题', '简答', '简答题'].includes(value)) {
+      return 'open'
     }
     return 'single'
   }
@@ -427,7 +506,15 @@
     if (normalized === 'blank') {
       return '填空题'
     }
+    if (normalized === 'open') {
+      return '问答题'
+    }
     return '单选题'
+  }
+
+  function isTextAnswerType(type: string | undefined): boolean {
+    const normalized = normalizeType(type)
+    return normalized === 'blank' || normalized === 'open'
   }
 
   function optionLabel(index: number): string {
@@ -443,6 +530,19 @@
       .map((item) => String(item || '').trim())
       .filter(Boolean)
       .map((item) => item.replace(/^[A-Ha-h][\.、\s]+/, '').trim())
+  }
+
+  function questionTitleSummary(question: Api.Bigo.QuestionItem): string {
+    const rawTitle = String(question.title || '')
+    const normalized = rawTitle
+      .replace(/!\[[^\]]*]\([^)]+\)/g, '[图片]')
+      .replace(/```[\s\S]*?```/g, '[代码]')
+      .replace(/[#>*_`~\[\]()]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+
+    const summary = normalized || (normalizeType(question.type) === 'open' ? '图文题干' : '未填写题干')
+    return summary.length > 120 ? `${summary.slice(0, 120)}...` : summary
   }
 
   function addOption(): void {
@@ -466,16 +566,22 @@
     createForm.type = 'single'
     createForm.answer = ''
     createForm.analysis = ''
+    createForm.subQuestions = []
     optionInputs.value = ['', '']
   }
 
   function handleTypeChange(value: string): void {
     const normalized = normalizeType(value)
 
-    if (normalized === 'blank') {
+    if (normalized === 'blank' || normalized === 'open') {
       optionInputs.value = []
+      if (normalized !== 'open') {
+        createForm.subQuestions = []
+      }
       return
     }
+
+    createForm.subQuestions = []
 
     if (normalized === 'judge') {
       optionInputs.value = ['正确', '错误']
@@ -491,7 +597,7 @@
   }
 
   function buildPayloadOptions(): string[] | undefined {
-    if (normalizeType(createForm.type) === 'blank') {
+    if (isTextAnswerType(createForm.type)) {
       return undefined
     }
 
@@ -499,6 +605,44 @@
       .map((item) => String(item || '').trim())
       .filter(Boolean)
       .map((item) => item.replace(/^[A-Ha-h][\.、\s]+/, '').trim())
+  }
+
+  function addSubQuestion(): void {
+    createForm.subQuestions.push({
+      id: `sub-${Date.now()}-${createForm.subQuestions.length + 1}`,
+      title: '',
+      answer: '',
+      analysis: ''
+    })
+  }
+
+  function removeSubQuestion(index: number): void {
+    createForm.subQuestions.splice(index, 1)
+  }
+
+  function cleanSubQuestions(items: Api.Bigo.OpenSubQuestion[]): Api.Bigo.OpenSubQuestion[] {
+    return items
+      .map((item, index) => ({
+        id: item.id || `sub-${index + 1}`,
+        title: String(item.title || '').trim(),
+        answer: String(item.answer || '').trim(),
+        analysis: String(item.analysis || '').trim()
+      }))
+      .filter((item) => item.title || item.answer || item.analysis)
+  }
+
+  function cloneSubQuestions(items: Api.Bigo.OpenSubQuestion[] | undefined): Api.Bigo.OpenSubQuestion[] {
+    return (items || []).map((item, index) => ({
+      id: item.id || `sub-${index + 1}`,
+      title: item.title || '',
+      answer: item.answer || '',
+      analysis: item.analysis || ''
+    }))
+  }
+
+  const uploadQuestionImage = async (file: File): Promise<string> => {
+    const result = await fetchUploadImage(file)
+    return result.url
   }
 
   const loadBanks = async (): Promise<void> => {
@@ -516,15 +660,43 @@
       return
     }
 
+    const selectedBank = banks.value.find((item) => item.id === currentBankId.value)
+    currentBankName.value = selectedBank?.name || ''
+    currentChapterName.value = selectedBank?.categoryName || ''
+    await loadQuestionPage()
+  }
+
+  const loadQuestionPage = async (): Promise<void> => {
+    if (!currentBankId.value) {
+      questions.value = []
+      pagination.total = 0
+      selectedQuestions.value = []
+      return
+    }
+
     tableLoading.value = true
     try {
-      const detail = await fetchBankDetail(currentBankId.value)
-      currentBankName.value = detail.name
-      currentChapterName.value = detail.categoryName || ''
-      questions.value = detail.questions || []
+      const result = await fetchQuestionPage(currentBankId.value, {
+        current: pagination.current,
+        size: pagination.size,
+        keyword: filters.keyword || undefined,
+        type: filters.type === 'all' ? undefined : filters.type,
+        status: filters.status === 'all' ? undefined : filters.status,
+        sort: filters.sort
+      })
+      questions.value = result.records || []
+      pagination.current = result.current || pagination.current
+      pagination.size = result.size || pagination.size
+      pagination.total = result.total || 0
+      selectedQuestions.value = []
     } finally {
       tableLoading.value = false
     }
+  }
+
+  const handlePageSizeChange = async (): Promise<void> => {
+    pagination.current = 1
+    await loadQuestionPage()
   }
 
   const refresh = async (): Promise<void> => {
@@ -553,8 +725,9 @@
     createForm.type = normalizeType(question.type)
     createForm.answer = question.answer || ''
     createForm.analysis = question.analysis || ''
+    createForm.subQuestions = normalizeType(question.type) === 'open' ? cloneSubQuestions(question.subQuestions) : []
 
-    if (createForm.type === 'blank') {
+    if (isTextAnswerType(createForm.type)) {
       optionInputs.value = []
     } else {
       const options = normalizeOptions(question)
@@ -573,8 +746,9 @@
     createForm.type = normalizeType(question.type)
     createForm.answer = question.answer || ''
     createForm.analysis = question.analysis || ''
+    createForm.subQuestions = normalizeType(question.type) === 'open' ? cloneSubQuestions(question.subQuestions) : []
 
-    if (createForm.type === 'blank') {
+    if (isTextAnswerType(createForm.type)) {
       optionInputs.value = []
     } else if (createForm.type === 'judge') {
       optionInputs.value = ['正确', '错误']
@@ -594,8 +768,14 @@
     await formRef.value.validate()
 
     const payloadOptions = buildPayloadOptions()
-    if (normalizeType(createForm.type) !== 'blank' && (!payloadOptions || payloadOptions.length < 2)) {
+    if (!isTextAnswerType(createForm.type) && (!payloadOptions || payloadOptions.length < 2)) {
       ElMessage.error('选择题或判断题至少需要 2 个选项')
+      return
+    }
+    const subQuestions = normalizeType(createForm.type) === 'open' ? cleanSubQuestions(createForm.subQuestions) : []
+    const invalidSubQuestion = subQuestions.findIndex((item) => !item.title)
+    if (invalidSubQuestion >= 0) {
+      ElMessage.error(`第 ${invalidSubQuestion + 1} 个小问缺少题干`)
       return
     }
 
@@ -606,7 +786,8 @@
         type: createForm.type,
         answer: createForm.answer,
         analysis: createForm.analysis || undefined,
-        options: payloadOptions
+        options: payloadOptions,
+        subQuestions
       }
 
       if (editingQuestion.value) {
@@ -616,7 +797,7 @@
       }
       createVisible.value = false
       editingQuestion.value = null
-      await loadBankDetail()
+      await loadQuestionPage()
     } finally {
       submitting.value = false
     }
@@ -631,7 +812,116 @@
       detailVisible.value = false
       detailQuestion.value = undefined
     }
-    await loadBankDetail()
+    await loadQuestionPage()
+  }
+
+  const onSelectionChange = (items: Api.Bigo.QuestionItem[]): void => {
+    selectedQuestions.value = items
+  }
+
+  const openExportDialog = (): void => {
+    if (!currentBankId.value) {
+      ElMessage.warning('请先选择题库')
+      return
+    }
+    exportScope.value = selectedQuestions.value.length > 0 ? 'selected' : 'page'
+    exportVisible.value = true
+  }
+
+  const exportQuestions = (): void => {
+    const source = exportScope.value === 'selected' ? selectedQuestions.value : questions.value
+    if (source.length === 0) {
+      ElMessage.warning('没有可导出的题目')
+      return
+    }
+
+    const payload = {
+      format: 'bigo-question-export-v1',
+      exportedAt: new Date().toISOString(),
+      questions: source.map(toExportQuestion)
+    }
+
+    const filename = `${currentBankName.value || 'questions'}-${Date.now()}`
+    if (exportFormat.value === 'markdown') {
+      downloadTextFile(`${filename}.md`, buildMarkdownExport(payload))
+    } else {
+      downloadTextFile(`${filename}.json`, JSON.stringify(payload, null, 2))
+    }
+    exportVisible.value = false
+  }
+
+  const toExportQuestion = (question: Api.Bigo.QuestionItem) => ({
+    title: question.title || '',
+    type: normalizeType(question.type),
+    chapter: question.chapter || '',
+    options: normalizeOptions(question),
+    answer: question.answer || '',
+    analysis: question.analysis || '',
+    subQuestions: cloneSubQuestions(question.subQuestions)
+  })
+
+  const buildMarkdownExport = (payload: { format: string; exportedAt: string; questions: any[] }) => {
+    const readable = payload.questions
+      .map((question, index) => {
+        const lines = [`## ${index + 1}. ${questionTitleForExport(question.title)}`, '', `题型：${typeLabel(question.type)}`]
+        if (question.title) {
+          lines.push('', '题干：', '', question.title)
+        }
+        if (question.options?.length) {
+          lines.push('', '选项：')
+          question.options.forEach((option: string, optionIndex: number) => {
+            lines.push(`- ${optionLabel(optionIndex)}. ${option}`)
+          })
+        }
+        lines.push('', `参考答案：${question.answer || '-'}`)
+        if (question.analysis) {
+          lines.push('', `解析：${question.analysis}`)
+        }
+        if (question.subQuestions?.length) {
+          lines.push('', '小问：')
+          question.subQuestions.forEach((item: Api.Bigo.OpenSubQuestion, subIndex: number) => {
+            lines.push('', `### 小问 ${subIndex + 1}`, '', item.title || '')
+            if (item.answer) {
+              lines.push('', `参考答案：${item.answer}`)
+            }
+            if (item.analysis) {
+              lines.push('', `解析：${item.analysis}`)
+            }
+          })
+        }
+        return lines.join('\n')
+      })
+      .join('\n\n---\n\n')
+
+    return [
+      '# BIGO 题目导出',
+      '',
+      readable,
+      '',
+      '<!-- 以下数据块用于回导，请勿删除 -->',
+      '```bigo-json',
+      JSON.stringify(payload, null, 2),
+      '```',
+      ''
+    ].join('\n')
+  }
+
+  const questionTitleForExport = (title: string) => {
+    const summary = title
+      .replace(/!\[[^\]]*]\([^)]+\)/g, '[图片]')
+      .replace(/\s+/g, ' ')
+      .trim()
+    return summary.length > 80 ? `${summary.slice(0, 80)}...` : summary || '题干'
+  }
+
+  const downloadTextFile = (filename: string, content: string): void => {
+    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = filename
+    link.click()
+    URL.revokeObjectURL(url)
   }
 
   const openImportDialog = (): void => {
@@ -665,7 +955,7 @@
     importing.value = true
     try {
       importResult.value = await fetchImportQuestions(currentBankId.value, importRawFile.value)
-      await loadBankDetail()
+      await loadQuestionPage()
     } finally {
       importing.value = false
     }
@@ -685,6 +975,14 @@
       openImportDialog()
     }
   })
+
+  watch(
+    [() => filters.keyword, () => filters.type, () => filters.status, () => filters.sort],
+    async () => {
+      pagination.current = 1
+      await loadQuestionPage()
+    }
+  )
 </script>
 
 <style scoped>
@@ -759,6 +1057,12 @@
     margin-top: 16px;
   }
 
+  .pagination-row {
+    display: flex;
+    justify-content: flex-end;
+    padding-top: 16px;
+  }
+
   .section-block h4 {
     margin-bottom: 10px;
     font-size: 15px;
@@ -789,6 +1093,52 @@
     margin: 0;
     color: #64748b;
     font-size: 12px;
+  }
+
+  .sub-question-editor {
+    display: flex;
+    width: 100%;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .sub-question-item,
+  .sub-question-preview {
+    padding: 12px;
+    border: 1px solid var(--el-border-color-lighter);
+    border-radius: 8px;
+    background: var(--el-fill-color-extra-light);
+  }
+
+  .sub-question-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 10px;
+    font-weight: 600;
+    color: var(--el-text-color-primary);
+  }
+
+  .sub-question-title {
+    margin-bottom: 8px;
+    font-weight: 700;
+    color: var(--el-text-color-primary);
+  }
+
+  .sub-question-meta {
+    margin-top: 8px;
+    color: var(--el-text-color-regular);
+    line-height: 1.6;
+  }
+
+  :deep(.question-markdown) {
+    max-width: 100%;
+
+    img {
+      max-width: 100%;
+      border-radius: 6px;
+      border: 1px solid #e5e7eb;
+    }
   }
 
   @media (max-width: 992px) {

@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "vite --open",
     "build": "vue-tsc --noEmit && vite build",
+    "test:bigo": "tsx scripts/bigo-open-answer.test.ts",
     "serve": "vite preview",
     "lint": "eslint",
     "fix": "eslint --fix",

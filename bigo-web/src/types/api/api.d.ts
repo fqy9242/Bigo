@@ -62,7 +62,7 @@ declare namespace Api {
   }
 
   namespace Bigo {
-    type QuestionType = 'single' | 'multi' | 'judge' | 'blank' | string
+    type QuestionType = 'single' | 'multi' | 'judge' | 'blank' | 'open' | string
 
     interface BankItem {
       id: number
@@ -88,8 +88,16 @@ declare namespace Api {
       options?: string[]
       answer?: string
       analysis?: string
+      subQuestions?: OpenSubQuestion[]
       completed?: boolean
       correct?: boolean
+    }
+
+    interface OpenSubQuestion {
+      id: string
+      title: string
+      answer?: string
+      analysis?: string
     }
 
     interface BankDetail {
@@ -123,6 +131,9 @@ declare namespace Api {
       correct: boolean
       selectedOption?: string
       correctAnswer?: string
+      analysis?: string
+      aiScore?: number
+      aiFeedback?: string
       bankProgress: number
       bankStudiedCount: number
       bankTotalCount: number
@@ -147,12 +158,19 @@ declare namespace Api {
       options?: string[]
       answer?: string
       analysis?: string
+      subQuestions?: OpenSubQuestion[]
     }
 
     interface AIQuestionParseResult {
       questions: AIImportQuestionDraft[]
       rawText?: string
       warnings?: string[]
+    }
+
+    interface UploadImageResult {
+      url: string
+      key: string
+      filename: string
     }
 
     interface HomeStats {

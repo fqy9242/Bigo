@@ -24,6 +24,7 @@ func main() {
 	if err := service.InitAiService(cfg.AI); err != nil {
 		log.Fatalf("Failed to init AI service: %v", err)
 	}
+	service.InitStorageService(cfg.Storage)
 
 	r := gin.Default()
 
@@ -60,6 +61,10 @@ func main() {
 			// 注册 AI 路由
 			aiHandler := handler.NewAiHandler()
 			aiHandler.RegisterRoutes(protectedV1)
+
+			// 注册上传路由
+			uploadHandler := handler.NewUploadHandler()
+			uploadHandler.RegisterRoutes(protectedV1)
 
 			// 注册题库路由
 			bankHandler := handler.NewBankHandler()

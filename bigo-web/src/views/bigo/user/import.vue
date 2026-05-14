@@ -188,6 +188,7 @@
             <ElTag type="info" effect="plain">多选 {{ reviewStats.multi }}</ElTag>
             <ElTag type="info" effect="plain">判断 {{ reviewStats.judge }}</ElTag>
             <ElTag type="info" effect="plain">填空 {{ reviewStats.blank }}</ElTag>
+            <ElTag type="info" effect="plain">问答 {{ reviewStats.open }}</ElTag>
           </div>
 
           <div class="review-actions">
@@ -203,6 +204,7 @@
               <ElOption label="多选题" value="multi" />
               <ElOption label="判断题" value="judge" />
               <ElOption label="填空题" value="blank" />
+              <ElOption label="问答题" value="open" />
             </ElSelect>
             <ElButton @click="addReviewQuestion">
               <ElIcon><Plus /></ElIcon>
@@ -238,6 +240,7 @@
                 <ElOption label="多选" value="multi" />
                 <ElOption label="判断" value="judge" />
                 <ElOption label="填空" value="blank" />
+                <ElOption label="问答" value="open" />
               </ElSelect>
             </template>
           </ElTableColumn>
@@ -247,8 +250,8 @@
                 v-model="scope.row.optionsText"
                 type="textarea"
                 :autosize="{ minRows: 2, maxRows: 6 }"
-                :disabled="scope.row.type === 'blank'"
-                :placeholder="scope.row.type === 'blank' ? '填空题无需选项' : '每行一个选项，不需要 A/B 前缀'"
+                :disabled="isTextAnswerType(scope.row.type)"
+                :placeholder="isTextAnswerType(scope.row.type) ? '该题型无需选项' : '每行一个选项，不需要 A/B 前缀'"
               />
             </template>
           </ElTableColumn>
@@ -317,7 +320,7 @@
 
   type ImportMode = 'ai' | 'normal'
   type PasteUploadTarget = 'question' | 'answer'
-  type ReviewTypeFilter = 'all' | 'single' | 'multi' | 'judge' | 'blank'
+  type ReviewTypeFilter = 'all' | 'single' | 'multi' | 'judge' | 'blank' | 'open'
 
   interface ReviewQuestion extends Api.Bigo.AIImportQuestionDraft {
     optionsText: string
@@ -352,7 +355,8 @@
       single: reviewQuestions.value.filter((item) => normalizeType(item.type) === 'single').length,
       multi: reviewQuestions.value.filter((item) => normalizeType(item.type) === 'multi').length,
       judge: reviewQuestions.value.filter((item) => normalizeType(item.type) === 'judge').length,
-      blank: reviewQuestions.value.filter((item) => normalizeType(item.type) === 'blank').length
+      blank: reviewQuestions.value.filter((item) => normalizeType(item.type) === 'blank').length,
+      open: reviewQuestions.value.filter((item) => normalizeType(item.type) === 'open').length
     }
   })
 
@@ -619,7 +623,7 @@
 
   const toReviewQuestion = (item: Api.Bigo.AIImportQuestionDraft, index: number): ReviewQuestion => {
     const type = normalizeType(item.type)
-    const options = type === 'blank' ? [] : item.options || []
+    const options = isTextAnswerType(type) ? [] : item.options || []
     return {
       tempId: item.tempId || `local-${Date.now()}-${index}`,
       title: item.title || '',
@@ -627,6 +631,7 @@
       options,
       answer: item.answer || '',
       analysis: item.analysis || '',
+      subQuestions: item.subQuestions || [],
       optionsText: options.join('\n')
     }
   }
@@ -653,7 +658,7 @@
   const handleDraftTypeChange = (question: ReviewQuestion) => {
     const type = normalizeType(question.type)
     question.type = type
-    if (type === 'blank') {
+    if (isTextAnswerType(type)) {
       question.optionsText = ''
       return
     }
@@ -672,9 +677,10 @@
         tempId: item.tempId,
         title: item.title.trim(),
         type,
-        options: type === 'blank' ? [] : splitOptions(item.optionsText),
+        options: isTextAnswerType(type) ? [] : splitOptions(item.optionsText),
         answer: item.answer?.trim() || '',
-        analysis: item.analysis?.trim() || ''
+        analysis: item.analysis?.trim() || '',
+        subQuestions: type === 'open' ? item.subQuestions || [] : []
       }
     })
   }
@@ -685,7 +691,7 @@
         return `第 ${index + 1} 题缺少题干`
       }
       const type = normalizeType(question.type)
-      if (type !== 'blank' && (question.options || []).length < 2) {
+      if (!isTextAnswerType(type) && (question.options || []).length < 2) {
         return `第 ${index + 1} 题至少需要 2 个选项`
       }
     }
@@ -703,7 +709,15 @@
     if (['blank', 'fill', 'fill_blank', 'fill-in-the-blank', '填空', '填空题'].includes(value)) {
       return 'blank'
     }
+    if (['open', 'qa', 'essay', 'short_answer', 'short-answer', '问答', '问答题', '开放题', '简答', '简答题'].includes(value)) {
+      return 'open'
+    }
     return 'single'
+  }
+
+  const isTextAnswerType = (type: string | undefined) => {
+    const normalized = normalizeType(type)
+    return normalized === 'blank' || normalized === 'open'
   }
 
   const splitOptions = (value: string) => {
@@ -723,6 +737,9 @@
     }
     if (normalized === 'blank') {
       return '填空答案'
+    }
+    if (normalized === 'open') {
+      return '参考答案，供 AI 判分参考'
     }
     return '如：A'
   }

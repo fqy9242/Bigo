@@ -72,17 +72,18 @@ func (QuestionBankTag) TableName() string {
 // QuestionItem 对应 question_item 表
 type QuestionItem struct {
 	BaseEntity
-	ID                  int64   `gorm:"primaryKey;autoIncrement" json:"id"`
-	BankID              int64   `gorm:"column:bank_id;not null;index" json:"bankId"`
-	QuestionTitle       string  `gorm:"column:question_title;type:varchar(255);not null" json:"questionTitle"`
-	QuestionType        string  `gorm:"column:question_type;type:varchar(32);not null" json:"questionType"`
-	QuestionChapter     string  `gorm:"column:question_chapter;type:varchar(128)" json:"questionChapter"`
-	QuestionOptionsJSON string  `gorm:"column:question_options_json;type:text" json:"questionOptionsJson"`
-	QuestionAnalysis    string  `gorm:"column:question_analysis;type:text" json:"questionAnalysis"`
-	CorrectAnswer       string  `gorm:"column:correct_answer;type:varchar(512)" json:"correctAnswer"`
-	SortNo              int     `gorm:"column:sort_no;not null;default:0" json:"sortNo"`
-	Completed           bool    `gorm:"column:completed;not null;default:false" json:"completed"`
-	CorrectFlag         *bool   `gorm:"column:correct_flag" json:"correctFlag"`
+	ID                  int64  `gorm:"primaryKey;autoIncrement" json:"id"`
+	BankID              int64  `gorm:"column:bank_id;not null;index" json:"bankId"`
+	QuestionTitle       string `gorm:"column:question_title;type:longtext;not null" json:"questionTitle"`
+	QuestionType        string `gorm:"column:question_type;type:varchar(32);not null" json:"questionType"`
+	QuestionChapter     string `gorm:"column:question_chapter;type:varchar(128)" json:"questionChapter"`
+	QuestionOptionsJSON string `gorm:"column:question_options_json;type:text" json:"questionOptionsJson"`
+	SubQuestionsJSON    string `gorm:"column:sub_questions_json;type:longtext" json:"subQuestionsJson"`
+	QuestionAnalysis    string `gorm:"column:question_analysis;type:longtext" json:"questionAnalysis"`
+	CorrectAnswer       string `gorm:"column:correct_answer;type:longtext" json:"correctAnswer"`
+	SortNo              int    `gorm:"column:sort_no;not null;default:0" json:"sortNo"`
+	Completed           bool   `gorm:"column:completed;not null;default:false" json:"completed"`
+	CorrectFlag         *bool  `gorm:"column:correct_flag" json:"correctFlag"`
 }
 
 func (QuestionItem) TableName() string {

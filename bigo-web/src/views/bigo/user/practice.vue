@@ -28,14 +28,21 @@
         <ElCard shadow="never" class="question-card">
           <template #header>
             <div class="flex items-center justify-between gap-3">
-              <ElTag>{{ questionTypeLabel(currentQuestion.type) }}</ElTag>
+              <ElTag>{{ questionTypeLabel(currentQuestionType) }}</ElTag>
               <ElTag effect="plain" type="info">{{ questionChapter(currentQuestion) }}</ElTag>
             </div>
           </template>
 
-          <div class="question-title">{{ currentQuestion.title }}</div>
+          <div class="question-title markdown-body" v-highlight v-html="renderQuestionMarkdown(currentQuestion.title)" />
 
-          <div v-if="isChoiceQuestion(currentQuestion.type)" class="option-list mt-4">
+          <div v-if="currentOpenSubQuestions.length" class="open-sub-question-list mt-4">
+            <div v-for="(item, index) in currentOpenSubQuestions" :key="item.id || index" class="open-sub-question">
+              <div class="open-sub-question-head">问题 {{ index + 1 }}</div>
+              <div class="markdown-body" v-highlight v-html="renderQuestionMarkdown(item.title)" />
+            </div>
+          </div>
+
+          <div v-if="isChoiceQuestion(currentQuestionType)" class="option-list mt-4">
             <div
               v-for="(option, index) in normalizedOptions"
               :key="index"
@@ -47,14 +54,14 @@
               <span class="text">{{ option.text }}</span>
             </div>
 
-            <div v-if="isMultiChoice(currentQuestion.type)" class="mt-4">
+            <div v-if="isMultiChoice(currentQuestionType)" class="mt-4">
               <ElButton type="primary" :disabled="answering || questionAnswered" @click="submitMultiChoice">
                 提交多选答案
               </ElButton>
             </div>
           </div>
 
-          <div v-if="isBlankQuestion(currentQuestion.type)" class="mt-4">
+          <div v-if="isBlankQuestion(currentQuestionType)" class="mt-4">
             <ElInput
               v-model.trim="blankAnswer"
               placeholder="请输入填空答案"
@@ -71,6 +78,29 @@
             </ElButton>
           </div>
 
+          <div v-if="isOpenQuestion(currentQuestionType)" class="mt-4">
+            <div class="open-answer-title">作答</div>
+            <div v-for="slot in openAnswerSlots" :key="slot.key" class="open-answer-block">
+              <div class="open-answer-head">{{ slot.label }}</div>
+              <BigoMarkdownEditor
+                v-model="openSubAnswers[slot.key]"
+                placeholder="请输入你的作答，可粘贴、拖拽或选择图片"
+                :min-height="slot.isSubQuestion ? 220 : 280"
+                :upload-image="uploadAnswerImage"
+                :disabled="answering || questionAnswered"
+              />
+            </div>
+            <ElButton
+              class="mt-3"
+              type="primary"
+              :loading="answering"
+              :disabled="answering || questionAnswered"
+              @click="submitOpenAnswer"
+            >
+              提交 AI 判分
+            </ElButton>
+          </div>
+
           <div class="mt-4">
             <ElCheckbox v-model="autoNextOnCorrect">答对自动下一题</ElCheckbox>
           </div>
@@ -83,6 +113,8 @@
             />
             <div class="result-item mt-3"><strong>正确答案：</strong>{{ answerText }}</div>
             <div v-if="answerAnalysis" class="result-item mt-2"><strong>解析：</strong>{{ answerAnalysis }}</div>
+            <div v-if="aiScore !== undefined" class="result-item mt-2"><strong>AI 得分：</strong>{{ aiScore }}</div>
+            <div v-if="aiFeedback" class="result-item mt-2"><strong>AI 反馈：</strong>{{ aiFeedback }}</div>
           </div>
 
           <div class="mt-4 ai-box">
@@ -171,7 +203,19 @@
 </template>
 
 <script setup lang="ts">
-  import { fetchAiChat, fetchBankDetail, fetchResetPractice, fetchSubmitQuestion } from '@/api/bigo'
+  import { fetchAiChat, fetchBankDetail, fetchResetPractice, fetchSubmitQuestion, fetchUploadImage } from '@/api/bigo'
+  import BigoMarkdownEditor from '@/components/business/bigo-markdown-editor/index.vue'
+  import '@/assets/styles/core/md.scss'
+  import { renderQuestionMarkdown } from '@/utils/bigo/markdown'
+  import {
+    buildOpenUserAnswer as buildOpenUserAnswerText,
+    getOpenAnswerSlots,
+    getOpenSubQuestions,
+    isChoiceQuestionType,
+    normalizePracticeQuestionType,
+    normalizeQuestionType,
+    type OpenAnswerSlot
+  } from '@/utils/bigo/practice-answer'
   import { ElMessageBox } from 'element-plus'
 
   defineOptions({ name: 'BigoUserPractice' })
@@ -183,12 +227,14 @@
     text: string
   }
 
+  type PracticeQuestion = Api.Bigo.QuestionItem & { questionType?: string }
+
   const route = useRoute()
   const bankId = computed(() => Number(route.params.bankId || 0))
 
   const bankDetail = ref<Api.Bigo.BankDetail>()
-  const allQuestions = ref<Api.Bigo.QuestionItem[]>([])
-  const questions = ref<Api.Bigo.QuestionItem[]>([])
+  const allQuestions = ref<PracticeQuestion[]>([])
+  const questions = ref<PracticeQuestion[]>([])
   const allowCompletedPractice = ref(false)
   const currentIndex = ref(0)
   const randomSeed = Date.now()
@@ -200,10 +246,13 @@
   const selectedOptions = ref<string[]>([])
   const correctOptions = ref<string[]>([])
   const blankAnswer = ref('')
+  const openSubAnswers = ref<Record<string, string>>({})
   const questionAnswered = ref(false)
   const answerCorrect = ref(false)
   const answerText = ref('')
   const answerAnalysis = ref('')
+  const aiScore = ref<number>()
+  const aiFeedback = ref('')
   const answering = ref(false)
   const autoNextOnCorrect = ref(false)
 
@@ -218,15 +267,17 @@
 
   const answerSheetVisible = ref(false)
 
-  const currentQuestion = computed<Api.Bigo.QuestionItem>(() => {
-    return questions.value[currentIndex.value] || ({} as Api.Bigo.QuestionItem)
+  const currentQuestion = computed<PracticeQuestion>(() => {
+    return questions.value[currentIndex.value] || ({} as PracticeQuestion)
   })
+
+  const currentQuestionType = computed(() => normalizePracticeQuestionType(currentQuestion.value))
 
   const normalizedOptions = computed<OptionItem[]>(() => {
     const question = currentQuestion.value
     const rawOptions = (question.options || []).map((item) => String(item || '').trim()).filter(Boolean)
 
-    if (isJudgeQuestion(question.type) && rawOptions.length === 0) {
+    if (isJudgeQuestion(currentQuestionType.value) && rawOptions.length === 0) {
       return [
         { label: 'A', text: '正确' },
         { label: 'B', text: '错误' }
@@ -239,10 +290,18 @@
     }))
   })
 
+  const currentOpenSubQuestions = computed<Api.Bigo.OpenSubQuestion[]>(() => {
+    return getOpenSubQuestions(currentQuestion.value) as Api.Bigo.OpenSubQuestion[]
+  })
+
+  const openAnswerSlots = computed<OpenAnswerSlot[]>(() => {
+    return getOpenAnswerSlots(currentQuestion.value)
+  })
+
   const availableTypes = computed<string[]>(() => {
     const set = new Set<string>()
     allQuestions.value.forEach((item) => {
-      const normalized = normalizeQuestionType(item.type)
+      const normalized = normalizePracticeQuestionType(item)
       if (normalized) {
         set.add(normalized)
       }
@@ -310,41 +369,23 @@
     return map[mode]
   }
 
-  const questionTypeLabel = (type: string | undefined) => {
+  const questionTypeLabel = (type: unknown) => {
     const normalized = normalizeQuestionType(type)
     const map: Record<string, string> = {
       single: '单选题',
       multi: '多选题',
       judge: '判断题',
-      blank: '填空题'
+      blank: '填空题',
+      open: '问答题'
     }
-    return map[normalized] || (type || '未知题型')
+    return map[normalized] || String(type || '未知题型')
   }
 
-  const normalizeQuestionType = (type: string | undefined) => {
-    const value = String(type || '').trim().toLowerCase()
-    if (!value) {
-      return 'single'
-    }
-    if (['single', 'single_choice', 'single-choice', 'radio'].includes(value)) {
-      return 'single'
-    }
-    if (['multi', 'multiple', 'multiple_choice', 'multiple-choice', 'checkbox'].includes(value)) {
-      return 'multi'
-    }
-    if (['judge', 'boolean', 'true_false', 'judgement'].includes(value)) {
-      return 'judge'
-    }
-    if (['blank', 'fill', 'fill_blank', 'fill-in-the-blank'].includes(value)) {
-      return 'blank'
-    }
-    return value
-  }
-
-  const isMultiChoice = (type: string | undefined) => normalizeQuestionType(type) === 'multi'
-  const isJudgeQuestion = (type: string | undefined) => normalizeQuestionType(type) === 'judge'
-  const isBlankQuestion = (type: string | undefined) => normalizeQuestionType(type) === 'blank'
-  const isChoiceQuestion = (type: string | undefined) => !isBlankQuestion(type)
+  const isMultiChoice = (type: unknown) => normalizeQuestionType(type) === 'multi'
+  const isJudgeQuestion = (type: unknown) => normalizeQuestionType(type) === 'judge'
+  const isBlankQuestion = (type: unknown) => normalizeQuestionType(type) === 'blank'
+  const isOpenQuestion = (type: unknown) => normalizeQuestionType(type) === 'open'
+  const isChoiceQuestion = (type: unknown) => isChoiceQuestionType(type)
 
   const optionLabel = (index: number) => String.fromCharCode(65 + index)
 
@@ -387,10 +428,13 @@
     selectedOptions.value = []
     correctOptions.value = []
     blankAnswer.value = ''
+    openSubAnswers.value = {}
     questionAnswered.value = false
     answerCorrect.value = false
     answerText.value = ''
     answerAnalysis.value = ''
+    aiScore.value = undefined
+    aiFeedback.value = ''
     aiContent.value = ''
     aiError.value = ''
   }
@@ -416,7 +460,7 @@
 
     if (practiceMode.value === 'type' && typeFilter.value) {
       const normalizedType = normalizeQuestionType(typeFilter.value)
-      return arranged.filter((item) => normalizeQuestionType(item.type) === normalizedType)
+      return arranged.filter((item) => normalizePracticeQuestionType(item) === normalizedType)
     }
 
     if (practiceMode.value === 'chapter' && chapterFilter.value) {
@@ -511,7 +555,7 @@
   }
 
   const buildCorrectAnswerText = (correctAnswer: string) => {
-    if (isBlankQuestion(currentQuestion.value.type)) {
+    if (isBlankQuestion(currentQuestionType.value) || isOpenQuestion(currentQuestionType.value)) {
       return correctAnswer || '-'
     }
 
@@ -529,7 +573,7 @@
       .join('；')
   }
 
-  const submitAnswer = async (payload: { selectedOption?: string; correct?: boolean }) => {
+  const submitAnswer = async (payload: { selectedOption?: string; userAnswer?: string; correct?: boolean }) => {
     if (!bankId.value || !currentQuestion.value?.id || answering.value) {
       return
     }
@@ -538,6 +582,7 @@
     try {
       const result = await fetchSubmitQuestion(bankId.value, currentQuestion.value.id, {
         selectedOption: payload.selectedOption,
+        userAnswer: payload.userAnswer,
         correct: payload.correct,
         durationSeconds: 45
       })
@@ -547,9 +592,11 @@
       questionAnswered.value = true
       answerCorrect.value = correct
       answerText.value = buildCorrectAnswerText(correctAnswer)
-      answerAnalysis.value = String(currentQuestion.value.analysis || '').trim()
+      answerAnalysis.value = String(result.analysis || currentQuestion.value.analysis || '').trim()
+      aiScore.value = result.aiScore
+      aiFeedback.value = String(result.aiFeedback || '').trim()
 
-      if (isBlankQuestion(currentQuestion.value.type)) {
+      if (isBlankQuestion(currentQuestionType.value) || isOpenQuestion(currentQuestionType.value)) {
         correctOptions.value = []
       } else {
         correctOptions.value = parseOptionLabels(correctAnswer)
@@ -568,11 +615,11 @@
   }
 
   const onChoiceOptionClick = async (label: string) => {
-    if (!isChoiceQuestion(currentQuestion.value.type) || questionAnswered.value || answering.value) {
+    if (!isChoiceQuestion(currentQuestionType.value) || questionAnswered.value || answering.value) {
       return
     }
 
-    if (isMultiChoice(currentQuestion.value.type)) {
+    if (isMultiChoice(currentQuestionType.value)) {
       if (selectedOptions.value.includes(label)) {
         selectedOptions.value = selectedOptions.value.filter((item) => item !== label)
       } else {
@@ -586,7 +633,7 @@
   }
 
   const submitMultiChoice = async () => {
-    if (!isMultiChoice(currentQuestion.value.type) || questionAnswered.value || answering.value) {
+    if (!isMultiChoice(currentQuestionType.value) || questionAnswered.value || answering.value) {
       return
     }
     if (selectedOptions.value.length === 0) {
@@ -600,7 +647,7 @@
   }
 
   const submitBlankAnswer = async () => {
-    if (!isBlankQuestion(currentQuestion.value.type) || questionAnswered.value || answering.value) {
+    if (!isBlankQuestion(currentQuestionType.value) || questionAnswered.value || answering.value) {
       return
     }
     const value = blankAnswer.value.trim()
@@ -610,6 +657,24 @@
     }
 
     await submitAnswer({ selectedOption: value })
+  }
+
+  const submitOpenAnswer = async () => {
+    if (!isOpenQuestion(currentQuestionType.value) || questionAnswered.value || answering.value) {
+      return
+    }
+    const value = buildOpenUserAnswerText(openAnswerSlots.value, openSubAnswers.value)
+    if (!value) {
+      ElMessage.warning('请先填写作答')
+      return
+    }
+
+    await submitAnswer({ userAnswer: value })
+  }
+
+  const uploadAnswerImage = async (file: File): Promise<string> => {
+    const result = await fetchUploadImage(file)
+    return result.url
   }
 
   const goNextQuestion = () => {
@@ -662,7 +727,7 @@
 
   const buildAiPrompt = () => {
     const title = currentQuestion.value.title || ''
-    const type = questionTypeLabel(currentQuestion.value.type)
+    const type = questionTypeLabel(currentQuestionType.value)
     const chapter = questionChapter(currentQuestion.value)
     const options = normalizedOptions.value
 
@@ -775,6 +840,42 @@
     font-weight: 700;
     color: var(--art-gray-900);
     line-height: 1.6;
+  }
+
+  :deep(.question-title.markdown-body) {
+    font-weight: 400;
+
+    img {
+      max-width: 100%;
+      border-radius: 8px;
+      border: 1px solid var(--art-border-color);
+    }
+
+    p {
+      margin-bottom: 0.75rem;
+    }
+  }
+
+  .open-sub-question-list,
+  .open-answer-block {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .open-sub-question,
+  .open-answer-block {
+    padding: 12px;
+    border: 1px solid var(--art-border-color);
+    border-radius: 8px;
+    background: var(--el-fill-color-extra-light);
+  }
+
+  .open-sub-question-head,
+  .open-answer-head {
+    margin-bottom: 8px;
+    font-weight: 700;
+    color: var(--el-text-color-primary);
   }
 
   .option-list {

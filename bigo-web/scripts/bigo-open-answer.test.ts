@@ -1,0 +1,59 @@
+import assert from 'node:assert/strict'
+import { getMarkdownEditorValue } from '../src/utils/bigo/markdown-editor'
+import {
+  buildOpenUserAnswer,
+  getOpenAnswerSlots,
+  isChoiceQuestionType,
+  isOpenQuestionType
+} from '../src/utils/bigo/practice-answer'
+
+assert.equal(getMarkdownEditorValue(undefined), '')
+assert.equal(getMarkdownEditorValue(null), '')
+assert.equal(getMarkdownEditorValue('已经作答'), '已经作答')
+
+assert.equal(isOpenQuestionType('问答题'), true)
+assert.equal(isChoiceQuestionType('问答题'), false)
+
+assert.deepEqual(getOpenAnswerSlots({ type: '问答题' }), [
+  {
+    key: 'main',
+    label: '整题作答',
+    isSubQuestion: false
+  }
+])
+
+assert.deepEqual(
+  getOpenAnswerSlots({
+    questionType: 'open',
+    subQuestions: [
+      { id: 'q1', title: '第一问' },
+      { id: '', title: '第二问' }
+    ]
+  }),
+  [
+    {
+      key: 'q1',
+      label: '小问 1 作答',
+      isSubQuestion: true
+    },
+    {
+      key: 'sub-2',
+      label: '小问 2 作答',
+      isSubQuestion: true
+    }
+  ]
+)
+
+assert.equal(
+  buildOpenUserAnswer(
+    [
+      { key: 'q1', label: '小问 1 作答', isSubQuestion: true },
+      { key: 'q2', label: '小问 2 作答', isSubQuestion: true }
+    ],
+    {
+      q1: '第一问答案',
+      q2: '第二问答案'
+    }
+  ),
+  '### 小问 1\n第一问答案\n\n### 小问 2\n第二问答案'
+)

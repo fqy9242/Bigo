@@ -117,6 +117,7 @@ export function fetchCreateQuestion(
     answer?: string
     chapter?: string
     analysis?: string
+    subQuestions?: Api.Bigo.OpenSubQuestion[]
   }
 ) {
   return request.post<Api.Bigo.QuestionItem>({
@@ -136,12 +137,44 @@ export function fetchUpdateQuestion(
     answer?: string
     chapter?: string
     analysis?: string
+    subQuestions?: Api.Bigo.OpenSubQuestion[]
   }
 ) {
   return request.put<Api.Bigo.QuestionItem>({
     url: `/banks/${bankId}/questions/${questionId}`,
     params: payload,
     showSuccessMessage: true
+  })
+}
+
+export function fetchUploadImage(file: File) {
+  const formData = new FormData()
+  formData.append('file', file)
+
+  return request.post<Api.Bigo.UploadImageResult>({
+    url: '/uploads/images',
+    data: formData,
+    timeout: 60000,
+    headers: {
+      'Content-Type': 'multipart/form-data'
+    }
+  })
+}
+
+export function fetchQuestionPage(
+  bankId: number,
+  params: {
+    current?: number
+    size?: number
+    keyword?: string
+    type?: string
+    status?: string
+    sort?: string
+  }
+) {
+  return request.get<Api.Common.PaginatedResponse<Api.Bigo.QuestionItem>>({
+    url: `/banks/${bankId}/questions`,
+    params
   })
 }
 
@@ -178,7 +211,7 @@ export function fetchAiParseQuestions(bankId: number, questionFiles: File[], ans
   return request.post<Api.Bigo.AIQuestionParseResult>({
     url: `/banks/${bankId}/questions/ai-parse`,
     data: formData,
-    timeout: 120000,
+    timeout: 600000,
     headers: {
       'Content-Type': 'multipart/form-data'
     }
@@ -201,6 +234,7 @@ export function fetchSubmitQuestion(
   payload: {
     correct?: boolean
     selectedOption?: string
+    userAnswer?: string
     durationSeconds?: number
   }
 ) {

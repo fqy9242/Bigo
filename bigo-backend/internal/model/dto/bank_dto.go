@@ -67,6 +67,13 @@ type BankDetailVO struct {
 	Questions []BankQuestionVO `json:"questions"`
 }
 
+type QuestionPageVO struct {
+	Records []BankQuestionVO `json:"records"`
+	Current int              `json:"current"`
+	Size    int              `json:"size"`
+	Total   int64            `json:"total"`
+}
+
 type PracticeOverviewVO struct {
 	TotalQuestions  int              `json:"totalQuestions"`
 	StudiedCount    int              `json:"studiedCount"`
@@ -77,33 +84,43 @@ type PracticeOverviewVO struct {
 }
 
 type CreateQuestionRequest struct {
-	Title    string   `json:"title" binding:"required"`
-	Type     string   `json:"type" binding:"required"`
-	Chapter  string   `json:"chapter"`
-	Options  []string `json:"options"`
-	Analysis string   `json:"analysis"`
-	Answer   string   `json:"answer"`
+	Title        string              `json:"title" binding:"required"`
+	Type         string              `json:"type" binding:"required"`
+	Chapter      string              `json:"chapter"`
+	Options      []string            `json:"options"`
+	Analysis     string              `json:"analysis"`
+	Answer       string              `json:"answer"`
+	SubQuestions []OpenSubQuestionVO `json:"subQuestions"`
 }
 
 type UpdateQuestionRequest struct {
-	Title    string   `json:"title" binding:"required"`
-	Type     string   `json:"type" binding:"required"`
-	Chapter  string   `json:"chapter"`
-	Options  []string `json:"options"`
-	Analysis string   `json:"analysis"`
-	Answer   string   `json:"answer"`
+	Title        string              `json:"title" binding:"required"`
+	Type         string              `json:"type" binding:"required"`
+	Chapter      string              `json:"chapter"`
+	Options      []string            `json:"options"`
+	Analysis     string              `json:"analysis"`
+	Answer       string              `json:"answer"`
+	SubQuestions []OpenSubQuestionVO `json:"subQuestions"`
 }
 
 type BankQuestionVO struct {
-	ID        int64    `json:"id"`
-	Title     string   `json:"title"`
-	Type      string   `json:"type"`
-	Chapter   string   `json:"chapter"`
-	Options   []string `json:"options"`
-	Analysis  string   `json:"analysis"`
-	Answer    string   `json:"answer"`
-	Completed bool     `json:"completed"`
-	Correct   *bool    `json:"correct"`
+	ID           int64               `json:"id"`
+	Title        string              `json:"title"`
+	Type         string              `json:"type"`
+	Chapter      string              `json:"chapter"`
+	Options      []string            `json:"options"`
+	Analysis     string              `json:"analysis"`
+	Answer       string              `json:"answer"`
+	SubQuestions []OpenSubQuestionVO `json:"subQuestions"`
+	Completed    bool                `json:"completed"`
+	Correct      *bool               `json:"correct"`
+}
+
+type OpenSubQuestionVO struct {
+	ID       string `json:"id"`
+	Title    string `json:"title"`
+	Answer   string `json:"answer"`
+	Analysis string `json:"analysis"`
 }
 
 type SubmitQuestionRequest struct {
@@ -114,9 +131,14 @@ type SubmitQuestionRequest struct {
 }
 
 type SubmitQuestionResultVO struct {
-	Correct       bool   `json:"correct"`
-	CorrectAnswer string `json:"correctAnswer"`
-	Analysis      string `json:"analysis"`
+	QuestionID     int64  `json:"questionId"`
+	Completed      bool   `json:"completed"`
+	Correct        bool   `json:"correct"`
+	SelectedOption string `json:"selectedOption"`
+	CorrectAnswer  string `json:"correctAnswer"`
+	Analysis       string `json:"analysis"`
+	AIScore        *int   `json:"aiScore,omitempty"`
+	AIFeedback     string `json:"aiFeedback,omitempty"`
 }
 
 type QuestionImportResultVO struct {
@@ -127,13 +149,14 @@ type QuestionImportResultVO struct {
 }
 
 type AIQuestionDraftVO struct {
-	TempID   string   `json:"tempId"`
-	Title    string   `json:"title"`
-	Type     string   `json:"type"`
-	Chapter  string   `json:"chapter"`
-	Options  []string `json:"options"`
-	Answer   string   `json:"answer"`
-	Analysis string   `json:"analysis"`
+	TempID       string              `json:"tempId"`
+	Title        string              `json:"title"`
+	Type         string              `json:"type"`
+	Chapter      string              `json:"chapter"`
+	Options      []string            `json:"options"`
+	Answer       string              `json:"answer"`
+	Analysis     string              `json:"analysis"`
+	SubQuestions []OpenSubQuestionVO `json:"subQuestions"`
 }
 
 type AIQuestionParseResultVO struct {

@@ -22,3 +22,10 @@ ai:
     model: "${BIGO_AI_MULTIMODAL_MODEL:${BIGO_AI_MODEL:mimo-v2.5}}"
     api_key: "${BIGO_AI_MULTIMODAL_API_KEY:${MIMO_KEY}}"
     base_url: "${BIGO_AI_MULTIMODAL_BASE_URL:${BIGO_OPENAI_BASE_URL:https://token-plan-cn.xiaomimimo.com/v1}}"
+
+storage:
+  oss:
+    endpoint: "${BIGO_OSS_ENDPOINT:oss-cn-shenzhen.aliyuncs.com}"
+    bucket: "${BIGO_OSS_BUCKET:q-bigo}"
+    access_key_id: "${OSS_ACCESS_KEY_ID:}"
+    access_key_secret: "${OSS_ACCESS_KEY_SECRET:}"

@@ -1,0 +1,153 @@
+package service
+
+import (
+	"strconv"
+	"strings"
+	"testing"
+
+	"bigo-backend-go/internal/model/dto"
+)
+
+func TestBuildQuestionImportBatchesPairsQuestionAndAnswerParts(t *testing.T) {
+	questionParts := makeNamedImportParts("q", 10)
+	answerParts := makeNamedImportParts("a", 10)
+
+	batches := buildQuestionImportBatches(questionParts, answerParts)
+
+	if len(batches) != 5 {
+		t.Fatalf("expected 5 batches, got %d", len(batches))
+	}
+
+	for index, batch := range batches {
+		if len(batch.QuestionParts) != 2 {
+			t.Fatalf("batch %d expected 2 question parts, got %d", index+1, len(batch.QuestionParts))
+		}
+		if len(batch.AnswerParts) != 2 {
+			t.Fatalf("batch %d expected 2 answer parts, got %d", index+1, len(batch.AnswerParts))
+		}
+
+		first := index*2 + 1
+		if batch.QuestionParts[0].Name != makeImportPartName("q", first) {
+			t.Fatalf("batch %d question start mismatch: %s", index+1, batch.QuestionParts[0].Name)
+		}
+		if batch.AnswerParts[0].Name != makeImportPartName("a", first) {
+			t.Fatalf("batch %d answer start mismatch: %s", index+1, batch.AnswerParts[0].Name)
+		}
+	}
+}
+
+func TestBuildQuestionImportBatchesUsesProportionalAnswerRanges(t *testing.T) {
+	questionParts := makeNamedImportParts("q", 4)
+	answerParts := makeNamedImportParts("a", 2)
+
+	batches := buildQuestionImportBatches(questionParts, answerParts)
+
+	if len(batches) != 2 {
+		t.Fatalf("expected 2 batches, got %d", len(batches))
+	}
+	if got := batches[0].AnswerParts[0].Name; got != "a-1" {
+		t.Fatalf("expected first batch answer a-1, got %s", got)
+	}
+	if got := batches[1].AnswerParts[0].Name; got != "a-2" {
+		t.Fatalf("expected second batch answer a-2, got %s", got)
+	}
+}
+
+func TestParseAIQuestionPayloadExtractsFencedJSONObject(t *testing.T) {
+	raw := "```json\n{\"questions\":[{\"title\":\"题干\",\"type\":\"single\",\"options\":[\"A\",\"B\"],\"answer\":\"A\"}],\"warnings\":[]}\n```"
+
+	payload, err := parseAIQuestionPayload(raw)
+
+	if err != nil {
+		t.Fatalf("expected valid payload, got error: %v", err)
+	}
+	if len(payload.Questions) != 1 {
+		t.Fatalf("expected 1 question, got %d", len(payload.Questions))
+	}
+	if payload.Questions[0].Title != "题干" {
+		t.Fatalf("unexpected title: %s", payload.Questions[0].Title)
+	}
+}
+
+func TestParseAIQuestionPayloadReportsTruncatedJSON(t *testing.T) {
+	_, err := parseAIQuestionPayload("{\"questions\":[{\"title\":\"题干\"")
+
+	if err == nil {
+		t.Fatal("expected truncated JSON error")
+	}
+	if !strings.Contains(err.Error(), "未找到完整 JSON 对象") {
+		t.Fatalf("expected truncated JSON message, got: %v", err)
+	}
+}
+
+func TestParseQuestionExportJSONAcceptsOpenQuestions(t *testing.T) {
+	raw := `{"format":"bigo-question-export-v1","questions":[{"title":"请结合材料分析","type":"open","answer":"参考答案"}]}`
+
+	questions, err := parseQuestionExportJSON(raw)
+
+	if err != nil {
+		t.Fatalf("expected valid export JSON, got error: %v", err)
+	}
+	if len(questions) != 1 {
+		t.Fatalf("expected 1 question, got %d", len(questions))
+	}
+	if questions[0].Type != "open" {
+		t.Fatalf("expected open question, got %s", questions[0].Type)
+	}
+}
+
+func TestParseQuestionExportMarkdownReadsBigoJSONBlock(t *testing.T) {
+	raw := "题目导出\n\n```bigo-json\n{\"format\":\"bigo-question-export-v1\",\"questions\":[{\"title\":\"题干\",\"type\":\"single\",\"options\":[\"A\",\"B\"],\"answer\":\"A\"}]}\n```"
+
+	questions, err := parseQuestionExportMarkdown(raw)
+
+	if err != nil {
+		t.Fatalf("expected valid Markdown export, got error: %v", err)
+	}
+	if len(questions) != 1 {
+		t.Fatalf("expected 1 question, got %d", len(questions))
+	}
+	if questions[0].Title != "题干" {
+		t.Fatalf("unexpected title: %s", questions[0].Title)
+	}
+}
+
+func TestOpenSubQuestionsRoundTripAndCompose(t *testing.T) {
+	subQuestions := cleanOpenSubQuestions([]dto.OpenSubQuestionVO{
+		{ID: "a", Title: "第一问", Answer: "答一"},
+		{Title: "第二问", Analysis: "析二"},
+		{},
+	})
+
+	raw, err := marshalOpenSubQuestions(subQuestions)
+	if err != nil {
+		t.Fatalf("expected sub questions to marshal: %v", err)
+	}
+
+	parsed := parseOpenSubQuestionsFromDB(raw)
+	if len(parsed) != 2 {
+		t.Fatalf("expected 2 sub questions, got %d", len(parsed))
+	}
+
+	question := composeOpenQuestionMarkdown("主干", parsed)
+	if !strings.Contains(question, "小问 1") || !strings.Contains(question, "第一问") {
+		t.Fatalf("expected composed question to include first sub question, got: %s", question)
+	}
+
+	answer := composeOpenReferenceAnswer("总答案", parsed)
+	if !strings.Contains(answer, "小问 1 参考答案：答一") {
+		t.Fatalf("expected composed answer to include sub question answer, got: %s", answer)
+	}
+}
+
+func makeNamedImportParts(prefix string, count int) []aiImportFilePart {
+	parts := make([]aiImportFilePart, 0, count)
+	for index := 1; index <= count; index++ {
+		parts = append(parts, aiImportFilePart{Name: makeImportPartName(prefix, index)})
+	}
+	return parts
+}
+
+func makeImportPartName(prefix string, index int) string {
+	return prefix + "-" + strconv.Itoa(index)
+}

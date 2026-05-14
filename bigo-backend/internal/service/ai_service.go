@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/tmc/langchaingo/llms"
 	"github.com/tmc/langchaingo/llms/openai"
@@ -26,6 +28,12 @@ type AiService struct {
 
 var DefaultAiService *AiService
 
+const (
+	aiImportQuestionFilesPerBatch = 2
+	aiImportMaxConcurrentBatches  = 3
+	aiImportMaxTokens             = 8192
+)
+
 type aiImportFilePart struct {
 	Name    string
 	Kind    string
@@ -34,9 +42,27 @@ type aiImportFilePart struct {
 	DataURL string
 }
 
+type aiQuestionImportBatch struct {
+	QuestionParts []aiImportFilePart
+	AnswerParts   []aiImportFilePart
+}
+
 type aiQuestionParsePayload struct {
 	Questions []dto.AIQuestionDraftVO `json:"questions"`
 	Warnings  []string                `json:"warnings"`
+}
+
+type aiQuestionImportBatchResult struct {
+	Questions []dto.AIQuestionDraftVO
+	Warnings  []string
+	Raw       string
+	Err       error
+}
+
+type aiOpenQuestionGradePayload struct {
+	Score    int    `json:"score"`
+	Correct  bool   `json:"correct"`
+	Feedback string `json:"feedback"`
 }
 
 func InitAiService(cfg config.AIConfig) error {
@@ -177,6 +203,63 @@ func (s *AiService) History(userID int64, page, limit int) (*dto.AiChatHistoryVO
 	}, nil
 }
 
+func (s *AiService) GradeOpenQuestion(
+	ctx context.Context,
+	questionMarkdown string,
+	referenceAnswer string,
+	analysis string,
+	userAnswer string,
+) (int, bool, string, error) {
+	if s == nil || s.multimodalLLM == nil {
+		return 0, false, "", errors.New("AI 服务未初始化")
+	}
+
+	parts := []llms.ContentPart{
+		llms.TextPart(buildOpenQuestionGradePrompt(questionMarkdown, referenceAnswer, analysis, userAnswer)),
+	}
+	parts = append(parts, markdownImageParts(questionMarkdown, 8)...)
+	parts = append(parts, markdownImageParts(userAnswer, 8)...)
+
+	response, err := s.multimodalLLM.GenerateContent(
+		ctx,
+		[]llms.MessageContent{
+			{
+				Role: schema.ChatMessageTypeSystem,
+				Parts: []llms.ContentPart{
+					llms.TextPart("你是严格但公允的开放题阅卷员。只返回合法 JSON，不输出 Markdown。"),
+				},
+			},
+			{
+				Role:  schema.ChatMessageTypeHuman,
+				Parts: parts,
+			},
+		},
+		llms.WithModel(s.multimodalModel),
+		llms.WithTemperature(0),
+		llms.WithMaxTokens(1024),
+	)
+	if err != nil {
+		return 0, false, "", err
+	}
+	if len(response.Choices) == 0 {
+		return 0, false, "", errors.New("AI 未返回判分结果")
+	}
+
+	payload, err := parseOpenQuestionGradePayload(response.Choices[0].Content)
+	if err != nil {
+		return 0, false, "", err
+	}
+
+	score := payload.Score
+	if score < 0 {
+		score = 0
+	}
+	if score > 100 {
+		score = 100
+	}
+	return score, payload.Correct || score >= 60, strings.TrimSpace(payload.Feedback), nil
+}
+
 func (s *AiService) ParseQuestionImport(
 	ctx context.Context,
 	questionParts []aiImportFilePart,
@@ -187,6 +270,97 @@ func (s *AiService) ParseQuestionImport(
 		return nil, errors.New("AI 服务未初始化")
 	}
 
+	batches := buildQuestionImportBatches(questionParts, answerParts)
+	if len(batches) > 1 {
+		return s.parseQuestionImportBatches(ctx, batches, fileWarnings)
+	}
+
+	payload, raw, err := s.parseQuestionImportBatch(ctx, questionParts, answerParts)
+	if err != nil {
+		return nil, err
+	}
+
+	return buildAIQuestionParseResult(payload.Questions, raw, append(fileWarnings, payload.Warnings...)), nil
+}
+
+func (s *AiService) parseQuestionImportBatches(
+	ctx context.Context,
+	batches []aiQuestionImportBatch,
+	fileWarnings []string,
+) (*dto.AIQuestionParseResultVO, error) {
+	results := s.parseQuestionImportBatchesConcurrently(ctx, batches)
+
+	allQuestions := make([]dto.AIQuestionDraftVO, 0)
+	warnings := append([]string{}, fileWarnings...)
+	warnings = append(warnings, "上传材料较多，已按页分批调用 AI 解析；请重点核对答案与题目是否对应。")
+	rawParts := make([]string, 0, len(batches))
+	batchErrors := make([]string, 0)
+
+	for index, result := range results {
+		if result.Err != nil {
+			batchErrors = append(batchErrors, fmt.Sprintf("第 %d 批解析失败: %s", index+1, result.Err.Error()))
+			continue
+		}
+
+		allQuestions = append(allQuestions, result.Questions...)
+		warnings = append(warnings, result.Warnings...)
+		if result.Raw != "" {
+			rawParts = append(rawParts, fmt.Sprintf("[Batch %d]\n%s", index+1, result.Raw))
+		}
+	}
+
+	if len(allQuestions) == 0 && len(batchErrors) > 0 {
+		return nil, fmt.Errorf("AI 分批解析失败: %s", strings.Join(batchErrors, "；"))
+	}
+
+	warnings = append(warnings, batchErrors...)
+	return buildAIQuestionParseResult(allQuestions, strings.Join(rawParts, "\n\n"), warnings), nil
+}
+
+func (s *AiService) parseQuestionImportBatchesConcurrently(
+	ctx context.Context,
+	batches []aiQuestionImportBatch,
+) []aiQuestionImportBatchResult {
+	results := make([]aiQuestionImportBatchResult, len(batches))
+	workers := minInt(aiImportMaxConcurrentBatches, len(batches))
+	sem := make(chan struct{}, workers)
+	var wg sync.WaitGroup
+
+	for index, batch := range batches {
+		if ctx.Err() != nil {
+			results[index].Err = ctx.Err()
+			continue
+		}
+
+		sem <- struct{}{}
+		wg.Add(1)
+		go func(index int, batch aiQuestionImportBatch) {
+			defer wg.Done()
+			defer func() { <-sem }()
+
+			payload, raw, err := s.parseQuestionImportBatch(ctx, batch.QuestionParts, batch.AnswerParts)
+			if err != nil {
+				results[index].Err = err
+				return
+			}
+
+			results[index] = aiQuestionImportBatchResult{
+				Questions: payload.Questions,
+				Warnings:  payload.Warnings,
+				Raw:       raw,
+			}
+		}(index, batch)
+	}
+
+	wg.Wait()
+	return results
+}
+
+func (s *AiService) parseQuestionImportBatch(
+	ctx context.Context,
+	questionParts []aiImportFilePart,
+	answerParts []aiImportFilePart,
+) (aiQuestionParsePayload, string, error) {
 	parts := []llms.ContentPart{
 		llms.TextPart(buildQuestionImportPrompt()),
 	}
@@ -209,24 +383,29 @@ func (s *AiService) ParseQuestionImport(
 		},
 		llms.WithModel(s.multimodalModel),
 		llms.WithTemperature(0.1),
-		llms.WithMaxTokens(4096),
+		llms.WithMaxTokens(aiImportMaxTokens),
 	)
 	if err != nil {
-		return nil, err
+		return aiQuestionParsePayload{}, "", err
 	}
 	if len(response.Choices) == 0 {
-		return nil, errors.New("AI 未返回解析结果")
+		return aiQuestionParsePayload{}, "", errors.New("AI 未返回解析结果")
 	}
 
 	raw := strings.TrimSpace(response.Choices[0].Content)
-	var payload aiQuestionParsePayload
-	if err := json.Unmarshal([]byte(extractJSONObject(raw)), &payload); err != nil {
-		return nil, fmt.Errorf("AI 返回内容不是合法题目 JSON: %w", err)
+	payload, err := parseAIQuestionPayload(raw)
+	if err != nil {
+		return aiQuestionParsePayload{}, raw, fmt.Errorf("AI 返回内容不是合法题目 JSON: %w", err)
 	}
+	return payload, raw, nil
+}
 
-	questions := normalizeAIQuestionDrafts(payload.Questions)
-	warnings := append([]string{}, fileWarnings...)
-	warnings = append(warnings, payload.Warnings...)
+func buildAIQuestionParseResult(
+	drafts []dto.AIQuestionDraftVO,
+	raw string,
+	warnings []string,
+) *dto.AIQuestionParseResultVO {
+	questions := normalizeAIQuestionDrafts(drafts)
 	if len(questions) == 0 {
 		warnings = append(warnings, "AI 未识别到可导入题目，请检查题目图片是否清晰或补充答案材料")
 	}
@@ -235,7 +414,68 @@ func (s *AiService) ParseQuestionImport(
 		Questions: questions,
 		RawText:   raw,
 		Warnings:  uniqueStrings(warnings),
-	}, nil
+	}
+}
+
+func buildQuestionImportBatches(
+	questionParts []aiImportFilePart,
+	answerParts []aiImportFilePart,
+) []aiQuestionImportBatch {
+	if len(questionParts) == 0 {
+		return nil
+	}
+	if len(questionParts) <= aiImportQuestionFilesPerBatch && len(answerParts) <= aiImportQuestionFilesPerBatch {
+		return []aiQuestionImportBatch{{
+			QuestionParts: questionParts,
+			AnswerParts:   answerParts,
+		}}
+	}
+
+	batches := make([]aiQuestionImportBatch, 0, (len(questionParts)+aiImportQuestionFilesPerBatch-1)/aiImportQuestionFilesPerBatch)
+	for start := 0; start < len(questionParts); start += aiImportQuestionFilesPerBatch {
+		end := minInt(start+aiImportQuestionFilesPerBatch, len(questionParts))
+		batches = append(batches, aiQuestionImportBatch{
+			QuestionParts: questionParts[start:end],
+			AnswerParts:   selectAnswerPartsForBatch(answerParts, len(questionParts), start, end),
+		})
+	}
+	return batches
+}
+
+func selectAnswerPartsForBatch(
+	answerParts []aiImportFilePart,
+	totalQuestionParts int,
+	questionStart int,
+	questionEnd int,
+) []aiImportFilePart {
+	if len(answerParts) == 0 {
+		return nil
+	}
+	if len(answerParts) == 1 {
+		return answerParts
+	}
+	if len(answerParts) == totalQuestionParts {
+		return answerParts[questionStart:questionEnd]
+	}
+	if totalQuestionParts <= 0 {
+		return answerParts
+	}
+
+	answerStart := questionStart * len(answerParts) / totalQuestionParts
+	answerEnd := questionEnd * len(answerParts) / totalQuestionParts
+	if answerEnd <= answerStart {
+		answerEnd = answerStart + 1
+	}
+	answerStart = minInt(answerStart, len(answerParts)-1)
+	answerEnd = minInt(answerEnd, len(answerParts))
+	return answerParts[answerStart:answerEnd]
+}
+
+func minInt(a int, b int) int {
+	if a < b {
+		return a
+	}
+	return b
 }
 
 func buildQuestionImportPrompt() string {
@@ -247,23 +487,71 @@ func buildQuestionImportPrompt() string {
   "questions": [
     {
       "title": "完整题干",
-      "type": "single|multi|judge|blank",
+      "type": "single|multi|judge|blank|open",
       "options": ["选项A内容", "选项B内容"],
       "answer": "答案。选择题使用 A 或 A,B；判断题使用 A/B；填空题使用文本答案",
-      "analysis": "解析，可空"
+      "analysis": "解析，可空",
+      "subQuestions": [
+        {
+          "id": "sub-1",
+          "title": "开放题小问题干，可空",
+          "answer": "该小问参考答案，可空",
+          "analysis": "该小问解析，可空"
+        }
+      ]
     }
   ],
   "warnings": ["无法确定答案的题目请说明"]
 }
 
 规则：
-1. 单选题 type=single，多选题 type=multi，判断题 type=judge，填空题 type=blank。
+1. 单选题 type=single，多选题 type=multi，判断题 type=judge，填空题 type=blank，问答/开放题 type=open。
 2. 选择题 options 不要带 A./B. 前缀，只保留选项正文。
 3. 判断题如材料未给选项，options 返回 ["正确","错误"]，答案 A 表示正确，B 表示错误。
 4. 不要编造题目；无法确认答案时 answer 可留空，并在 warnings 说明。
 5. 合并题目材料与答案材料，尽量补齐 answer 和 analysis。
 6. 不需要抽取章节；章节使用当前题库所属章节。
+7. 如果题目材料与答案材料按页或按图上传，优先按相同序号匹配。
+8. 当前请求可能是大批量上传的一部分，只解析本次提供的材料。
+9. 问答/开放题如果包含多个小问，主问题放 title，小问按顺序放 subQuestions；没有小问时 subQuestions 返回空数组或省略。
 `)
+}
+
+func buildOpenQuestionGradePrompt(
+	questionMarkdown string,
+	referenceAnswer string,
+	analysis string,
+	userAnswer string,
+) string {
+	return strings.TrimSpace(fmt.Sprintf(`
+请根据开放题题干、参考答案和学生作答进行判分。
+
+输出要求：只返回 JSON 对象，格式如下：
+{
+  "score": 0-100 的整数,
+  "correct": true 或 false,
+  "feedback": "给学生看的简短反馈，说明得分依据和主要缺漏"
+}
+
+判分规则：
+1. 参考答案只是评分参考，不要求逐字一致。
+2. 题干和学生作答可能是 Markdown，图片内容如已附带图片，请结合图片理解。
+3. 只依据题干、参考答案、解析和学生作答判分，不要编造额外标准。
+4. 分数 >= 60 通常视为 correct=true；严重偏题、空答或核心结论错误应低于 60。
+5. feedback 使用中文，控制在 120 字内。
+
+[题干 Markdown]
+%s
+
+[参考答案]
+%s
+
+[题目解析]
+%s
+
+[学生作答]
+%s
+`, questionMarkdown, referenceAnswer, analysis, userAnswer))
 }
 
 func buildImportContentParts(label string, files []aiImportFilePart) []llms.ContentPart {
@@ -284,7 +572,66 @@ func buildImportContentParts(label string, files []aiImportFilePart) []llms.Cont
 	return parts
 }
 
-func extractJSONObject(raw string) string {
+func parseAIQuestionPayload(raw string) (aiQuestionParsePayload, error) {
+	var payload aiQuestionParsePayload
+	jsonText, ok := extractJSONObject(raw)
+	if !ok {
+		if strings.TrimSpace(raw) == "" {
+			return payload, errors.New("返回内容为空")
+		}
+		return payload, errors.New("未找到完整 JSON 对象，模型输出可能被截断")
+	}
+	if err := json.Unmarshal([]byte(jsonText), &payload); err != nil {
+		return payload, err
+	}
+	return payload, nil
+}
+
+func parseOpenQuestionGradePayload(raw string) (aiOpenQuestionGradePayload, error) {
+	var payload aiOpenQuestionGradePayload
+	jsonText, ok := extractJSONObject(raw)
+	if !ok {
+		return payload, errors.New("AI 判分结果不是合法 JSON")
+	}
+	if err := json.Unmarshal([]byte(jsonText), &payload); err != nil {
+		return payload, err
+	}
+	return payload, nil
+}
+
+func markdownImageParts(markdown string, limit int) []llms.ContentPart {
+	if limit <= 0 {
+		return nil
+	}
+
+	matches := regexp.MustCompile(`!\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)`).FindAllStringSubmatch(markdown, -1)
+	parts := make([]llms.ContentPart, 0, minInt(len(matches), limit))
+	seen := make(map[string]bool)
+	for _, match := range matches {
+		if len(match) < 2 {
+			continue
+		}
+		url := strings.TrimSpace(match[1])
+		if !isSupportedAIImageURL(url) || seen[url] {
+			continue
+		}
+		seen[url] = true
+		parts = append(parts, llms.ImageURLPart(url))
+		if len(parts) >= limit {
+			break
+		}
+	}
+	return parts
+}
+
+func isSupportedAIImageURL(value string) bool {
+	lower := strings.ToLower(strings.TrimSpace(value))
+	return strings.HasPrefix(lower, "http://") ||
+		strings.HasPrefix(lower, "https://") ||
+		strings.HasPrefix(lower, "data:image/")
+}
+
+func extractJSONObject(raw string) (string, bool) {
 	value := strings.TrimSpace(raw)
 	if strings.HasPrefix(value, "```") {
 		value = strings.TrimPrefix(value, "```json")
@@ -296,9 +643,9 @@ func extractJSONObject(raw string) string {
 	start := strings.Index(value, "{")
 	end := strings.LastIndex(value, "}")
 	if start >= 0 && end >= start {
-		return value[start : end+1]
+		return value[start : end+1], true
 	}
-	return value
+	return "", false
 }
 
 func normalizeAIQuestionDrafts(items []dto.AIQuestionDraftVO) []dto.AIQuestionDraftVO {
@@ -317,15 +664,23 @@ func normalizeAIQuestionDrafts(items []dto.AIQuestionDraftVO) []dto.AIQuestionDr
 		if questionType == "blank" {
 			options = []string{}
 		}
+		if questionType == "open" {
+			options = []string{}
+		}
+		subQuestions := []dto.OpenSubQuestionVO{}
+		if questionType == "open" {
+			subQuestions = cleanOpenSubQuestions(item.SubQuestions)
+		}
 
 		results = append(results, dto.AIQuestionDraftVO{
-			TempID:   fmt.Sprintf("ai-%d", len(results)+1),
-			Title:    title,
-			Type:     questionType,
-			Chapter:  strings.TrimSpace(item.Chapter),
-			Options:  options,
-			Answer:   strings.TrimSpace(item.Answer),
-			Analysis: strings.TrimSpace(item.Analysis),
+			TempID:       fmt.Sprintf("ai-%d", len(results)+1),
+			Title:        title,
+			Type:         questionType,
+			Chapter:      strings.TrimSpace(item.Chapter),
+			Options:      options,
+			Answer:       strings.TrimSpace(item.Answer),
+			Analysis:     strings.TrimSpace(item.Analysis),
+			SubQuestions: subQuestions,
 		})
 	}
 	return results
@@ -339,6 +694,8 @@ func normalizeQuestionType(value string) string {
 		return "judge"
 	case "blank", "fill", "fill_blank", "fill-in-the-blank", "填空", "填空题":
 		return "blank"
+	case "open", "qa", "essay", "short_answer", "short-answer", "问答", "问答题", "开放题", "简答", "简答题":
+		return "open"
 	default:
 		return "single"
 	}

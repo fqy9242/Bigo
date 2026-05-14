@@ -29,6 +29,11 @@ var DefaultBankService = &BankService{}
 
 const maxAIImportFileSize = 8 << 20
 
+type bigoQuestionExportPayload struct {
+	Format    string                  `json:"format"`
+	Questions []dto.AIQuestionDraftVO `json:"questions"`
+}
+
 func (s *BankService) ListBanks(userID int64, filter string) ([]dto.BankVO, error) {
 	var banks []model.QuestionBank
 	query := repository.DB.Where("owner_user_id = ?", userID)
@@ -323,20 +328,10 @@ func (s *BankService) GetBankDetail(userID int64, bankID int64) (*dto.BankDetail
 	}
 
 	var items []model.QuestionItem
-	repository.DB.Where("bank_id = ?", bankID).Find(&items)
+	repository.DB.Where("bank_id = ?", bankID).Order("id asc").Find(&items)
 	var qVOs []dto.BankQuestionVO
 	for _, item := range items {
-		qVOs = append(qVOs, dto.BankQuestionVO{
-			ID:        item.ID,
-			Title:     item.QuestionTitle,
-			Type:      item.QuestionType,
-			Chapter:   firstNonEmpty(chapterName, item.QuestionChapter),
-			Options:   parseOptionsFromDB(item.QuestionOptionsJSON),
-			Analysis:  item.QuestionAnalysis,
-			Answer:    item.CorrectAnswer,
-			Completed: item.Completed,
-			Correct:   item.CorrectFlag,
-		})
+		qVOs = append(qVOs, toBankQuestionVO(item, chapterName))
 	}
 
 	return &dto.BankDetailVO{
@@ -357,6 +352,94 @@ func (s *BankService) GetBankDetail(userID int64, bankID int64) (*dto.BankDetail
 			UpdatedAt:    bank.UpdatedAt.Format("2006-01-02 15:04:05"),
 		},
 		Questions: qVOs,
+	}, nil
+}
+
+func (s *BankService) ListQuestions(
+	userID int64,
+	bankID int64,
+	page int,
+	size int,
+	keyword string,
+	questionType string,
+	status string,
+	sort string,
+) (*dto.QuestionPageVO, error) {
+	bank, err := s.ensureBankAccess(userID, bankID)
+	if err != nil {
+		return nil, err
+	}
+
+	if page <= 0 {
+		page = 1
+	}
+	if size <= 0 {
+		size = 10
+	}
+	if size > 100 {
+		size = 100
+	}
+
+	query := repository.DB.Model(&model.QuestionItem{}).Where("bank_id = ?", bankID)
+
+	if keyword = strings.TrimSpace(keyword); keyword != "" {
+		like := "%" + keyword + "%"
+		query = query.Where(
+			"question_title LIKE ? OR correct_answer LIKE ? OR question_analysis LIKE ?",
+			like,
+			like,
+			like,
+		)
+	}
+
+	if rawType := strings.ToLower(strings.TrimSpace(questionType)); rawType != "" && rawType != "all" {
+		query = query.Where("question_type = ?", normalizeQuestionType(rawType))
+	}
+
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "unanswered":
+		query = query.Where("correct_flag IS NULL")
+	case "correct":
+		query = query.Where("correct_flag = ?", true)
+	case "wrong":
+		query = query.Where("correct_flag = ?", false)
+	}
+
+	var total int64
+	if err := query.Count(&total).Error; err != nil {
+		return nil, err
+	}
+
+	order := "id desc"
+	switch strings.ToLower(strings.TrimSpace(sort)) {
+	case "id_asc":
+		order = "id asc"
+	case "wrong_first":
+		order = "CASE WHEN correct_flag = 0 THEN 0 WHEN correct_flag = 1 THEN 1 ELSE 2 END asc, id asc"
+	case "unanswered_first":
+		order = "CASE WHEN correct_flag IS NULL THEN 0 WHEN correct_flag = 0 THEN 1 ELSE 2 END asc, id asc"
+	}
+
+	var items []model.QuestionItem
+	if err := query.
+		Order(order).
+		Offset((page - 1) * size).
+		Limit(size).
+		Find(&items).Error; err != nil {
+		return nil, err
+	}
+
+	chapterName := s.resolveBankChapterName(userID, bank)
+	records := make([]dto.BankQuestionVO, 0, len(items))
+	for _, item := range items {
+		records = append(records, toBankQuestionVO(item, chapterName))
+	}
+
+	return &dto.QuestionPageVO{
+		Records: records,
+		Current: page,
+		Size:    size,
+		Total:   total,
 	}, nil
 }
 
@@ -386,13 +469,21 @@ func (s *BankService) CreateQuestion(userID int64, bankID int64, req dto.CreateQ
 
 	questionType := normalizeQuestionType(req.Type)
 	options := cleanOptionList(req.Options)
-	if questionType == "blank" {
+	subQuestions := []dto.OpenSubQuestionVO{}
+	if questionType == "blank" || questionType == "open" {
 		options = []string{}
+		if questionType == "open" {
+			subQuestions = cleanOpenSubQuestions(req.SubQuestions)
+		}
 	} else if len(options) < 2 {
 		return nil, errors.New("选择题或判断题至少需要 2 个选项")
 	}
 
 	optionsJSON, err := json.Marshal(options)
+	if err != nil {
+		return nil, err
+	}
+	subQuestionsJSON, err := marshalOpenSubQuestions(subQuestions)
 	if err != nil {
 		return nil, err
 	}
@@ -404,6 +495,7 @@ func (s *BankService) CreateQuestion(userID int64, bankID int64, req dto.CreateQ
 		QuestionType:        questionType,
 		QuestionChapter:     chapterName,
 		QuestionOptionsJSON: string(optionsJSON),
+		SubQuestionsJSON:    subQuestionsJSON,
 		QuestionAnalysis:    strings.TrimSpace(req.Analysis),
 		CorrectAnswer:       strings.TrimSpace(req.Answer),
 	}
@@ -414,13 +506,14 @@ func (s *BankService) CreateQuestion(userID int64, bankID int64, req dto.CreateQ
 	repository.DB.Model(&model.QuestionBank{}).Where("id = ?", bankID).UpdateColumn("total_count", gorm.Expr("total_count + ?", 1))
 
 	return &dto.BankQuestionVO{
-		ID:       item.ID,
-		Title:    item.QuestionTitle,
-		Type:     item.QuestionType,
-		Chapter:  chapterName,
-		Options:  options,
-		Analysis: item.QuestionAnalysis,
-		Answer:   item.CorrectAnswer,
+		ID:           item.ID,
+		Title:        item.QuestionTitle,
+		Type:         item.QuestionType,
+		Chapter:      chapterName,
+		Options:      options,
+		SubQuestions: subQuestions,
+		Analysis:     item.QuestionAnalysis,
+		Answer:       item.CorrectAnswer,
 	}, nil
 }
 
@@ -442,13 +535,21 @@ func (s *BankService) UpdateQuestion(userID int64, bankID int64, questionID int6
 
 	questionType := normalizeQuestionType(req.Type)
 	options := cleanOptionList(req.Options)
-	if questionType == "blank" {
+	subQuestions := []dto.OpenSubQuestionVO{}
+	if questionType == "blank" || questionType == "open" {
 		options = []string{}
+		if questionType == "open" {
+			subQuestions = cleanOpenSubQuestions(req.SubQuestions)
+		}
 	} else if len(options) < 2 {
 		return nil, errors.New("选择题或判断题至少需要 2 个选项")
 	}
 
 	optionsJSON, err := json.Marshal(options)
+	if err != nil {
+		return nil, err
+	}
+	subQuestionsJSON, err := marshalOpenSubQuestions(subQuestions)
 	if err != nil {
 		return nil, err
 	}
@@ -458,6 +559,7 @@ func (s *BankService) UpdateQuestion(userID int64, bankID int64, questionID int6
 	chapterName := s.resolveBankChapterName(userID, bank)
 	item.QuestionChapter = chapterName
 	item.QuestionOptionsJSON = string(optionsJSON)
+	item.SubQuestionsJSON = subQuestionsJSON
 	item.QuestionAnalysis = strings.TrimSpace(req.Analysis)
 	item.CorrectAnswer = strings.TrimSpace(req.Answer)
 
@@ -466,15 +568,16 @@ func (s *BankService) UpdateQuestion(userID int64, bankID int64, questionID int6
 	}
 
 	return &dto.BankQuestionVO{
-		ID:        item.ID,
-		Title:     item.QuestionTitle,
-		Type:      item.QuestionType,
-		Chapter:   chapterName,
-		Options:   options,
-		Analysis:  item.QuestionAnalysis,
-		Answer:    item.CorrectAnswer,
-		Completed: item.Completed,
-		Correct:   item.CorrectFlag,
+		ID:           item.ID,
+		Title:        item.QuestionTitle,
+		Type:         item.QuestionType,
+		Chapter:      chapterName,
+		Options:      options,
+		SubQuestions: subQuestions,
+		Analysis:     item.QuestionAnalysis,
+		Answer:       item.CorrectAnswer,
+		Completed:    item.Completed,
+		Correct:      item.CorrectFlag,
 	}, nil
 }
 
@@ -507,15 +610,21 @@ func (s *BankService) DeleteQuestion(userID int64, bankID int64, questionID int6
 }
 
 func (s *BankService) ImportQuestions(userID int64, bankID int64, file *multipart.FileHeader) (*dto.QuestionImportResultVO, error) {
-	// 留空，后续引入 Excel 解析
-	return &dto.QuestionImportResultVO{
-		DetectedCount: 0,
-		ImportedCount: 0,
-		FailedCount:   0,
-	}, nil
+	bank, err := s.ensureBankAccess(userID, bankID)
+	if err != nil {
+		return nil, err
+	}
+
+	questions, err := parseQuestionImportFile(file)
+	if err != nil {
+		return nil, err
+	}
+
+	return s.importQuestionDrafts(userID, bankID, bank, questions)
 }
 
 func (s *BankService) ParseQuestionsWithAI(
+	ctx context.Context,
 	userID int64,
 	bankID int64,
 	questionFiles []*multipart.FileHeader,
@@ -542,7 +651,7 @@ func (s *BankService) ParseQuestionsWithAI(
 	}
 
 	warnings := append(questionWarnings, answerWarnings...)
-	return DefaultAiService.ParseQuestionImport(context.Background(), questionParts, answerParts, warnings)
+	return DefaultAiService.ParseQuestionImport(ctx, questionParts, answerParts, warnings)
 }
 
 func (s *BankService) ConfirmAIQuestionImport(
@@ -561,10 +670,98 @@ func (s *BankService) ConfirmAIQuestionImport(
 	result := &dto.QuestionImportResultVO{
 		DetectedCount: len(req.Questions),
 	}
+
+	importResult, err := s.importQuestionDrafts(userID, bankID, bank, req.Questions)
+	if err != nil {
+		return nil, err
+	}
+	result.ImportedCount = importResult.ImportedCount
+	result.FailedCount = importResult.FailedCount
+	result.FailureReasons = importResult.FailureReasons
+	return result, nil
+}
+
+func (s *BankService) SubmitQuestion(
+	ctx context.Context,
+	userID int64,
+	bankID int64,
+	questionID int64,
+	req dto.SubmitQuestionRequest,
+) (*dto.SubmitQuestionResultVO, error) {
+	if _, err := s.ensureBankAccess(userID, bankID); err != nil {
+		return nil, err
+	}
+
+	var item model.QuestionItem
+	if err := repository.DB.Where("id = ? AND bank_id = ?", questionID, bankID).First(&item).Error; err != nil {
+		return nil, errors.New("题目不存在")
+	}
+
+	userAnswer := strings.TrimSpace(req.UserAnswer)
+	if userAnswer == "" {
+		userAnswer = strings.TrimSpace(req.SelectedOption)
+	}
+	if userAnswer == "" {
+		return nil, errors.New("请先填写答案")
+	}
+
+	var aiScore *int
+	aiFeedback := ""
+	correct := false
+	correctAnswer := item.CorrectAnswer
+	analysis := item.QuestionAnalysis
+	if normalizeQuestionType(item.QuestionType) == "open" {
+		subQuestions := parseOpenSubQuestionsFromDB(item.SubQuestionsJSON)
+		correctAnswer = composeOpenReferenceAnswer(item.CorrectAnswer, subQuestions)
+		analysis = composeOpenAnalysis(item.QuestionAnalysis, subQuestions)
+		score, judgedCorrect, feedback, err := DefaultAiService.GradeOpenQuestion(
+			ctx,
+			composeOpenQuestionMarkdown(item.QuestionTitle, subQuestions),
+			correctAnswer,
+			analysis,
+			userAnswer,
+		)
+		if err != nil {
+			return nil, fmt.Errorf("AI 判分失败: %w", err)
+		}
+		aiScore = &score
+		aiFeedback = feedback
+		correct = judgedCorrect
+	} else {
+		correct = compareAnswer(item.CorrectAnswer, userAnswer, item.QuestionType)
+	}
+	item.Completed = true
+	item.CorrectFlag = &correct
+
+	if err := repository.DB.Save(&item).Error; err != nil {
+		return nil, err
+	}
+
+	return &dto.SubmitQuestionResultVO{
+		QuestionID:     item.ID,
+		Completed:      item.Completed,
+		Correct:        correct,
+		SelectedOption: userAnswer,
+		CorrectAnswer:  correctAnswer,
+		Analysis:       analysis,
+		AIScore:        aiScore,
+		AIFeedback:     aiFeedback,
+	}, nil
+}
+
+func (s *BankService) importQuestionDrafts(
+	userID int64,
+	bankID int64,
+	bank *model.QuestionBank,
+	questions []dto.AIQuestionDraftVO,
+) (*dto.QuestionImportResultVO, error) {
+	result := &dto.QuestionImportResultVO{
+		DetectedCount: len(questions),
+	}
 	chapterName := s.resolveBankChapterName(userID, bank)
 
-	err = repository.DB.Transaction(func(tx *gorm.DB) error {
-		for index, question := range req.Questions {
+	err := repository.DB.Transaction(func(tx *gorm.DB) error {
+		for index, question := range questions {
 			title := strings.TrimSpace(question.Title)
 			if title == "" {
 				result.FailedCount++
@@ -574,13 +771,17 @@ func (s *BankService) ConfirmAIQuestionImport(
 
 			questionType := normalizeQuestionType(question.Type)
 			options := cleanOptionList(question.Options)
+			subQuestions := []dto.OpenSubQuestionVO{}
 			if questionType == "judge" && len(options) == 0 {
 				options = []string{"正确", "错误"}
 			}
-			if questionType == "blank" {
+			if questionType == "blank" || questionType == "open" {
 				options = []string{}
+				if questionType == "open" {
+					subQuestions = cleanOpenSubQuestions(question.SubQuestions)
+				}
 			}
-			if questionType != "blank" && len(options) < 2 {
+			if questionType != "blank" && questionType != "open" && len(options) < 2 {
 				result.FailedCount++
 				result.FailureReasons = append(result.FailureReasons, fmt.Sprintf("第 %d 题选择项不足", index+1))
 				continue
@@ -592,6 +793,12 @@ func (s *BankService) ConfirmAIQuestionImport(
 				result.FailureReasons = append(result.FailureReasons, fmt.Sprintf("第 %d 题选项序列化失败", index+1))
 				continue
 			}
+			subQuestionsJSON, err := marshalOpenSubQuestions(subQuestions)
+			if err != nil {
+				result.FailedCount++
+				result.FailureReasons = append(result.FailureReasons, fmt.Sprintf("第 %d 题小问序列化失败", index+1))
+				continue
+			}
 
 			item := model.QuestionItem{
 				BankID:              bankID,
@@ -599,6 +806,7 @@ func (s *BankService) ConfirmAIQuestionImport(
 				QuestionType:        questionType,
 				QuestionChapter:     chapterName,
 				QuestionOptionsJSON: string(optionsJSON),
+				SubQuestionsJSON:    subQuestionsJSON,
 				QuestionAnalysis:    strings.TrimSpace(question.Analysis),
 				CorrectAnswer:       strings.TrimSpace(question.Answer),
 				SortNo:              index + 1,
@@ -623,32 +831,7 @@ func (s *BankService) ConfirmAIQuestionImport(
 	if err != nil {
 		return nil, err
 	}
-
 	return result, nil
-}
-
-func (s *BankService) SubmitQuestion(userID int64, bankID int64, questionID int64, req dto.SubmitQuestionRequest) (*dto.SubmitQuestionResultVO, error) {
-	var item model.QuestionItem
-	if err := repository.DB.Where("id = ? AND bank_id = ?", questionID, bankID).First(&item).Error; err != nil {
-		return nil, errors.New("题目不存在")
-	}
-
-	userAnswer := strings.TrimSpace(req.UserAnswer)
-	if userAnswer == "" {
-		userAnswer = strings.TrimSpace(req.SelectedOption)
-	}
-
-	correct := compareAnswer(item.CorrectAnswer, userAnswer, item.QuestionType)
-	item.Completed = true
-	item.CorrectFlag = &correct
-
-	repository.DB.Save(&item)
-
-	return &dto.SubmitQuestionResultVO{
-		Correct:       correct,
-		CorrectAnswer: item.CorrectAnswer,
-		Analysis:      item.QuestionAnalysis,
-	}, nil
 }
 
 func (s *BankService) DeleteBank(userID int64, bankID int64) error {
@@ -662,6 +845,106 @@ func compareAnswer(correctAnswer string, userAnswer string, questionType string)
 		return normalizeChoiceAnswer(correct) == normalizeChoiceAnswer(answer)
 	}
 	return strings.EqualFold(correct, answer)
+}
+
+func toBankQuestionVO(item model.QuestionItem, chapterName string) dto.BankQuestionVO {
+	return dto.BankQuestionVO{
+		ID:           item.ID,
+		Title:        item.QuestionTitle,
+		Type:         item.QuestionType,
+		Chapter:      firstNonEmpty(chapterName, item.QuestionChapter),
+		Options:      parseOptionsFromDB(item.QuestionOptionsJSON),
+		Analysis:     item.QuestionAnalysis,
+		Answer:       item.CorrectAnswer,
+		SubQuestions: parseOpenSubQuestionsFromDB(item.SubQuestionsJSON),
+		Completed:    item.Completed,
+		Correct:      item.CorrectFlag,
+	}
+}
+
+func cleanOpenSubQuestions(items []dto.OpenSubQuestionVO) []dto.OpenSubQuestionVO {
+	result := make([]dto.OpenSubQuestionVO, 0, len(items))
+	for index, item := range items {
+		title := strings.TrimSpace(item.Title)
+		answer := strings.TrimSpace(item.Answer)
+		analysis := strings.TrimSpace(item.Analysis)
+		if title == "" && answer == "" && analysis == "" {
+			continue
+		}
+		id := strings.TrimSpace(item.ID)
+		if id == "" {
+			id = fmt.Sprintf("sub-%d", index+1)
+		}
+		result = append(result, dto.OpenSubQuestionVO{
+			ID:       id,
+			Title:    title,
+			Answer:   answer,
+			Analysis: analysis,
+		})
+	}
+	return result
+}
+
+func marshalOpenSubQuestions(items []dto.OpenSubQuestionVO) (string, error) {
+	if len(items) == 0 {
+		return "", nil
+	}
+	data, err := json.Marshal(items)
+	if err != nil {
+		return "", err
+	}
+	return string(data), nil
+}
+
+func parseOpenSubQuestionsFromDB(raw string) []dto.OpenSubQuestionVO {
+	value := strings.TrimSpace(raw)
+	if value == "" {
+		return []dto.OpenSubQuestionVO{}
+	}
+	var items []dto.OpenSubQuestionVO
+	if err := json.Unmarshal([]byte(value), &items); err != nil {
+		return []dto.OpenSubQuestionVO{}
+	}
+	return cleanOpenSubQuestions(items)
+}
+
+func composeOpenQuestionMarkdown(title string, subQuestions []dto.OpenSubQuestionVO) string {
+	parts := []string{strings.TrimSpace(title)}
+	for index, item := range subQuestions {
+		if strings.TrimSpace(item.Title) == "" {
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("### 小问 %d\n%s", index+1, strings.TrimSpace(item.Title)))
+	}
+	return strings.TrimSpace(strings.Join(parts, "\n\n"))
+}
+
+func composeOpenReferenceAnswer(answer string, subQuestions []dto.OpenSubQuestionVO) string {
+	parts := make([]string, 0, len(subQuestions)+1)
+	if value := strings.TrimSpace(answer); value != "" {
+		parts = append(parts, value)
+	}
+	for index, item := range subQuestions {
+		if strings.TrimSpace(item.Answer) == "" {
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("小问 %d 参考答案：%s", index+1, strings.TrimSpace(item.Answer)))
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+func composeOpenAnalysis(analysis string, subQuestions []dto.OpenSubQuestionVO) string {
+	parts := make([]string, 0, len(subQuestions)+1)
+	if value := strings.TrimSpace(analysis); value != "" {
+		parts = append(parts, value)
+	}
+	for index, item := range subQuestions {
+		if strings.TrimSpace(item.Analysis) == "" {
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("小问 %d 解析：%s", index+1, strings.TrimSpace(item.Analysis)))
+	}
+	return strings.Join(parts, "\n\n")
 }
 
 func normalizeChoiceAnswer(value string) string {
@@ -794,6 +1077,73 @@ func readAIImportFiles(headers []*multipart.FileHeader, kind string) ([]aiImport
 	}
 
 	return parts, warnings, nil
+}
+
+func parseQuestionImportFile(header *multipart.FileHeader) ([]dto.AIQuestionDraftVO, error) {
+	file, err := header.Open()
+	if err != nil {
+		return nil, err
+	}
+
+	data, readErr := io.ReadAll(io.LimitReader(file, maxAIImportFileSize+1))
+	closeErr := file.Close()
+	if readErr != nil {
+		return nil, readErr
+	}
+	if closeErr != nil {
+		return nil, closeErr
+	}
+	if int64(len(data)) > maxAIImportFileSize {
+		return nil, errors.New("导入文件超过 8MB")
+	}
+
+	ext := strings.ToLower(filepath.Ext(header.Filename))
+	content := strings.TrimSpace(string(data))
+	if content == "" {
+		return nil, errors.New("导入文件为空")
+	}
+
+	switch ext {
+	case ".json":
+		return parseQuestionExportJSON(content)
+	case ".md", ".markdown":
+		return parseQuestionExportMarkdown(content)
+	default:
+		return nil, errors.New("当前普通导入仅支持从题目管理导出的 JSON 或 Markdown 文件")
+	}
+}
+
+func parseQuestionExportMarkdown(content string) ([]dto.AIQuestionDraftVO, error) {
+	patterns := []*regexp.Regexp{
+		regexp.MustCompile("(?s)```bigo-json\\s*(.*?)\\s*```"),
+		regexp.MustCompile("(?s)```json\\s*(.*?)\\s*```"),
+	}
+	for _, pattern := range patterns {
+		match := pattern.FindStringSubmatch(content)
+		if len(match) >= 2 {
+			return parseQuestionExportJSON(match[1])
+		}
+	}
+	return nil, errors.New("Markdown 文件缺少 bigo-json 导出数据块")
+}
+
+func parseQuestionExportJSON(content string) ([]dto.AIQuestionDraftVO, error) {
+	var payload bigoQuestionExportPayload
+	if err := json.Unmarshal([]byte(content), &payload); err == nil && len(payload.Questions) > 0 {
+		if strings.TrimSpace(payload.Format) != "" && payload.Format != "bigo-question-export-v1" {
+			return nil, fmt.Errorf("不支持的导入格式: %s", payload.Format)
+		}
+		return payload.Questions, nil
+	}
+
+	var questions []dto.AIQuestionDraftVO
+	if err := json.Unmarshal([]byte(content), &questions); err != nil {
+		return nil, errors.New("导入文件不是合法的题目 JSON")
+	}
+	if len(questions) == 0 {
+		return nil, errors.New("导入文件未包含题目")
+	}
+	return questions, nil
 }
 
 func resolveContentType(header *multipart.FileHeader, data []byte) string {

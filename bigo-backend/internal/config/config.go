@@ -23,6 +23,7 @@ type Config struct {
 	Server   ServerConfig   `yaml:"server"`
 	Database DatabaseConfig `yaml:"database"`
 	AI       AIConfig       `yaml:"ai"`
+	Storage  StorageConfig  `yaml:"storage"`
 }
 
 type ServerConfig struct {
@@ -52,6 +53,22 @@ type AIProviderConfig struct {
 	Model   string `yaml:"model"`
 	APIKey  string `yaml:"api_key"`
 	BaseURL string `yaml:"base_url"`
+}
+
+type StorageConfig struct {
+	OSS OSSConfig `yaml:"oss"`
+}
+
+type OSSConfig struct {
+	Endpoint        string `yaml:"endpoint"`
+	Bucket          string `yaml:"bucket"`
+	AccessKeyID     string `yaml:"access_key_id"`
+	AccessKeySecret string `yaml:"access_key_secret"`
+	SecurityToken   string `yaml:"security_token"`
+	PublicURL       string `yaml:"public_url"`
+	Prefix          string `yaml:"prefix"`
+	ACL             string `yaml:"acl"`
+	UseSSL          bool   `yaml:"use_ssl"`
 }
 
 func Load() (*Config, error) {
@@ -122,6 +139,12 @@ func defaultConfig() *Config {
 			ConnMaxLifetime: "1h",
 			LogLevel:        "info",
 			AutoMigrate:     true,
+		},
+		Storage: StorageConfig{
+			OSS: OSSConfig{
+				UseSSL: true,
+				Prefix: "bigo/questions",
+			},
 		},
 	}
 }
@@ -219,6 +242,16 @@ func applyEnvOverrides(cfg *Config) {
 	setStringFromEnv(&cfg.AI.Multimodal.Model, "BIGO_AI_MULTIMODAL_MODEL", "BIGO_AI_MODEL", "OPENAI_MODEL")
 	setStringFromEnv(&cfg.AI.Multimodal.APIKey, "BIGO_AI_MULTIMODAL_API_KEY", "MIMO_KEY", "OPENAI_API_KEY")
 	setStringFromEnv(&cfg.AI.Multimodal.BaseURL, "BIGO_AI_MULTIMODAL_BASE_URL", "BIGO_OPENAI_BASE_URL", "OPENAI_API_BASE", "OPENAI_BASE_URL")
+
+	setStringFromEnv(&cfg.Storage.OSS.Endpoint, "BIGO_OSS_ENDPOINT", "ALIYUN_OSS_ENDPOINT")
+	setStringFromEnv(&cfg.Storage.OSS.Bucket, "BIGO_OSS_BUCKET", "ALIYUN_OSS_BUCKET")
+	setStringFromEnv(&cfg.Storage.OSS.AccessKeyID, "BIGO_OSS_ACCESS_KEY_ID", "ALIYUN_OSS_ACCESS_KEY_ID", "OSS_ACCESS_KEY_ID")
+	setStringFromEnv(&cfg.Storage.OSS.AccessKeySecret, "BIGO_OSS_ACCESS_KEY_SECRET", "ALIYUN_OSS_ACCESS_KEY_SECRET", "OSS_ACCESS_KEY_SECRET")
+	setStringFromEnv(&cfg.Storage.OSS.SecurityToken, "BIGO_OSS_SECURITY_TOKEN", "ALIYUN_OSS_SECURITY_TOKEN", "OSS_SECURITY_TOKEN")
+	setStringFromEnv(&cfg.Storage.OSS.PublicURL, "BIGO_OSS_PUBLIC_URL", "ALIYUN_OSS_PUBLIC_URL")
+	setStringFromEnv(&cfg.Storage.OSS.Prefix, "BIGO_OSS_PREFIX", "ALIYUN_OSS_PREFIX")
+	setStringFromEnv(&cfg.Storage.OSS.ACL, "BIGO_OSS_ACL", "ALIYUN_OSS_ACL")
+	setBoolFromEnv(&cfg.Storage.OSS.UseSSL, "BIGO_OSS_USE_SSL", "ALIYUN_OSS_USE_SSL")
 }
 
 func normalizeAIConfig(cfg *Config) {
