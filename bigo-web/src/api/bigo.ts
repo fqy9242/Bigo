@@ -1,4 +1,5 @@
 import request from '@/utils/http'
+import { useUserStore } from '@/store/modules/user'
 
 export function fetchHomeStats() {
   return request.get<Api.Bigo.HomeStats>({
@@ -226,6 +227,39 @@ export function fetchConfirmAiImportQuestions(bankId: number, questions: Api.Big
     },
     showSuccessMessage: true
   })
+}
+
+export async function fetchExportPaperPdf(
+  bankId: number,
+  payload: {
+    questionIds: number[]
+    includeAnswerSheet: boolean
+  }
+): Promise<Blob> {
+  const userStore = useUserStore()
+  const accessToken = userStore.accessToken
+  const normalizedToken = accessToken?.startsWith('Bearer ') ? accessToken : accessToken ? `Bearer ${accessToken}` : ''
+  const response = await fetch(`${import.meta.env.VITE_API_URL}/banks/${bankId}/questions/export-paper`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(normalizedToken ? { Authorization: normalizedToken } : {}),
+      ...(userStore.info?.userId ? { 'X-USER-ID': String(userStore.info.userId) } : {})
+    },
+    body: JSON.stringify(payload)
+  })
+
+  const contentType = response.headers.get('content-type') || ''
+  if (contentType.includes('application/json')) {
+    const result = await response.json()
+    if (result?.code !== 200) {
+      throw new Error(result?.message || '导出 PDF 失败')
+    }
+  }
+  if (!response.ok) {
+    throw new Error('导出 PDF 失败')
+  }
+  return response.blob()
 }
 
 export function fetchSubmitQuestion(

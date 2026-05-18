@@ -168,3 +168,8 @@ type AIQuestionParseResultVO struct {
 type ConfirmAIQuestionImportRequest struct {
 	Questions []AIQuestionDraftVO `json:"questions" binding:"required"`
 }
+
+type ExportPaperPDFRequest struct {
+	QuestionIDs        []int64 `json:"questionIds" binding:"required"`
+	IncludeAnswerSheet bool    `json:"includeAnswerSheet"`
+}

@@ -366,7 +366,7 @@
       <ElAlert
         type="info"
         :closable="false"
-        title="JSON/Markdown 可回导；当前试卷 PDF 为图片型 PDF。若需要文字可复制，需要改为服务端或嵌入中文字体的文本 PDF 方案。"
+        title="JSON/Markdown 可回导；试卷 PDF 由后端生成，文字可复制。"
       />
       <template #footer>
         <ElButton @click="exportVisible = false">取消</ElButton>
@@ -381,6 +381,7 @@
     fetchBankList,
     fetchCreateQuestion,
     fetchDeleteQuestion,
+    fetchExportPaperPdf,
     fetchImportQuestions,
     fetchQuestionPage,
     fetchUpdateQuestion,
@@ -1140,158 +1141,19 @@
   }
 
   const downloadPaperPdf = async (source: Api.Bigo.QuestionItem[]): Promise<void> => {
+    if (!currentBankId.value) {
+      return
+    }
     exporting.value = true
-    const root = document.createElement('div')
-    root.className = 'paper-export-root'
-    root.innerHTML = buildPaperHtml(source)
-    document.body.appendChild(root)
-
     try {
-      const html2pdf = (await import('html2pdf.js')).default
-      await html2pdf()
-        .set({
-          margin: [18, 16, 18, 16],
-          filename: `${sanitizeFilename(currentBankName.value || '试卷')}-${Date.now()}.pdf`,
-          image: { type: 'jpeg', quality: 0.98 },
-          html2canvas: {
-            scale: 2,
-            useCORS: true,
-            backgroundColor: '#ffffff'
-          },
-          jsPDF: {
-            unit: 'mm',
-            format: 'a4',
-            orientation: 'portrait'
-          },
-          pagebreak: {
-            mode: ['css', 'legacy'],
-            avoid: ['.question', '.answer-item']
-          }
-        })
-        .from(root.querySelector('.paper'))
-        .save()
+      const blob = await fetchExportPaperPdf(currentBankId.value, {
+        questionIds: source.map((question) => question.id),
+        includeAnswerSheet: includeAnswerSheet.value
+      })
+      downloadBlobFile(`${sanitizeFilename(currentBankName.value || '试卷')}-${Date.now()}.pdf`, blob)
     } finally {
-      root.remove()
       exporting.value = false
     }
-  }
-
-  const buildPaperHtml = (source: Api.Bigo.QuestionItem[]): string => {
-    const title = escapeHtml(currentBankName.value || '试卷')
-    const chapter = escapeHtml(currentChapterName.value || '')
-    const generatedAt = new Date().toLocaleString('zh-CN')
-    const questionHtml = source.map((question, index) => buildPaperQuestionHtml(question, index)).join('')
-    const answerHtml = includeAnswerSheet.value ? buildAnswerSheetHtml(source) : ''
-
-    return `<style>
-    * { box-sizing: border-box; }
-    .paper-export-root { position: fixed; top: 0; left: -10000px; z-index: -1; width: 210mm; background: #fff; }
-    .paper { width: 178mm; min-height: 260mm; color: #111827; font-family: "Microsoft YaHei", "PingFang SC", Arial, sans-serif; line-height: 1.65; background: #fff; }
-    .paper-head { text-align: center; padding-bottom: 12px; border-bottom: 2px solid #111827; }
-    h1 { margin: 0; font-size: 24px; letter-spacing: 0; }
-    .paper-meta { display: flex; justify-content: center; gap: 18px; margin-top: 8px; font-size: 12px; color: #4b5563; }
-    .student-line { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; margin: 18px 0; font-size: 14px; }
-    .student-line span { border-bottom: 1px solid #6b7280; min-height: 28px; }
-    .question { break-inside: avoid; page-break-inside: avoid; margin: 0 0 18px; }
-    .question-title { display: grid; grid-template-columns: auto 1fr; gap: 8px; align-items: start; font-size: 15px; font-weight: 700; }
-    .question-title .type { font-weight: 400; color: #6b7280; }
-    .question-body { min-width: 0; }
-    .question-body p { margin: 0 0 8px; }
-    .question-body img { max-width: 100%; max-height: 260px; border: 1px solid #e5e7eb; }
-    .options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 20px; margin: 8px 0 0 28px; padding: 0; list-style: none; font-size: 14px; }
-    .option { display: grid; grid-template-columns: 24px 1fr; gap: 4px; min-width: 0; }
-    .answer-space { min-height: 72px; margin-top: 8px; border-bottom: 1px solid #d1d5db; }
-    .answer-sheet { break-before: page; page-break-before: always; margin-top: 20px; }
-    .answer-sheet h2 { margin: 0 0 14px; font-size: 20px; text-align: center; }
-    .answer-item { break-inside: avoid; page-break-inside: avoid; margin-bottom: 12px; font-size: 14px; }
-    .answer-item strong { margin-right: 8px; }
-    .analysis { margin-top: 4px; color: #4b5563; }
-  </style>
-  <main class="paper">
-    <header class="paper-head">
-      <h1>${title}</h1>
-      <div class="paper-meta">
-        ${chapter ? `<span>章节：${chapter}</span>` : ''}
-        <span>题量：${source.length} 题</span>
-        <span>生成时间：${escapeHtml(generatedAt)}</span>
-      </div>
-    </header>
-    <section class="student-line">
-      <span>姓名：</span>
-      <span>班级：</span>
-      <span>得分：</span>
-    </section>
-    <section>${questionHtml}</section>
-    ${answerHtml}
-  </main>`
-  }
-
-  const buildPaperQuestionHtml = (question: Api.Bigo.QuestionItem, index: number): string => {
-    const options = normalizeOptions(question)
-    const normalizedType = normalizeType(question.type)
-    const optionHtml = options.length
-      ? `<ul class="options">${options
-          .map((option, optionIndex) => `<li class="option"><strong>${optionLabel(optionIndex)}.</strong><span>${escapeHtml(option)}</span></li>`)
-          .join('')}</ul>`
-      : ''
-    const subQuestionHtml = normalizedType === 'open' ? buildPaperSubQuestionHtml(question.subQuestions) : ''
-    const answerSpace = normalizedType === 'blank' || normalizedType === 'open' ? '<div class="answer-space"></div>' : ''
-
-    return `<article class="question">
-      <div class="question-title">
-        <span>${index + 1}.</span>
-        <div class="question-body">
-          <div><span class="type">【${typeLabel(question.type)}】</span></div>
-          ${renderQuestionMarkdown(question.title || '') || '<p>未填写题干</p>'}
-          ${optionHtml}
-          ${subQuestionHtml}
-          ${answerSpace}
-        </div>
-      </div>
-    </article>`
-  }
-
-  const buildPaperSubQuestionHtml = (items: Api.Bigo.OpenSubQuestion[] | undefined): string => {
-    if (!items?.length) {
-      return ''
-    }
-    return items
-      .map(
-        (item, index) => `<div class="sub-question">
-          <strong>小问 ${index + 1}</strong>
-          ${renderQuestionMarkdown(item.title || '')}
-          <div class="answer-space"></div>
-        </div>`
-      )
-      .join('')
-  }
-
-  const buildAnswerSheetHtml = (source: Api.Bigo.QuestionItem[]): string => {
-    const items = source
-      .map((question, index) => {
-        const subAnswers = (question.subQuestions || [])
-          .map((item, subIndex) => {
-            const answer = item.answer ? `参考答案：${escapeHtml(item.answer)}` : ''
-            const analysis = item.analysis ? `解析：${escapeHtml(item.analysis)}` : ''
-            return answer || analysis ? `<div>小问 ${subIndex + 1} ${answer} ${analysis}</div>` : ''
-          })
-          .filter(Boolean)
-          .join('')
-        const answer = escapeHtml(question.answer || '-')
-        const analysis = question.analysis ? `<div class="analysis">解析：${escapeHtml(question.analysis)}</div>` : ''
-        return `<div class="answer-item"><strong>${index + 1}.</strong>答案：${answer}${analysis}${subAnswers}</div>`
-      })
-      .join('')
-    return `<section class="answer-sheet"><h2>参考答案与解析</h2>${items}</section>`
-  }
-
-  const escapeHtml = (value: string): string => {
-    return String(value || '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;')
   }
 
   const sanitizeFilename = (value: string): string => {
@@ -1300,6 +1162,15 @@
       .replace(/\s+/g, ' ')
       .trim()
       .slice(0, 80)
+  }
+
+  const downloadBlobFile = (filename: string, blob: Blob): void => {
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = filename
+    link.click()
+    URL.revokeObjectURL(url)
   }
 
   const questionTitleForExport = (title: string) => {

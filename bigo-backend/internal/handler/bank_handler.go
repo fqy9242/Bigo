@@ -37,6 +37,7 @@ func (h *BankHandler) RegisterRoutes(r *gin.RouterGroup) {
 		bankGroup.POST("/:bankId/questions", h.CreateQuestion)
 		bankGroup.PUT("/:bankId/questions/:questionId", h.UpdateQuestion)
 		bankGroup.DELETE("/:bankId/questions/:questionId", h.DeleteQuestion)
+		bankGroup.POST("/:bankId/questions/export-paper", h.ExportPaperPDF)
 		bankGroup.POST("/:bankId/questions/import", h.ImportQuestions)
 		bankGroup.POST("/:bankId/questions/ai-parse", h.ParseQuestionsWithAI)
 		bankGroup.GET("/:bankId/questions/ai-parse", h.ParseQuestionsWithAIRequiresPost)
@@ -240,6 +241,27 @@ func (h *BankHandler) DeleteQuestion(c *gin.Context) {
 		return
 	}
 	response.Success(c, true)
+}
+
+func (h *BankHandler) ExportPaperPDF(c *gin.Context) {
+	userID := c.GetInt64("userID")
+	bankID, _ := strconv.ParseInt(c.Param("bankId"), 10, 64)
+
+	var req dto.ExportPaperPDFRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Error(c, 400, "参数错误")
+		return
+	}
+
+	data, filename, err := h.bankService.ExportPaperPDF(userID, bankID, req)
+	if err != nil {
+		response.Error(c, 500, err.Error())
+		return
+	}
+
+	c.Header("Content-Type", "application/pdf")
+	c.Header("Content-Disposition", `attachment; filename="`+filename+`"`)
+	c.Data(200, "application/pdf", data)
 }
 
 func (h *BankHandler) ImportQuestions(c *gin.Context) {

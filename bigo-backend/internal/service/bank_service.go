@@ -13,13 +13,16 @@ import (
 	"mime"
 	"mime/multipart"
 	"net/http"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"bigo-backend-go/internal/model"
 	"bigo-backend-go/internal/model/dto"
 	"bigo-backend-go/internal/repository"
+	"github.com/jung-kurt/gofpdf"
 	"gorm.io/gorm"
 )
 
@@ -623,6 +626,54 @@ func (s *BankService) ImportQuestions(userID int64, bankID int64, file *multipar
 	return s.importQuestionDrafts(userID, bankID, bank, questions)
 }
 
+func (s *BankService) ExportPaperPDF(userID int64, bankID int64, req dto.ExportPaperPDFRequest) ([]byte, string, error) {
+	bank, err := s.ensureBankAccess(userID, bankID)
+	if err != nil {
+		return nil, "", err
+	}
+	if len(req.QuestionIDs) == 0 {
+		return nil, "", errors.New("请选择要导出的题目")
+	}
+
+	orderedIDs := dedupeInt64(req.QuestionIDs)
+	var items []model.QuestionItem
+	if err := repository.DB.Where("bank_id = ? AND id IN ?", bankID, orderedIDs).Find(&items).Error; err != nil {
+		return nil, "", err
+	}
+	if len(items) == 0 {
+		return nil, "", errors.New("没有可导出的题目")
+	}
+
+	itemMap := make(map[int64]model.QuestionItem, len(items))
+	for _, item := range items {
+		itemMap[item.ID] = item
+	}
+
+	chapterName := s.resolveBankChapterName(userID, bank)
+	questions := make([]dto.BankQuestionVO, 0, len(orderedIDs))
+	for _, id := range orderedIDs {
+		item, ok := itemMap[id]
+		if !ok {
+			continue
+		}
+		questions = append(questions, toBankQuestionVO(item, chapterName))
+	}
+	if len(questions) == 0 {
+		return nil, "", errors.New("没有可导出的题目")
+	}
+
+	data, err := buildPaperPDF(bank.Name, chapterName, questions, req.IncludeAnswerSheet)
+	if err != nil {
+		return nil, "", err
+	}
+
+	filename := sanitizeASCIIFilename(bank.Name)
+	if filename == "" {
+		filename = "paper"
+	}
+	return data, filename + ".pdf", nil
+}
+
 func (s *BankService) ParseQuestionsWithAI(
 	ctx context.Context,
 	userID int64,
@@ -1183,6 +1234,187 @@ func parseOptionsFromDB(raw string) []string {
 		return r == '\n' || r == '\r' || r == ';' || r == '；'
 	})
 	return cleanOptionList(lines)
+}
+
+func buildPaperPDF(bankName string, chapterName string, questions []dto.BankQuestionVO, includeAnswerSheet bool) ([]byte, error) {
+	fontPath, err := resolvePDFFontPath()
+	if err != nil {
+		return nil, err
+	}
+
+	pdf := gofpdf.New("P", "mm", "A4", "")
+	pdf.SetMargins(16, 18, 16)
+	pdf.SetAutoPageBreak(true, 18)
+	pdf.AddUTF8Font("cn", "", fontPath)
+	pdf.SetFont("cn", "", 12)
+	pdf.AddPage()
+
+	title := strings.TrimSpace(bankName)
+	if title == "" {
+		title = "试卷"
+	}
+
+	pdf.SetFont("cn", "", 18)
+	pdf.CellFormat(0, 10, title, "", 1, "C", false, 0, "")
+	pdf.SetFont("cn", "", 10)
+	meta := fmt.Sprintf("题量：%d 题    生成时间：%s", len(questions), time.Now().Format("2006-01-02 15:04"))
+	if strings.TrimSpace(chapterName) != "" {
+		meta = "章节：" + strings.TrimSpace(chapterName) + "    " + meta
+	}
+	pdf.CellFormat(0, 7, meta, "", 1, "C", false, 0, "")
+	pdf.Line(16, pdf.GetY()+2, 194, pdf.GetY()+2)
+	pdf.Ln(8)
+
+	pdf.SetFont("cn", "", 11)
+	pdf.CellFormat(55, 8, "姓名：", "B", 0, "", false, 0, "")
+	pdf.CellFormat(55, 8, "班级：", "B", 0, "", false, 0, "")
+	pdf.CellFormat(55, 8, "得分：", "B", 1, "", false, 0, "")
+	pdf.Ln(8)
+
+	for index, question := range questions {
+		writeQuestionPDF(pdf, index+1, question)
+	}
+
+	if includeAnswerSheet {
+		pdf.AddPage()
+		pdf.SetFont("cn", "", 16)
+		pdf.CellFormat(0, 10, "参考答案与解析", "", 1, "C", false, 0, "")
+		pdf.Ln(4)
+		for index, question := range questions {
+			writeAnswerPDF(pdf, index+1, question)
+		}
+	}
+
+	var buf bytes.Buffer
+	if err := pdf.Output(&buf); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+func writeQuestionPDF(pdf *gofpdf.Fpdf, index int, question dto.BankQuestionVO) {
+	pdf.SetFont("cn", "", 11)
+	title := fmt.Sprintf("%d. 【%s】%s", index, questionTypeLabel(question.Type), stripPaperText(question.Title))
+	pdf.MultiCell(0, 7, title, "", "L", false)
+
+	options := cleanOptionList(question.Options)
+	if len(options) > 0 {
+		for optionIndex, option := range options {
+			label := string(rune('A' + optionIndex))
+			pdf.SetX(24)
+			pdf.MultiCell(0, 6, fmt.Sprintf("%s. %s", label, stripPaperText(option)), "", "L", false)
+		}
+	}
+
+	if normalizeQuestionType(question.Type) == "open" {
+		for subIndex, sub := range question.SubQuestions {
+			pdf.SetX(24)
+			pdf.MultiCell(0, 6, fmt.Sprintf("小问 %d：%s", subIndex+1, stripPaperText(sub.Title)), "", "L", false)
+			pdf.Ln(10)
+		}
+	}
+	if normalizeQuestionType(question.Type) == "blank" || normalizeQuestionType(question.Type) == "open" {
+		pdf.Ln(10)
+	}
+	pdf.Ln(3)
+}
+
+func writeAnswerPDF(pdf *gofpdf.Fpdf, index int, question dto.BankQuestionVO) {
+	pdf.SetFont("cn", "", 10)
+	pdf.MultiCell(0, 6, fmt.Sprintf("%d. 答案：%s", index, firstNonEmpty(stripPaperText(question.Answer), "-")), "", "L", false)
+	if strings.TrimSpace(question.Analysis) != "" {
+		pdf.SetX(22)
+		pdf.MultiCell(0, 6, "解析："+stripPaperText(question.Analysis), "", "L", false)
+	}
+	for subIndex, sub := range question.SubQuestions {
+		answer := firstNonEmpty(stripPaperText(sub.Answer), "-")
+		pdf.SetX(22)
+		pdf.MultiCell(0, 6, fmt.Sprintf("小问 %d 答案：%s", subIndex+1, answer), "", "L", false)
+		if strings.TrimSpace(sub.Analysis) != "" {
+			pdf.SetX(28)
+			pdf.MultiCell(0, 6, "解析："+stripPaperText(sub.Analysis), "", "L", false)
+		}
+	}
+	pdf.Ln(3)
+}
+
+func resolvePDFFontPath() (string, error) {
+	candidates := []string{}
+	if envPath := strings.TrimSpace(os.Getenv("BIGO_PDF_FONT")); envPath != "" {
+		candidates = append(candidates, envPath)
+	}
+	candidates = append(candidates,
+		`C:\Windows\Fonts\阿里巴巴普惠体 R.ttf`,
+		`C:\Windows\Fonts\阿里巴巴普惠体 M.ttf`,
+		`C:\Windows\Fonts\msyh.ttf`,
+		`C:\Windows\Fonts\simsun.ttf`,
+		"/usr/share/fonts/truetype/noto/NotoSansSC-Regular.ttf",
+		"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+		"/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+	)
+
+	for _, candidate := range candidates {
+		if _, err := os.Stat(candidate); err == nil {
+			return candidate, nil
+		}
+	}
+	return "", errors.New("未找到中文 PDF 字体，请设置 BIGO_PDF_FONT 指向可用的中文 TTF 字体文件")
+}
+
+func stripPaperText(value string) string {
+	text := strings.TrimSpace(value)
+	text = regexp.MustCompile(`!\[[^\]]*]\(([^)]+)\)`).ReplaceAllString(text, "（图片：$1）")
+	text = regexp.MustCompile(`\[[^\]]+]\(([^)]+)\)`).ReplaceAllString(text, "$1")
+	text = regexp.MustCompile("(?s)```.*?```").ReplaceAllString(text, "（代码略）")
+	text = strings.ReplaceAll(text, "#", "")
+	text = strings.ReplaceAll(text, "*", "")
+	text = strings.ReplaceAll(text, "`", "")
+	text = strings.ReplaceAll(text, ">", "")
+	text = regexp.MustCompile(`[ \t]+`).ReplaceAllString(text, " ")
+	return strings.TrimSpace(text)
+}
+
+func questionTypeLabel(questionType string) string {
+	switch normalizeQuestionType(questionType) {
+	case "multi":
+		return "多选题"
+	case "judge":
+		return "判断题"
+	case "blank":
+		return "填空题"
+	case "open":
+		return "问答题"
+	default:
+		return "单选题"
+	}
+}
+
+func dedupeInt64(values []int64) []int64 {
+	seen := make(map[int64]struct{}, len(values))
+	result := make([]int64, 0, len(values))
+	for _, value := range values {
+		if value <= 0 {
+			continue
+		}
+		if _, ok := seen[value]; ok {
+			continue
+		}
+		seen[value] = struct{}{}
+		result = append(result, value)
+	}
+	return result
+}
+
+func sanitizeASCIIFilename(value string) string {
+	normalized := regexp.MustCompile(`[^a-zA-Z0-9._-]+`).ReplaceAllString(value, "-")
+	normalized = strings.Trim(normalized, "-._")
+	if normalized == "" {
+		return ""
+	}
+	if len(normalized) > 80 {
+		return normalized[:80]
+	}
+	return normalized
 }
 
 func extractDocxText(data []byte) (string, error) {
