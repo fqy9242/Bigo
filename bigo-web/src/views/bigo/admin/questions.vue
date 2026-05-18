@@ -8,7 +8,7 @@
         </div>
         <ElSpace>
           <ElButton @click="refresh" :loading="loading">刷新</ElButton>
-          <ElButton :disabled="!currentBankId" @click="openExportDialog">导出题目</ElButton>
+          <ElButton :disabled="!currentBankId" @click="openExportDialog">导出题目/试卷</ElButton>
           <ElButton type="primary" :disabled="!currentBankId" @click="openImportDialog">导入题目</ElButton>
           <ElButton type="success" :disabled="!currentBankId" @click="openCreateQuestion">新增题目</ElButton>
         </ElSpace>
@@ -310,29 +310,67 @@
       </template>
     </ElDialog>
 
-    <ElDialog v-model="exportVisible" title="导出题目" width="520px" destroy-on-close>
+    <ElDialog v-model="exportVisible" title="导出题目/试卷" width="560px" destroy-on-close>
       <ElForm label-width="96px">
         <ElFormItem label="导出范围">
           <ElRadioGroup v-model="exportScope">
             <ElRadio value="selected" :disabled="selectedQuestions.length === 0">已选题目</ElRadio>
             <ElRadio value="page">当前页</ElRadio>
+            <ElRadio value="all">当前题库全部题目</ElRadio>
           </ElRadioGroup>
         </ElFormItem>
         <ElFormItem label="文件格式">
           <ElRadioGroup v-model="exportFormat">
+            <ElRadio value="paper">试卷 PDF</ElRadio>
             <ElRadio value="json">JSON</ElRadio>
             <ElRadio value="markdown">Markdown</ElRadio>
           </ElRadioGroup>
         </ElFormItem>
+        <ElFormItem v-if="exportFormat === 'paper'" label="试卷内容">
+          <ElCheckbox v-model="includeAnswerSheet">附答案与解析</ElCheckbox>
+        </ElFormItem>
+        <template v-if="exportFormat === 'paper'">
+          <ElFormItem label="组卷方式">
+            <ElRadioGroup v-model="paperComposeMode">
+              <ElRadio value="range">按导出范围</ElRadio>
+              <ElRadio value="random">随机组卷</ElRadio>
+            </ElRadioGroup>
+          </ElFormItem>
+          <ElFormItem v-if="paperComposeMode === 'random'" label="题型数量">
+            <div class="compose-grid">
+              <label v-for="item in paperTypeSettings" :key="item.type" class="compose-item">
+                <span>{{ item.label }}</span>
+                <ElInputNumber v-model="item.count" :min="0" :max="999" controls-position="right" />
+              </label>
+            </div>
+          </ElFormItem>
+          <ElFormItem v-if="paperComposeMode === 'random'" label="章节比例">
+            <div class="chapter-compose">
+              <ElAlert
+                type="info"
+                :closable="false"
+                title="比例按当前导出范围内题目的章节字段计算；未设置时会按题型数量随机抽取。"
+              />
+              <div v-for="item in paperChapterSettings" :key="item.chapter" class="chapter-ratio-row">
+                <span :title="item.chapter">{{ item.chapter }}</span>
+                <ElInputNumber v-model="item.ratio" :min="0" :max="100" controls-position="right" />
+                <em>%</em>
+              </div>
+            </div>
+          </ElFormItem>
+          <ElFormItem v-if="paperComposeMode === 'random'" label="随机选项">
+            <ElCheckbox v-model="shufflePaperQuestions">打乱题目顺序</ElCheckbox>
+          </ElFormItem>
+        </template>
       </ElForm>
       <ElAlert
         type="info"
         :closable="false"
-        title="导出的 JSON/Markdown 都可以通过“导入题目”回导。Markdown 文件内会包含 bigo-json 数据块。"
+        title="JSON/Markdown 可回导；当前试卷 PDF 为图片型 PDF。若需要文字可复制，需要改为服务端或嵌入中文字体的文本 PDF 方案。"
       />
       <template #footer>
         <ElButton @click="exportVisible = false">取消</ElButton>
-        <ElButton type="primary" @click="exportQuestions">导出</ElButton>
+        <ElButton type="primary" :loading="exporting" @click="exportQuestions">导出</ElButton>
       </template>
     </ElDialog>
   </div>
@@ -404,8 +442,20 @@
   const importFileList = ref<UploadUserFile[]>([])
   const importResult = ref<Api.Bigo.ImportResult>()
   const exportVisible = ref(false)
-  const exportFormat = ref<'json' | 'markdown'>('json')
-  const exportScope = ref<'selected' | 'page'>('selected')
+  const exportFormat = ref<'paper' | 'json' | 'markdown'>('paper')
+  const exportScope = ref<'selected' | 'page' | 'all'>('selected')
+  const includeAnswerSheet = ref(false)
+  const exporting = ref(false)
+  const paperComposeMode = ref<'range' | 'random'>('range')
+  const shufflePaperQuestions = ref(true)
+  const paperTypeSettings = reactive([
+    { type: 'single' as QuestionTypeFilter, label: '单选题', count: 0 },
+    { type: 'multi' as QuestionTypeFilter, label: '多选题', count: 0 },
+    { type: 'judge' as QuestionTypeFilter, label: '判断题', count: 0 },
+    { type: 'blank' as QuestionTypeFilter, label: '填空题', count: 0 },
+    { type: 'open' as QuestionTypeFilter, label: '问答题', count: 0 }
+  ])
+  const paperChapterSettings = ref<Array<{ chapter: string; ratio: number }>>([])
 
   const rules = reactive<FormRules>({
     title: [{ required: true, message: '请输入题干', trigger: 'blur' }],
@@ -825,13 +875,21 @@
       return
     }
     exportScope.value = selectedQuestions.value.length > 0 ? 'selected' : 'page'
+    syncPaperComposeDefaults(questions.value)
     exportVisible.value = true
   }
 
-  const exportQuestions = (): void => {
-    const source = exportScope.value === 'selected' ? selectedQuestions.value : questions.value
+  const exportQuestions = async (): Promise<void> => {
+    const rawSource = await resolveExportQuestions()
+    const source = exportFormat.value === 'paper' ? composePaperQuestions(rawSource) : rawSource
     if (source.length === 0) {
       ElMessage.warning('没有可导出的题目')
+      return
+    }
+
+    if (exportFormat.value === 'paper') {
+      await downloadPaperPdf(source)
+      exportVisible.value = false
       return
     }
 
@@ -848,6 +906,181 @@
       downloadTextFile(`${filename}.json`, JSON.stringify(payload, null, 2))
     }
     exportVisible.value = false
+  }
+
+  const resolveExportQuestions = async (): Promise<Api.Bigo.QuestionItem[]> => {
+    if (exportScope.value === 'selected') {
+      return selectedQuestions.value
+    }
+    if (exportScope.value === 'page') {
+      return questions.value
+    }
+    if (!currentBankId.value) {
+      return []
+    }
+
+    exporting.value = true
+    try {
+      const pageSize = 100
+      const firstPage = await fetchQuestionPage(currentBankId.value, {
+        current: 1,
+        size: pageSize,
+        keyword: filters.keyword || undefined,
+        type: filters.type === 'all' ? undefined : filters.type,
+        status: filters.status === 'all' ? undefined : filters.status,
+        sort: filters.sort
+      })
+      const records = [...(firstPage.records || [])]
+      const total = firstPage.total || records.length
+      const pageCount = Math.ceil(total / pageSize)
+
+      for (let page = 2; page <= pageCount; page++) {
+        const result = await fetchQuestionPage(currentBankId.value, {
+          current: page,
+          size: pageSize,
+          keyword: filters.keyword || undefined,
+          type: filters.type === 'all' ? undefined : filters.type,
+          status: filters.status === 'all' ? undefined : filters.status,
+          sort: filters.sort
+        })
+        records.push(...(result.records || []))
+      }
+      return records
+    } finally {
+      exporting.value = false
+    }
+  }
+
+  const syncPaperComposeDefaults = (source: Api.Bigo.QuestionItem[]): void => {
+    const counts = countQuestionsByType(source)
+    paperTypeSettings.forEach((item) => {
+      item.count = counts[item.type] || 0
+    })
+
+    const chapters = uniquePaperChapters(source)
+    const defaultRatio = chapters.length > 0 ? Math.floor(100 / chapters.length) : 0
+    let remaining = 100
+    paperChapterSettings.value = chapters.map((chapter, index) => {
+      const ratio = index === chapters.length - 1 ? remaining : defaultRatio
+      remaining -= ratio
+      return { chapter, ratio }
+    })
+  }
+
+  const composePaperQuestions = (source: Api.Bigo.QuestionItem[]): Api.Bigo.QuestionItem[] => {
+    if (paperComposeMode.value !== 'random') {
+      return shufflePaperQuestions.value ? shuffleQuestions(source) : source
+    }
+
+    const requestedTotal = paperTypeSettings.reduce((total, item) => total + Number(item.count || 0), 0)
+    if (requestedTotal <= 0) {
+      ElMessage.warning('请至少设置一道组卷题目')
+      return []
+    }
+
+    const chapterTargets = buildChapterTargets(requestedTotal)
+    const selected: Api.Bigo.QuestionItem[] = []
+    const selectedIds = new Set<number>()
+
+    for (const setting of paperTypeSettings) {
+      const count = Number(setting.count || 0)
+      if (count <= 0) {
+        continue
+      }
+
+      const typePool = source.filter((question) => normalizeType(question.type) === setting.type)
+      const picked = pickQuestionsByChapterTargets(typePool, count, chapterTargets, selectedIds)
+      selected.push(...picked)
+      picked.forEach((question) => selectedIds.add(question.id))
+    }
+
+    if (selected.length < requestedTotal) {
+      ElMessage.warning(`题库数量不足，实际组卷 ${selected.length} 题`)
+    }
+
+    return shufflePaperQuestions.value ? shuffleQuestions(selected) : selected
+  }
+
+  const countQuestionsByType = (source: Api.Bigo.QuestionItem[]): Record<string, number> => {
+    return source.reduce(
+      (result, question) => {
+        const type = normalizeType(question.type)
+        result[type] = (result[type] || 0) + 1
+        return result
+      },
+      {} as Record<string, number>
+    )
+  }
+
+  const uniquePaperChapters = (source: Api.Bigo.QuestionItem[]): string[] => {
+    const chapters = new Set<string>()
+    source.forEach((question) => {
+      chapters.add(normalizePaperChapter(question))
+    })
+    return [...chapters]
+  }
+
+  const buildChapterTargets = (total: number): Record<string, number> => {
+    const validSettings = paperChapterSettings.value.filter((item) => item.ratio > 0)
+    if (validSettings.length === 0) {
+      return {}
+    }
+
+    const ratioSum = validSettings.reduce((sum, item) => sum + Number(item.ratio || 0), 0)
+    if (ratioSum <= 0) {
+      return {}
+    }
+
+    const targets: Record<string, number> = {}
+    let assigned = 0
+    validSettings.forEach((item, index) => {
+      const count = index === validSettings.length - 1 ? total - assigned : Math.floor((total * Number(item.ratio || 0)) / ratioSum)
+      targets[item.chapter] = Math.max(0, count)
+      assigned += targets[item.chapter]
+    })
+    return targets
+  }
+
+  const pickQuestionsByChapterTargets = (
+    pool: Api.Bigo.QuestionItem[],
+    count: number,
+    chapterTargets: Record<string, number>,
+    selectedIds: Set<number>
+  ): Api.Bigo.QuestionItem[] => {
+    const picked: Api.Bigo.QuestionItem[] = []
+    const shuffledPool = shuffleQuestions(pool).filter((question) => !selectedIds.has(question.id))
+    const chapters = Object.keys(chapterTargets)
+
+    if (chapters.length > 0) {
+      chapters.forEach((chapter) => {
+        if (picked.length >= count) {
+          return
+        }
+        const chapterCount = Math.min(chapterTargets[chapter] || 0, count - picked.length)
+        const chapterPool = shuffledPool.filter((question) => normalizePaperChapter(question) === chapter && !picked.some((item) => item.id === question.id))
+        picked.push(...chapterPool.slice(0, chapterCount))
+      })
+    }
+
+    if (picked.length < count) {
+      const fallback = shuffledPool.filter((question) => !picked.some((item) => item.id === question.id))
+      picked.push(...fallback.slice(0, count - picked.length))
+    }
+
+    return picked
+  }
+
+  const shuffleQuestions = <T,>(source: T[]): T[] => {
+    const result = [...source]
+    for (let index = result.length - 1; index > 0; index--) {
+      const swapIndex = Math.floor(Math.random() * (index + 1))
+      ;[result[index], result[swapIndex]] = [result[swapIndex], result[index]]
+    }
+    return result
+  }
+
+  const normalizePaperChapter = (question: Api.Bigo.QuestionItem): string => {
+    return String(question.chapter || currentChapterName.value || '未设置章节').trim() || '未设置章节'
   }
 
   const toExportQuestion = (question: Api.Bigo.QuestionItem) => ({
@@ -904,6 +1137,169 @@
       '```',
       ''
     ].join('\n')
+  }
+
+  const downloadPaperPdf = async (source: Api.Bigo.QuestionItem[]): Promise<void> => {
+    exporting.value = true
+    const root = document.createElement('div')
+    root.className = 'paper-export-root'
+    root.innerHTML = buildPaperHtml(source)
+    document.body.appendChild(root)
+
+    try {
+      const html2pdf = (await import('html2pdf.js')).default
+      await html2pdf()
+        .set({
+          margin: [18, 16, 18, 16],
+          filename: `${sanitizeFilename(currentBankName.value || '试卷')}-${Date.now()}.pdf`,
+          image: { type: 'jpeg', quality: 0.98 },
+          html2canvas: {
+            scale: 2,
+            useCORS: true,
+            backgroundColor: '#ffffff'
+          },
+          jsPDF: {
+            unit: 'mm',
+            format: 'a4',
+            orientation: 'portrait'
+          },
+          pagebreak: {
+            mode: ['css', 'legacy'],
+            avoid: ['.question', '.answer-item']
+          }
+        })
+        .from(root.querySelector('.paper'))
+        .save()
+    } finally {
+      root.remove()
+      exporting.value = false
+    }
+  }
+
+  const buildPaperHtml = (source: Api.Bigo.QuestionItem[]): string => {
+    const title = escapeHtml(currentBankName.value || '试卷')
+    const chapter = escapeHtml(currentChapterName.value || '')
+    const generatedAt = new Date().toLocaleString('zh-CN')
+    const questionHtml = source.map((question, index) => buildPaperQuestionHtml(question, index)).join('')
+    const answerHtml = includeAnswerSheet.value ? buildAnswerSheetHtml(source) : ''
+
+    return `<style>
+    * { box-sizing: border-box; }
+    .paper-export-root { position: fixed; top: 0; left: -10000px; z-index: -1; width: 210mm; background: #fff; }
+    .paper { width: 178mm; min-height: 260mm; color: #111827; font-family: "Microsoft YaHei", "PingFang SC", Arial, sans-serif; line-height: 1.65; background: #fff; }
+    .paper-head { text-align: center; padding-bottom: 12px; border-bottom: 2px solid #111827; }
+    h1 { margin: 0; font-size: 24px; letter-spacing: 0; }
+    .paper-meta { display: flex; justify-content: center; gap: 18px; margin-top: 8px; font-size: 12px; color: #4b5563; }
+    .student-line { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; margin: 18px 0; font-size: 14px; }
+    .student-line span { border-bottom: 1px solid #6b7280; min-height: 28px; }
+    .question { break-inside: avoid; page-break-inside: avoid; margin: 0 0 18px; }
+    .question-title { display: grid; grid-template-columns: auto 1fr; gap: 8px; align-items: start; font-size: 15px; font-weight: 700; }
+    .question-title .type { font-weight: 400; color: #6b7280; }
+    .question-body { min-width: 0; }
+    .question-body p { margin: 0 0 8px; }
+    .question-body img { max-width: 100%; max-height: 260px; border: 1px solid #e5e7eb; }
+    .options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 20px; margin: 8px 0 0 28px; padding: 0; list-style: none; font-size: 14px; }
+    .option { display: grid; grid-template-columns: 24px 1fr; gap: 4px; min-width: 0; }
+    .answer-space { min-height: 72px; margin-top: 8px; border-bottom: 1px solid #d1d5db; }
+    .answer-sheet { break-before: page; page-break-before: always; margin-top: 20px; }
+    .answer-sheet h2 { margin: 0 0 14px; font-size: 20px; text-align: center; }
+    .answer-item { break-inside: avoid; page-break-inside: avoid; margin-bottom: 12px; font-size: 14px; }
+    .answer-item strong { margin-right: 8px; }
+    .analysis { margin-top: 4px; color: #4b5563; }
+  </style>
+  <main class="paper">
+    <header class="paper-head">
+      <h1>${title}</h1>
+      <div class="paper-meta">
+        ${chapter ? `<span>章节：${chapter}</span>` : ''}
+        <span>题量：${source.length} 题</span>
+        <span>生成时间：${escapeHtml(generatedAt)}</span>
+      </div>
+    </header>
+    <section class="student-line">
+      <span>姓名：</span>
+      <span>班级：</span>
+      <span>得分：</span>
+    </section>
+    <section>${questionHtml}</section>
+    ${answerHtml}
+  </main>`
+  }
+
+  const buildPaperQuestionHtml = (question: Api.Bigo.QuestionItem, index: number): string => {
+    const options = normalizeOptions(question)
+    const normalizedType = normalizeType(question.type)
+    const optionHtml = options.length
+      ? `<ul class="options">${options
+          .map((option, optionIndex) => `<li class="option"><strong>${optionLabel(optionIndex)}.</strong><span>${escapeHtml(option)}</span></li>`)
+          .join('')}</ul>`
+      : ''
+    const subQuestionHtml = normalizedType === 'open' ? buildPaperSubQuestionHtml(question.subQuestions) : ''
+    const answerSpace = normalizedType === 'blank' || normalizedType === 'open' ? '<div class="answer-space"></div>' : ''
+
+    return `<article class="question">
+      <div class="question-title">
+        <span>${index + 1}.</span>
+        <div class="question-body">
+          <div><span class="type">【${typeLabel(question.type)}】</span></div>
+          ${renderQuestionMarkdown(question.title || '') || '<p>未填写题干</p>'}
+          ${optionHtml}
+          ${subQuestionHtml}
+          ${answerSpace}
+        </div>
+      </div>
+    </article>`
+  }
+
+  const buildPaperSubQuestionHtml = (items: Api.Bigo.OpenSubQuestion[] | undefined): string => {
+    if (!items?.length) {
+      return ''
+    }
+    return items
+      .map(
+        (item, index) => `<div class="sub-question">
+          <strong>小问 ${index + 1}</strong>
+          ${renderQuestionMarkdown(item.title || '')}
+          <div class="answer-space"></div>
+        </div>`
+      )
+      .join('')
+  }
+
+  const buildAnswerSheetHtml = (source: Api.Bigo.QuestionItem[]): string => {
+    const items = source
+      .map((question, index) => {
+        const subAnswers = (question.subQuestions || [])
+          .map((item, subIndex) => {
+            const answer = item.answer ? `参考答案：${escapeHtml(item.answer)}` : ''
+            const analysis = item.analysis ? `解析：${escapeHtml(item.analysis)}` : ''
+            return answer || analysis ? `<div>小问 ${subIndex + 1} ${answer} ${analysis}</div>` : ''
+          })
+          .filter(Boolean)
+          .join('')
+        const answer = escapeHtml(question.answer || '-')
+        const analysis = question.analysis ? `<div class="analysis">解析：${escapeHtml(question.analysis)}</div>` : ''
+        return `<div class="answer-item"><strong>${index + 1}.</strong>答案：${answer}${analysis}${subAnswers}</div>`
+      })
+      .join('')
+    return `<section class="answer-sheet"><h2>参考答案与解析</h2>${items}</section>`
+  }
+
+  const escapeHtml = (value: string): string => {
+    return String(value || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;')
+  }
+
+  const sanitizeFilename = (value: string): string => {
+    return String(value || '试卷')
+      .replace(/[\\/:*?"<>|]/g, '_')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 80)
   }
 
   const questionTitleForExport = (title: string) => {
@@ -1129,6 +1525,57 @@
     margin-top: 8px;
     color: var(--el-text-color-regular);
     line-height: 1.6;
+  }
+
+  .compose-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    width: 100%;
+  }
+
+  .compose-item {
+    display: grid;
+    grid-template-columns: 72px minmax(0, 1fr);
+    gap: 8px;
+    align-items: center;
+    min-width: 0;
+  }
+
+  .compose-item span {
+    font-size: 13px;
+    color: var(--el-text-color-regular);
+  }
+
+  .compose-item :deep(.el-input-number) {
+    width: 100%;
+  }
+
+  .chapter-compose {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    width: 100%;
+  }
+
+  .chapter-ratio-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 132px 18px;
+    gap: 8px;
+    align-items: center;
+  }
+
+  .chapter-ratio-row span {
+    overflow: hidden;
+    font-size: 13px;
+    color: var(--el-text-color-regular);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .chapter-ratio-row em {
+    font-style: normal;
+    color: var(--el-text-color-secondary);
   }
 
   :deep(.question-markdown) {
