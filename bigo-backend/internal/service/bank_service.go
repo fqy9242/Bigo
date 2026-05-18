@@ -565,22 +565,24 @@ func (s *BankService) UpdateQuestion(userID int64, bankID int64, questionID int6
 	item.SubQuestionsJSON = subQuestionsJSON
 	item.QuestionAnalysis = strings.TrimSpace(req.Analysis)
 	item.CorrectAnswer = strings.TrimSpace(req.Answer)
+	item.AIExplanation = ""
 
 	if err := repository.DB.Save(&item).Error; err != nil {
 		return nil, err
 	}
 
 	return &dto.BankQuestionVO{
-		ID:           item.ID,
-		Title:        item.QuestionTitle,
-		Type:         item.QuestionType,
-		Chapter:      chapterName,
-		Options:      options,
-		SubQuestions: subQuestions,
-		Analysis:     item.QuestionAnalysis,
-		Answer:       item.CorrectAnswer,
-		Completed:    item.Completed,
-		Correct:      item.CorrectFlag,
+		ID:            item.ID,
+		Title:         item.QuestionTitle,
+		Type:          item.QuestionType,
+		Chapter:       chapterName,
+		Options:       options,
+		SubQuestions:  subQuestions,
+		Analysis:      item.QuestionAnalysis,
+		AIExplanation: item.AIExplanation,
+		Answer:        item.CorrectAnswer,
+		Completed:     item.Completed,
+		Correct:       item.CorrectFlag,
 	}, nil
 }
 
@@ -800,6 +802,51 @@ func (s *BankService) SubmitQuestion(
 	}, nil
 }
 
+func (s *BankService) GenerateQuestionAIExplanation(
+	ctx context.Context,
+	userID int64,
+	bankID int64,
+	questionID int64,
+) (*dto.QuestionAIExplanationVO, error) {
+	if _, err := s.ensureBankAccess(userID, bankID); err != nil {
+		return nil, err
+	}
+
+	var item model.QuestionItem
+	if err := repository.DB.Where("id = ? AND bank_id = ?", questionID, bankID).First(&item).Error; err != nil {
+		return nil, errors.New("题目不存在")
+	}
+
+	if cached := strings.TrimSpace(item.AIExplanation); cached != "" {
+		return &dto.QuestionAIExplanationVO{
+			QuestionID: item.ID,
+			Content:    cached,
+			Cached:     true,
+		}, nil
+	}
+
+	content, err := DefaultAiService.GenerateQuestionExplanation(ctx, aiExplanationPrompt(item))
+	if err != nil {
+		return nil, err
+	}
+	content = strings.TrimSpace(content)
+	if content == "" {
+		return nil, errors.New("AI 未返回解析内容")
+	}
+
+	if err := repository.DB.Model(&model.QuestionItem{}).
+		Where("id = ? AND bank_id = ?", questionID, bankID).
+		Update("ai_explanation", content).Error; err != nil {
+		return nil, err
+	}
+
+	return &dto.QuestionAIExplanationVO{
+		QuestionID: item.ID,
+		Content:    content,
+		Cached:     false,
+	}, nil
+}
+
 func (s *BankService) importQuestionDrafts(
 	userID int64,
 	bankID int64,
@@ -900,16 +947,17 @@ func compareAnswer(correctAnswer string, userAnswer string, questionType string)
 
 func toBankQuestionVO(item model.QuestionItem, chapterName string) dto.BankQuestionVO {
 	return dto.BankQuestionVO{
-		ID:           item.ID,
-		Title:        item.QuestionTitle,
-		Type:         item.QuestionType,
-		Chapter:      firstNonEmpty(chapterName, item.QuestionChapter),
-		Options:      parseOptionsFromDB(item.QuestionOptionsJSON),
-		Analysis:     item.QuestionAnalysis,
-		Answer:       item.CorrectAnswer,
-		SubQuestions: parseOpenSubQuestionsFromDB(item.SubQuestionsJSON),
-		Completed:    item.Completed,
-		Correct:      item.CorrectFlag,
+		ID:            item.ID,
+		Title:         item.QuestionTitle,
+		Type:          item.QuestionType,
+		Chapter:       firstNonEmpty(chapterName, item.QuestionChapter),
+		Options:       parseOptionsFromDB(item.QuestionOptionsJSON),
+		Analysis:      item.QuestionAnalysis,
+		AIExplanation: item.AIExplanation,
+		Answer:        item.CorrectAnswer,
+		SubQuestions:  parseOpenSubQuestionsFromDB(item.SubQuestionsJSON),
+		Completed:     item.Completed,
+		Correct:       item.CorrectFlag,
 	}
 }
 
@@ -996,6 +1044,39 @@ func composeOpenAnalysis(analysis string, subQuestions []dto.OpenSubQuestionVO) 
 		parts = append(parts, fmt.Sprintf("小问 %d 解析：%s", index+1, strings.TrimSpace(item.Analysis)))
 	}
 	return strings.Join(parts, "\n\n")
+}
+
+func aiExplanationPrompt(item model.QuestionItem) string {
+	questionType := normalizeQuestionType(item.QuestionType)
+	options := parseOptionsFromDB(item.QuestionOptionsJSON)
+	subQuestions := parseOpenSubQuestionsFromDB(item.SubQuestionsJSON)
+
+	lines := []string{
+		"请对下面这道题进行简明解析，帮助考生快速复盘。",
+		"题型：" + questionTypeLabel(questionType),
+		"章节：" + firstNonEmpty(strings.TrimSpace(item.QuestionChapter), "未分章"),
+		"题目：" + strings.TrimSpace(item.QuestionTitle),
+	}
+	for index, option := range options {
+		lines = append(lines, fmt.Sprintf("%s. %s", string(rune('A'+index)), option))
+	}
+	if strings.TrimSpace(item.CorrectAnswer) != "" {
+		lines = append(lines, "正确答案："+strings.TrimSpace(item.CorrectAnswer))
+	}
+	if strings.TrimSpace(item.QuestionAnalysis) != "" {
+		lines = append(lines, "已有解析："+strings.TrimSpace(item.QuestionAnalysis))
+	}
+	for index, sub := range subQuestions {
+		lines = append(lines, fmt.Sprintf("小问 %d：%s", index+1, strings.TrimSpace(sub.Title)))
+		if strings.TrimSpace(sub.Answer) != "" {
+			lines = append(lines, fmt.Sprintf("小问 %d 参考答案：%s", index+1, strings.TrimSpace(sub.Answer)))
+		}
+		if strings.TrimSpace(sub.Analysis) != "" {
+			lines = append(lines, fmt.Sprintf("小问 %d 已有解析：%s", index+1, strings.TrimSpace(sub.Analysis)))
+		}
+	}
+	lines = append(lines, "请按“结论-推理步骤-易错点”输出，保持简明，不要重复题干。")
+	return strings.Join(lines, "\n")
 }
 
 func normalizeChoiceAnswer(value string) string {

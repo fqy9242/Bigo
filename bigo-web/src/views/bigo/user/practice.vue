@@ -120,10 +120,16 @@
           <div class="mt-4 ai-box">
             <div class="flex items-center justify-between">
               <div class="font-semibold">AI 解析</div>
-              <ElButton link :loading="aiLoading" @click="generateAiExplain">{{ aiContent ? '重新生成' : '生成解析' }}</ElButton>
+              <ElButton link :loading="aiLoading" :disabled="aiLoading || Boolean(aiContent)" @click="generateAiExplain">
+                生成解析
+              </ElButton>
             </div>
             <ElAlert v-if="aiError" type="error" :closable="false" :title="aiError" class="mt-2" />
-            <div class="text-sm leading-6 mt-2">{{ aiContent || '点击“生成解析”获取 AI 讲解。' }}</div>
+            <div
+              class="ai-content markdown-body mt-2"
+              v-highlight
+              v-html="renderQuestionMarkdown(aiContent || '点击“生成解析”获取 AI 讲解。')"
+            />
           </div>
         </ElCard>
 
@@ -203,10 +209,12 @@
 </template>
 
 <script setup lang="ts">
-  import { fetchAiChat, fetchBankDetail, fetchResetPractice, fetchSubmitQuestion, fetchUploadImage } from '@/api/bigo'
+  import { fetchBankDetail, fetchQuestionAiExplanation, fetchResetPractice, fetchSubmitQuestion, fetchUploadImage } from '@/api/bigo'
   import BigoMarkdownEditor from '@/components/business/bigo-markdown-editor/index.vue'
   import '@/assets/styles/core/md.scss'
   import { renderQuestionMarkdown } from '@/utils/bigo/markdown'
+  import { mittBus } from '@/utils/sys'
+  import type { AiPracticeContextPayload } from '@/utils/sys/mittBus'
   import {
     buildOpenUserAnswer as buildOpenUserAnswerText,
     getOpenAnswerSlots,
@@ -725,56 +733,72 @@
     answerSheetVisible.value = false
   }
 
-  const buildAiPrompt = () => {
-    const title = currentQuestion.value.title || ''
-    const type = questionTypeLabel(currentQuestionType.value)
-    const chapter = questionChapter(currentQuestion.value)
-    const options = normalizedOptions.value
-
-    const lines = [
-      '请对下面这道题进行简明解析，帮助考生快速复盘。',
-      `题型：${type}`,
-      `章节：${chapter}`,
-      `题目：${title}`
-    ]
-
-    if (options.length > 0) {
-      options.forEach((item) => {
-        lines.push(`${item.label}. ${item.text}`)
-      })
-    }
-
-    if (answerText.value) {
-      lines.push(`正确答案：${answerText.value}`)
-    }
-
-    if (answerAnalysis.value) {
-      lines.push(`已有解析：${answerAnalysis.value}`)
-    }
-
-    lines.push('请按“结论-推理步骤-易错点”输出。')
-    return lines.join('\n')
-  }
-
   const generateAiExplain = async () => {
     if (!bankId.value || !currentQuestion.value?.id) {
+      return
+    }
+
+    const cachedContent = String(currentQuestion.value.aiExplanation || '').trim()
+    if (cachedContent) {
+      aiError.value = ''
+      aiContent.value = cachedContent
       return
     }
 
     aiLoading.value = true
     aiError.value = ''
     try {
-      const result = await fetchAiChat({
-        message: buildAiPrompt(),
-        contextBankId: bankId.value
-      })
-      const content = String(result.content || result.insight?.content || '').trim()
+      const result = await fetchQuestionAiExplanation(bankId.value, currentQuestion.value.id)
+      const content = String(result.content || '').trim()
       aiContent.value = content || '暂无 AI 解析，请稍后重试。'
+      if (content) {
+        cacheQuestionAIExplanation(currentQuestion.value.id, content)
+      }
     } catch (error: any) {
       aiError.value = error?.message || '生成失败，请稍后重试'
     } finally {
       aiLoading.value = false
     }
+  }
+
+  const cacheQuestionAIExplanation = (questionId: number, content: string) => {
+    allQuestions.value = allQuestions.value.map((item) => {
+      if (item.id === questionId) {
+        return { ...item, aiExplanation: content }
+      }
+      return item
+    })
+    questions.value = questions.value.map((item) => {
+      if (item.id === questionId) {
+        return { ...item, aiExplanation: content }
+      }
+      return item
+    })
+  }
+
+  const buildAiPracticeContext = (): AiPracticeContextPayload | undefined => {
+    const question = currentQuestion.value
+    if (!question?.id) {
+      return undefined
+    }
+
+    const includeAnswerContext = questionAnswered.value
+    return {
+      bankId: bankId.value,
+      bankName: bankDetail.value?.name,
+      questionId: question.id,
+      title: String(question.title || '').trim(),
+      type: questionTypeLabel(currentQuestionType.value),
+      chapter: questionChapter(question),
+      options: normalizedOptions.value.map((option) => `${option.label}. ${option.text}`),
+      subQuestions: currentOpenSubQuestions.value.map((item, index) => `小问 ${index + 1}：${String(item.title || '').trim()}`),
+      answer: includeAnswerContext ? String(question.answer || answerText.value || '').trim() : undefined,
+      analysis: includeAnswerContext ? String(answerAnalysis.value || question.analysis || '').trim() : undefined
+    }
+  }
+
+  const syncAiPracticeContext = () => {
+    mittBus.emit('setAiPracticeContext', buildAiPracticeContext())
   }
 
   const openModeDialog = () => {
@@ -828,6 +852,30 @@
     },
     { immediate: true }
   )
+
+  watch(
+    () => [
+      bankId.value,
+      bankDetail.value?.name,
+      currentQuestion.value?.id,
+      currentQuestion.value?.title,
+      currentQuestionType.value,
+      questionChapter(currentQuestion.value),
+      normalizedOptions.value.map((item) => `${item.label}.${item.text}`).join('|'),
+      currentOpenSubQuestions.value.map((item) => item.title).join('|'),
+      questionAnswered.value,
+      answerText.value,
+      answerAnalysis.value
+    ],
+    () => {
+      syncAiPracticeContext()
+    },
+    { immediate: true }
+  )
+
+  onUnmounted(() => {
+    mittBus.emit('setAiPracticeContext', undefined)
+  })
 </script>
 
 <style scoped>
@@ -952,6 +1000,24 @@
     border-radius: 10px;
     padding: 12px;
     background: #f8fbff;
+  }
+
+  .ai-content {
+    font-size: 14px;
+    line-height: 1.7;
+
+    :deep(p),
+    :deep(ol),
+    :deep(ul),
+    :deep(blockquote),
+    :deep(pre),
+    :deep(table) {
+      margin-bottom: 8px;
+    }
+
+    :deep(:last-child) {
+      margin-bottom: 0;
+    }
   }
 
   .sheet-grid {

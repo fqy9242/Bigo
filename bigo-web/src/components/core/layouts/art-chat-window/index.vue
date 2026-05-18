@@ -1,86 +1,70 @@
-<!-- 系统聊天窗口 -->
+<!-- 全局 AI 助教 -->
 <template>
-  <div>
-    <ElDrawer v-model="isDrawerVisible" :size="isMobile ? '100%' : '480px'" :with-header="false">
-      <div class="mb-5 flex-cb">
-        <div>
-          <span class="text-base font-medium">Art Bot</span>
-          <div class="mt-1.5 flex-c gap-1">
-            <div
-              class="h-2 w-2 rounded-full"
-              :class="isOnline ? 'bg-success/100' : 'bg-danger/100'"
-            ></div>
-            <span class="text-xs text-g-600">{{ isOnline ? '在线' : '离线' }}</span>
+  <div class="art-ai-assistant">
+    <ElTooltip content="AI 助教" placement="left">
+      <button class="ai-floating-button" type="button" aria-label="AI 助教" @click="openChat">
+        <ArtSvgIcon icon="ri:robot-2-line" class="ai-floating-icon" />
+        <span v-if="hasPracticeContext" class="ai-context-dot"></span>
+      </button>
+    </ElTooltip>
+
+    <ElDrawer v-model="isDrawerVisible" :size="isMobile ? '100%' : '520px'" :with-header="false">
+      <div class="ai-drawer">
+        <div class="ai-header">
+          <div>
+            <span class="text-base font-medium">AI 助教</span>
+            <div class="mt-1.5 flex-c gap-1">
+              <div class="h-2 w-2 rounded-full" :class="isOnline ? 'bg-success/100' : 'bg-danger/100'"></div>
+              <span class="text-xs text-g-600">{{ isOnline ? '在线' : '离线' }}</span>
+            </div>
           </div>
-        </div>
-        <div>
           <ElIcon class="c-p" :size="20" @click="closeChat">
             <Close />
           </ElIcon>
         </div>
-      </div>
-      <div class="flex h-[calc(100%-70px)] flex-col">
-        <!-- 聊天消息区域 -->
-        <div
-          class="flex-1 overflow-y-auto border-t-d px-4 py-7.5 [&::-webkit-scrollbar]:!w-1"
-          ref="messageContainer"
-        >
-          <template v-for="(message, index) in messages" :key="index">
-            <div
-              :class="[
-                'mb-7.5 flex w-full items-start gap-2',
-                message.isMe ? 'flex-row-reverse' : 'flex-row'
-              ]"
-            >
-              <ElAvatar :size="32" :src="message.avatar" class="shrink-0" />
-              <div
-                :class="['flex max-w-[70%] flex-col', message.isMe ? 'items-end' : 'items-start']"
-              >
-                <div
-                  :class="[
-                    'mb-1 flex gap-2 text-xs',
-                    message.isMe ? 'flex-row-reverse' : 'flex-row'
-                  ]"
-                >
-                  <span class="font-medium">{{ message.sender }}</span>
-                  <span class="text-g-600">{{ message.time }}</span>
-                </div>
-                <div
-                  :class="[
-                    'rounded-md px-3.5 py-2.5 text-sm leading-[1.4] text-g-900',
-                    message.isMe ? 'message-right bg-theme/15' : 'message-left bg-g-300/50'
-                  ]"
-                  >{{ message.content }}</div
-                >
-              </div>
-            </div>
-          </template>
+
+        <div v-if="hasPracticeContext" class="practice-context">
+          <div class="practice-context-meta">
+            <ElTag size="small" type="primary" effect="plain">{{ practiceContext?.type || '题目' }}</ElTag>
+            <span>{{ practiceContext?.bankName || '当前题库' }}</span>
+          </div>
+          <div class="practice-context-title">{{ practiceContext?.title }}</div>
         </div>
 
-        <!-- 聊天输入区域 -->
-        <div class="px-4 pt-4">
-          <ElInput
-            v-model="messageText"
-            type="textarea"
-            :rows="3"
-            placeholder="输入消息"
-            resize="none"
-            @keyup.enter.prevent="sendMessage"
-          >
-            <template #append>
-              <div class="flex gap-2 py-2">
-                <ElButton :icon="Paperclip" circle plain />
-                <ElButton :icon="Picture" circle plain />
-                <ElButton type="primary" @click="sendMessage" v-ripple>发送</ElButton>
+        <div class="ai-body">
+          <div ref="messageContainer" class="message-list">
+            <template v-for="message in messages" :key="message.id">
+              <div :class="['message-row', message.isMe ? 'is-me' : 'is-ai']">
+                <ElAvatar :size="32" :src="message.avatar" class="shrink-0" />
+                <div :class="['message-main', message.isMe ? 'items-end' : 'items-start']">
+                  <div :class="['message-meta', message.isMe ? 'flex-row-reverse' : 'flex-row']">
+                    <span class="font-medium">{{ message.sender }}</span>
+                    <span class="text-g-600">{{ message.time }}</span>
+                  </div>
+                  <div :class="['message-bubble', message.isMe ? 'message-right' : 'message-left']">
+                    <div class="markdown-body ai-message-markdown" v-highlight v-html="renderQuestionMarkdown(message.content)" />
+                  </div>
+                </div>
               </div>
             </template>
-          </ElInput>
-          <div class="mt-3 flex-cb">
-            <div class="flex-c">
-              <ArtSvgIcon icon="ri:image-line" class="mr-5 c-p text-g-600 text-lg" />
-              <ArtSvgIcon icon="ri:emotion-happy-line" class="mr-5 c-p text-g-600 text-lg" />
+          </div>
+
+          <div class="message-input">
+            <ElInput
+              v-model="messageText"
+              type="textarea"
+              :rows="3"
+              placeholder="输入问题"
+              resize="none"
+              :disabled="sending"
+              @keydown.enter.exact.prevent="sendMessage"
+            />
+            <div class="message-actions">
+              <div class="context-hint">
+                <span v-if="hasPracticeContext">已关联当前题目</span>
+              </div>
+              <ElButton type="primary" :loading="sending" @click="sendMessage" v-ripple>发送</ElButton>
             </div>
-            <ElButton type="primary" @click="sendMessage" v-ripple class="min-w-20">发送</ElButton>
           </div>
         </div>
       </div>
@@ -89,14 +73,17 @@
 </template>
 
 <script setup lang="ts">
-  import { Picture, Paperclip, Close } from '@element-plus/icons-vue'
+  import { Close } from '@element-plus/icons-vue'
+  import { fetchAiChat } from '@/api/bigo'
+  import '@/assets/styles/core/md.scss'
+  import { renderQuestionMarkdown } from '@/utils/bigo/markdown'
   import { mittBus } from '@/utils/sys'
+  import type { AiPracticeContextPayload } from '@/utils/sys/mittBus'
   import meAvatar from '@/assets/images/avatar/avatar5.webp'
   import aiAvatar from '@/assets/images/avatar/avatar10.webp'
 
   defineOptions({ name: 'ArtChatWindow' })
 
-  // 类型定义
   interface ChatMessage {
     id: number
     sender: string
@@ -106,112 +93,45 @@
     avatar: string
   }
 
-  // 常量定义
   const MOBILE_BREAKPOINT = 640
   const SCROLL_DELAY = 100
-  const BOT_NAME = 'Art Bot'
-  const USER_NAME = 'Ricky'
+  const BOT_NAME = 'AI 助教'
+  const USER_NAME = '我'
 
-  // 响应式布局
   const { width } = useWindowSize()
   const isMobile = computed(() => width.value < MOBILE_BREAKPOINT)
 
-  // 组件状态
   const isDrawerVisible = ref(false)
   const isOnline = ref(true)
+  const sending = ref(false)
+  const sessionId = ref<number>()
+  const practiceContext = ref<AiPracticeContextPayload>()
 
-  // 消息相关状态
   const messageText = ref('')
-  const messageId = ref(10)
+  const messageId = ref(1)
   const messageContainer = ref<HTMLElement | null>(null)
 
-  // 初始化聊天消息数据
-  const initializeMessages = (): ChatMessage[] => [
+  const hasPracticeContext = computed(() => Boolean(practiceContext.value?.questionId && practiceContext.value?.title))
+
+  const messages = ref<ChatMessage[]>([
     {
-      id: 1,
+      id: messageId.value++,
       sender: BOT_NAME,
-      content: '你好！我是你的AI助手，有什么我可以帮你的吗？',
-      time: '10:00',
-      isMe: false,
-      avatar: aiAvatar
-    },
-    {
-      id: 2,
-      sender: USER_NAME,
-      content: '我想了解一下系统的使用方法。',
-      time: '10:01',
-      isMe: true,
-      avatar: meAvatar
-    },
-    {
-      id: 3,
-      sender: BOT_NAME,
-      content: '好的，我来为您介绍系统的主要功能。首先，您可以通过左侧菜单访问不同的功能模块...',
-      time: '10:02',
-      isMe: false,
-      avatar: aiAvatar
-    },
-    {
-      id: 4,
-      sender: USER_NAME,
-      content: '听起来很不错，能具体讲讲数据分析部分吗？',
-      time: '10:05',
-      isMe: true,
-      avatar: meAvatar
-    },
-    {
-      id: 5,
-      sender: BOT_NAME,
-      content: '当然可以。数据分析模块可以帮助您实时监控关键指标，并生成详细的报表...',
-      time: '10:06',
-      isMe: false,
-      avatar: aiAvatar
-    },
-    {
-      id: 6,
-      sender: USER_NAME,
-      content: '太好了，那我如何开始使用呢？',
-      time: '10:08',
-      isMe: true,
-      avatar: meAvatar
-    },
-    {
-      id: 7,
-      sender: BOT_NAME,
-      content: '您可以先创建一个项目，然后在项目中添加相关的数据源，系统会自动进行分析。',
-      time: '10:09',
-      isMe: false,
-      avatar: aiAvatar
-    },
-    {
-      id: 8,
-      sender: USER_NAME,
-      content: '明白了，谢谢你的帮助！',
-      time: '10:10',
-      isMe: true,
-      avatar: meAvatar
-    },
-    {
-      id: 9,
-      sender: BOT_NAME,
-      content: '不客气，有任何问题随时联系我。',
-      time: '10:11',
+      content: '你好，我是 AI 助教。你可以直接提问。',
+      time: formatCurrentTime(),
       isMe: false,
       avatar: aiAvatar
     }
-  ]
+  ])
 
-  const messages = ref<ChatMessage[]>(initializeMessages())
-
-  // 工具函数
-  const formatCurrentTime = (): string => {
+  function formatCurrentTime(): string {
     return new Date().toLocaleTimeString([], {
       hour: '2-digit',
       minute: '2-digit'
     })
   }
 
-  const scrollToBottom = (): void => {
+  function scrollToBottom(): void {
     nextTick(() => {
       setTimeout(() => {
         if (messageContainer.value) {
@@ -221,42 +141,281 @@
     })
   }
 
-  // 消息处理方法
-  const sendMessage = (): void => {
-    const text = messageText.value.trim()
-    if (!text) return
-
-    const newMessage: ChatMessage = {
+  function appendMessage(content: string, isMe: boolean): void {
+    messages.value.push({
       id: messageId.value++,
-      sender: USER_NAME,
-      content: text,
+      sender: isMe ? USER_NAME : BOT_NAME,
+      content,
       time: formatCurrentTime(),
-      isMe: true,
-      avatar: meAvatar
-    }
-
-    messages.value.push(newMessage)
-    messageText.value = ''
+      isMe,
+      avatar: isMe ? meAvatar : aiAvatar
+    })
     scrollToBottom()
   }
 
-  // 聊天窗口控制方法
-  const openChat = (): void => {
+  async function sendMessage(): Promise<void> {
+    const text = messageText.value.trim()
+    if (!text || sending.value) {
+      return
+    }
+
+    appendMessage(text, true)
+    messageText.value = ''
+    sending.value = true
+
+    try {
+      const result = await fetchAiChat({
+        message: buildPromptWithContext(text),
+        sessionId: sessionId.value
+      })
+      sessionId.value = result.sessionId
+      appendMessage(result.reply || result.content || '暂无返回内容', false)
+    } catch (error: any) {
+      appendMessage(error?.message || 'AI 请求失败，请稍后重试。', false)
+    } finally {
+      sending.value = false
+    }
+  }
+
+  function buildPromptWithContext(text: string): string {
+    const context = practiceContext.value
+    if (!hasPracticeContext.value || !context) {
+      return text
+    }
+
+    const lines = [
+      '请作为刷题 AI 助教回答用户问题。当前题目上下文如下，请优先结合该题目作答。',
+      `题库：${context.bankName || '当前题库'}`,
+      `题型：${context.type || '未知题型'}`,
+      `章节：${context.chapter || '未分章'}`,
+      `题目：${context.title || ''}`
+    ]
+
+    if (context.options?.length) {
+      lines.push('选项：', ...context.options)
+    }
+    if (context.subQuestions?.length) {
+      lines.push('小问：', ...context.subQuestions)
+    }
+    if (context.answer) {
+      lines.push(`参考答案：${context.answer}`)
+    }
+    if (context.analysis) {
+      lines.push(`已有解析：${context.analysis}`)
+    }
+
+    lines.push(`用户问题：${text}`)
+    return lines.join('\n')
+  }
+
+  function openChat(): void {
     isDrawerVisible.value = true
     scrollToBottom()
   }
 
-  const closeChat = (): void => {
+  function closeChat(): void {
     isDrawerVisible.value = false
   }
 
-  // 生命周期
+  function setPracticeContext(payload?: AiPracticeContextPayload): void {
+    practiceContext.value = payload?.questionId ? payload : undefined
+  }
+
   onMounted(() => {
     scrollToBottom()
     mittBus.on('openChat', openChat)
+    mittBus.on('setAiPracticeContext', setPracticeContext)
   })
 
   onUnmounted(() => {
     mittBus.off('openChat', openChat)
+    mittBus.off('setAiPracticeContext', setPracticeContext)
   })
 </script>
+
+<style lang="scss" scoped>
+  .ai-floating-button {
+    position: fixed;
+    right: 24px;
+    bottom: 32px;
+    z-index: 1000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 52px;
+    height: 52px;
+    color: #fff;
+    cursor: pointer;
+    background: var(--el-color-primary);
+    border: 0;
+    border-radius: 50%;
+    box-shadow: 0 12px 28px rgb(37 99 235 / 28%);
+    transition:
+      transform 0.2s ease,
+      box-shadow 0.2s ease;
+
+    &:hover {
+      box-shadow: 0 16px 34px rgb(37 99 235 / 34%);
+      transform: translateY(-2px);
+    }
+  }
+
+  .ai-floating-icon {
+    font-size: 24px;
+  }
+
+  .ai-context-dot {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    width: 10px;
+    height: 10px;
+    background: #22c55e;
+    border: 2px solid #fff;
+    border-radius: 50%;
+  }
+
+  .ai-drawer {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+  }
+
+  .ai-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 16px;
+  }
+
+  .practice-context {
+    padding: 12px;
+    margin-bottom: 12px;
+    background: var(--el-fill-color-light);
+    border: 1px solid var(--art-border-color);
+    border-radius: 8px;
+  }
+
+  .practice-context-meta {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    margin-bottom: 8px;
+    font-size: 12px;
+    color: var(--el-text-color-secondary);
+  }
+
+  .practice-context-title {
+    display: -webkit-box;
+    overflow: hidden;
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--el-text-color-primary);
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+
+  .ai-body {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    flex-direction: column;
+  }
+
+  .message-list {
+    flex: 1;
+    min-height: 0;
+    padding: 24px 16px;
+    overflow-y: auto;
+    border-top: 1px solid var(--art-border-color);
+
+    &::-webkit-scrollbar {
+      width: 4px;
+    }
+  }
+
+  .message-row {
+    display: flex;
+    gap: 8px;
+    width: 100%;
+    margin-bottom: 24px;
+
+    &.is-me {
+      flex-direction: row-reverse;
+    }
+  }
+
+  .message-main {
+    display: flex;
+    flex-direction: column;
+    max-width: min(78%, 390px);
+  }
+
+  .message-meta {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 4px;
+    font-size: 12px;
+  }
+
+  .message-bubble {
+    padding: 10px 14px;
+    color: var(--art-gray-900);
+    border-radius: 8px;
+  }
+
+  .message-right {
+    background: var(--el-color-primary-light-9);
+  }
+
+  .message-left {
+    background: var(--el-fill-color-light);
+  }
+
+  .ai-message-markdown {
+    font-size: 14px;
+    line-height: 1.6;
+
+    :deep(p),
+    :deep(ol),
+    :deep(ul),
+    :deep(blockquote),
+    :deep(pre),
+    :deep(table) {
+      margin-bottom: 8px;
+    }
+
+    :deep(:last-child) {
+      margin-bottom: 0;
+    }
+  }
+
+  .message-input {
+    padding: 16px 16px 0;
+  }
+
+  .message-actions {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: 12px;
+  }
+
+  .context-hint {
+    min-width: 0;
+    font-size: 12px;
+    color: var(--el-text-color-secondary);
+  }
+
+  @media (max-width: 640px) {
+    .ai-floating-button {
+      right: 16px;
+      bottom: 20px;
+    }
+
+    .message-main {
+      max-width: 84%;
+    }
+  }
+</style>

@@ -80,6 +80,7 @@ type QuestionItem struct {
 	QuestionOptionsJSON string `gorm:"column:question_options_json;type:text" json:"questionOptionsJson"`
 	SubQuestionsJSON    string `gorm:"column:sub_questions_json;type:longtext" json:"subQuestionsJson"`
 	QuestionAnalysis    string `gorm:"column:question_analysis;type:longtext" json:"questionAnalysis"`
+	AIExplanation       string `gorm:"column:ai_explanation;type:longtext" json:"aiExplanation"`
 	CorrectAnswer       string `gorm:"column:correct_answer;type:longtext" json:"correctAnswer"`
 	SortNo              int    `gorm:"column:sort_no;not null;default:0" json:"sortNo"`
 	Completed           bool   `gorm:"column:completed;not null;default:false" json:"completed"`

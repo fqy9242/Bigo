@@ -6,35 +6,105 @@ export function renderQuestionMarkdown(markdown: string | undefined): string {
     return ''
   }
 
-  const blocks = source.split(/\n{2,}/)
-  return blocks.map(renderBlock).join('\n')
-}
+  const lines = source.replace(/\r\n/g, '\n').split('\n')
+  const blocks: string[] = []
+  let index = 0
 
-function renderBlock(block: string): string {
-  const value = block.trim()
+  while (index < lines.length) {
+    const line = lines[index]
+    const trimmed = line.trim()
 
-  const codeMatch = value.match(/^```([\w-]*)\n([\s\S]*?)```$/)
-  if (codeMatch) {
-    const lang = escapeHtml(codeMatch[1] || '')
-    return `<pre><code class="language-${lang}">${escapeHtml(codeMatch[2] || '')}</code></pre>`
+    if (!trimmed) {
+      index++
+      continue
+    }
+
+    const codeStart = trimmed.match(/^```([\w-]*)\s*$/)
+    if (codeStart) {
+      const codeLines: string[] = []
+      index++
+      while (index < lines.length && !lines[index].trim().startsWith('```')) {
+        codeLines.push(lines[index])
+        index++
+      }
+      if (index < lines.length) {
+        index++
+      }
+      const lang = escapeHtml(codeStart[1] || '')
+      blocks.push(`<pre><code class="language-${lang}">${escapeHtml(codeLines.join('\n'))}</code></pre>`)
+      continue
+    }
+
+    const headingMatch = trimmed.match(/^(#{1,6})\s+(.+)$/)
+    if (headingMatch) {
+      const level = Math.min(headingMatch[1].length, 6)
+      blocks.push(`<h${level}>${renderInline(headingMatch[2])}</h${level}>`)
+      index++
+      continue
+    }
+
+    if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+      blocks.push('<hr>')
+      index++
+      continue
+    }
+
+    if (isTableStart(lines, index)) {
+      const tableLines: string[] = []
+      tableLines.push(lines[index], lines[index + 1])
+      index += 2
+      while (index < lines.length && isTableRow(lines[index])) {
+        tableLines.push(lines[index])
+        index++
+      }
+      blocks.push(renderTable(tableLines))
+      continue
+    }
+
+    if (/^>\s?/.test(trimmed)) {
+      const quoteLines: string[] = []
+      while (index < lines.length && /^>\s?/.test(lines[index].trim())) {
+        quoteLines.push(lines[index].trim().replace(/^>\s?/, ''))
+        index++
+      }
+      blocks.push(`<blockquote>${renderQuestionMarkdown(quoteLines.join('\n'))}</blockquote>`)
+      continue
+    }
+
+    if (/^[-*]\s+/.test(trimmed)) {
+      const items: string[] = []
+      while (index < lines.length && /^[-*]\s+/.test(lines[index].trim())) {
+        items.push(lines[index].trim().replace(/^[-*]\s+/, ''))
+        index++
+      }
+      blocks.push(`<ul>${items.map((item) => `<li>${renderInline(item)}</li>`).join('')}</ul>`)
+      continue
+    }
+
+    if (/^\d+\.\s+/.test(trimmed)) {
+      const items: string[] = []
+      while (index < lines.length && /^\d+\.\s+/.test(lines[index].trim())) {
+        items.push(lines[index].trim().replace(/^\d+\.\s+/, ''))
+        index++
+      }
+      blocks.push(`<ol>${items.map((item) => `<li>${renderInline(item)}</li>`).join('')}</ol>`)
+      continue
+    }
+
+    const paragraphLines: string[] = []
+    while (index < lines.length && lines[index].trim() && !isBlockStart(lines, index)) {
+      paragraphLines.push(lines[index].trim())
+      index++
+    }
+    if (paragraphLines.length === 0) {
+      blocks.push(`<p>${renderInline(trimmed)}</p>`)
+      index++
+      continue
+    }
+    blocks.push(`<p>${renderInline(paragraphLines.join('\n')).replace(/\n/g, '<br>')}</p>`)
   }
 
-  const headingMatch = value.match(/^(#{1,4})\s+(.+)$/)
-  if (headingMatch) {
-    const level = headingMatch[1].length
-    return `<h${level}>${renderInline(headingMatch[2])}</h${level}>`
-  }
-
-  const lines = value.split('\n').filter((line) => line.trim() !== '')
-  if (lines.length > 0 && lines.every((line) => /^[-*]\s+/.test(line.trim()))) {
-    return `<ul>${lines.map((line) => `<li>${renderInline(line.trim().replace(/^[-*]\s+/, ''))}</li>`).join('')}</ul>`
-  }
-
-  if (lines.length > 0 && lines.every((line) => /^\d+\.\s+/.test(line.trim()))) {
-    return `<ol>${lines.map((line) => `<li>${renderInline(line.trim().replace(/^\d+\.\s+/, ''))}</li>`).join('')}</ol>`
-  }
-
-  return `<p>${renderInline(value).replace(/\n/g, '<br>')}</p>`
+  return blocks.join('\n')
 }
 
 function renderInline(value: string): string {
@@ -60,6 +130,50 @@ function renderInline(value: string): string {
   html = html.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
   html = html.replace(/\*([^*]+)\*/g, '<em>$1</em>')
   return html
+}
+
+function isBlockStart(lines: string[], index: number): boolean {
+  const trimmed = lines[index].trim()
+  return (
+    /^```/.test(trimmed) ||
+    /^(#{1,6})\s+/.test(trimmed) ||
+    /^(-{3,}|\*{3,}|_{3,})$/.test(trimmed) ||
+    /^>\s?/.test(trimmed) ||
+    /^[-*]\s+/.test(trimmed) ||
+    /^\d+\.\s+/.test(trimmed) ||
+    isTableStart(lines, index)
+  )
+}
+
+function isTableStart(lines: string[], index: number): boolean {
+  return isTableRow(lines[index]) && index + 1 < lines.length && isTableSeparator(lines[index + 1])
+}
+
+function isTableRow(line: string | undefined): boolean {
+  const value = String(line || '').trim()
+  return value.includes('|') && value.replace(/\|/g, '').trim() !== ''
+}
+
+function isTableSeparator(line: string | undefined): boolean {
+  const cells = splitTableRow(line)
+  return cells.length > 0 && cells.every((cell) => /^:?-{3,}:?$/.test(cell.trim()))
+}
+
+function renderTable(lines: string[]): string {
+  const header = splitTableRow(lines[0])
+  const body = lines.slice(2).map(splitTableRow)
+  const headerHtml = `<thead><tr>${header.map((cell) => `<th>${renderInline(cell.trim())}</th>`).join('')}</tr></thead>`
+  const bodyHtml = `<tbody>${body
+    .map((row) => `<tr>${row.map((cell) => `<td>${renderInline(cell.trim())}</td>`).join('')}</tr>`)
+    .join('')}</tbody>`
+  return `<table>${headerHtml}${bodyHtml}</table>`
+}
+
+function splitTableRow(line: string | undefined): string[] {
+  const value = String(line || '').trim()
+  const normalized = value.startsWith('|') ? value.slice(1) : value
+  const withoutEndingPipe = normalized.endsWith('|') ? normalized.slice(0, -1) : normalized
+  return withoutEndingPipe.split('|')
 }
 
 function normalizeSafeUrl(url: string): string {

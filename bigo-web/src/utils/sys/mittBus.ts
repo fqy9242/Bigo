@@ -36,12 +36,26 @@
  * - openSetting: 打开设置面板
  * - openSearchDialog: 打开搜索对话框
  * - openChat: 打开聊天窗口
+ * - setAiPracticeContext: 设置刷题页 AI 上下文
  * - openLockScreen: 打开锁屏
  *
  * @module utils/sys/mittBus
  * @author Art Design Pro Team
  */
 import mitt, { type Emitter } from 'mitt'
+
+export interface AiPracticeContextPayload {
+  bankId?: number
+  bankName?: string
+  questionId?: number
+  title?: string
+  type?: string
+  chapter?: string
+  options?: string[]
+  subQuestions?: string[]
+  answer?: string
+  analysis?: string
+}
 
 // 定义事件类型映射
 type Events = {
@@ -53,6 +67,8 @@ type Events = {
   openSearchDialog: void
   // 打开聊天窗口事件 - 无参数
   openChat: void
+  // 设置刷题页 AI 上下文
+  setAiPracticeContext: AiPracticeContextPayload | undefined
   // 打开锁屏事件 - 无参数
   openLockScreen: void
 }

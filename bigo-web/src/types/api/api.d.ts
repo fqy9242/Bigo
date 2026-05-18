@@ -88,6 +88,7 @@ declare namespace Api {
       options?: string[]
       answer?: string
       analysis?: string
+      aiExplanation?: string
       subQuestions?: OpenSubQuestion[]
       completed?: boolean
       correct?: boolean
@@ -173,6 +174,12 @@ declare namespace Api {
       filename: string
     }
 
+    interface QuestionAIExplanation {
+      questionId: number
+      content: string
+      cached: boolean
+    }
+
     interface HomeStats {
       defeatRate: number
       questionsToday: number
@@ -217,9 +224,10 @@ declare namespace Api {
     }
 
     interface AiChatResponse {
-      messageId: string
       sessionId: number
-      content: string
+      reply?: string
+      content?: string
+      messageId?: string
       insight?: {
         title?: string
         content?: string

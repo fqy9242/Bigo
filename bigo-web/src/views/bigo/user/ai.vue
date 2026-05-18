@@ -92,7 +92,7 @@
         },
         {
           role: 'assistant',
-          content: result.content || '暂无返回内容',
+          content: result.reply || result.content || '暂无返回内容',
           createdAt: new Date().toISOString()
         },
         ...history.value

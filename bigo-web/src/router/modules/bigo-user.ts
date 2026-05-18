@@ -67,6 +67,8 @@ export const bigoUserRoutes: AppRouteRecord[] = [
     meta: {
       title: 'AI 助教',
       icon: 'ri:robot-2-line',
+      isHide: true,
+      isHideTab: true,
       keepAlive: true,
       roles: ['R_USER']
     }

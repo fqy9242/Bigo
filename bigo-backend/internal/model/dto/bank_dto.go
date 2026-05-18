@@ -104,16 +104,17 @@ type UpdateQuestionRequest struct {
 }
 
 type BankQuestionVO struct {
-	ID           int64               `json:"id"`
-	Title        string              `json:"title"`
-	Type         string              `json:"type"`
-	Chapter      string              `json:"chapter"`
-	Options      []string            `json:"options"`
-	Analysis     string              `json:"analysis"`
-	Answer       string              `json:"answer"`
-	SubQuestions []OpenSubQuestionVO `json:"subQuestions"`
-	Completed    bool                `json:"completed"`
-	Correct      *bool               `json:"correct"`
+	ID            int64               `json:"id"`
+	Title         string              `json:"title"`
+	Type          string              `json:"type"`
+	Chapter       string              `json:"chapter"`
+	Options       []string            `json:"options"`
+	Analysis      string              `json:"analysis"`
+	AIExplanation string              `json:"aiExplanation"`
+	Answer        string              `json:"answer"`
+	SubQuestions  []OpenSubQuestionVO `json:"subQuestions"`
+	Completed     bool                `json:"completed"`
+	Correct       *bool               `json:"correct"`
 }
 
 type OpenSubQuestionVO struct {
@@ -172,4 +173,10 @@ type ConfirmAIQuestionImportRequest struct {
 type ExportPaperPDFRequest struct {
 	QuestionIDs        []int64 `json:"questionIds" binding:"required"`
 	IncludeAnswerSheet bool    `json:"includeAnswerSheet"`
+}
+
+type QuestionAIExplanationVO struct {
+	QuestionID int64  `json:"questionId"`
+	Content    string `json:"content"`
+	Cached     bool   `json:"cached"`
 }

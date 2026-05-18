@@ -278,6 +278,12 @@ export function fetchSubmitQuestion(
   })
 }
 
+export function fetchQuestionAiExplanation(bankId: number, questionId: number) {
+  return request.post<Api.Bigo.QuestionAIExplanation>({
+    url: `/banks/${bankId}/questions/${questionId}/ai-explain`
+  })
+}
+
 export function fetchAiChat(payload: Api.Bigo.AiChatRequest) {
   return request.post<Api.Bigo.AiChatResponse>({
     url: '/ai/chat',

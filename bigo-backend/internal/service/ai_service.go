@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/tmc/langchaingo/llms"
 	"github.com/tmc/langchaingo/llms/openai"
@@ -110,10 +111,7 @@ func (s *AiService) Chat(userID int64, req dto.AiChatRequest) (*dto.AiChatRespon
 	var session model.AiChatSession
 	if req.SessionID == nil || *req.SessionID == 0 {
 		// 创建新会话
-		title := req.Message
-		if len(title) > 20 {
-			title = title[:20] + "..."
-		}
+		title := "AI Chat " + time.Now().Format("2006-01-02 15:04:05")
 		session = model.AiChatSession{
 			UserID: userID,
 			Title:  title,
@@ -157,6 +155,13 @@ func (s *AiService) Chat(userID int64, req dto.AiChatRequest) (*dto.AiChatRespon
 		SessionID: session.ID,
 		Reply:     completion,
 	}, nil
+}
+
+func (s *AiService) GenerateQuestionExplanation(ctx context.Context, prompt string) (string, error) {
+	if s == nil || s.chatLLM == nil {
+		return "", errors.New("AI 服务未初始化")
+	}
+	return llms.GenerateFromSinglePrompt(ctx, s.chatLLM, prompt, llms.WithModel(s.chatModel))
 }
 
 func (s *AiService) History(userID int64, page, limit int) (*dto.AiChatHistoryVO, error) {
