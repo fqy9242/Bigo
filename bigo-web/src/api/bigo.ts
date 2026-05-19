@@ -284,6 +284,28 @@ export function fetchQuestionAiExplanation(bankId: number, questionId: number) {
   })
 }
 
+export function fetchQuestionNote(bankId: number, questionId: number) {
+  return request.get<Api.Bigo.QuestionNote>({
+    url: `/banks/${bankId}/questions/${questionId}/note`
+  })
+}
+
+export function fetchSaveQuestionNote(bankId: number, questionId: number, content: string) {
+  return request.put<Api.Bigo.QuestionNote>({
+    url: `/banks/${bankId}/questions/${questionId}/note`,
+    params: {
+      content
+    },
+    showSuccessMessage: true
+  })
+}
+
+export function fetchQuestionNotes(bankId: number) {
+  return request.get<Api.Bigo.QuestionNote[]>({
+    url: `/banks/${bankId}/notes`
+  })
+}
+
 export function fetchAiChat(payload: Api.Bigo.AiChatRequest) {
   return request.post<Api.Bigo.AiChatResponse>({
     url: '/ai/chat',

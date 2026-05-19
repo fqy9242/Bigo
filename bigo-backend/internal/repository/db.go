@@ -70,6 +70,7 @@ func autoMigrate() {
 		&model.QuestionBank{},
 		&model.QuestionBankTag{},
 		&model.QuestionItem{},
+		&model.QuestionNote{},
 		&model.UserBadge{},
 		&model.UserStudyDaily{},
 	)

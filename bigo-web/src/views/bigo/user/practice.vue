@@ -9,6 +9,7 @@
           </div>
           <ElSpace>
             <ElButton @click="openAnswerSheet">答题卡</ElButton>
+            <ElButton @click="openNotesDrawer">我的笔记</ElButton>
             <ElButton @click="openModeDialog">刷题模式</ElButton>
             <ElButton type="danger" plain @click="resetPractice">从头再来</ElButton>
           </ElSpace>
@@ -28,8 +29,13 @@
         <ElCard shadow="never" class="question-card">
           <template #header>
             <div class="flex items-center justify-between gap-3">
-              <ElTag>{{ questionTypeLabel(currentQuestionType) }}</ElTag>
-              <ElTag effect="plain" type="info">{{ questionChapter(currentQuestion) }}</ElTag>
+              <div class="flex items-center gap-2">
+                <ElTag>{{ questionTypeLabel(currentQuestionType) }}</ElTag>
+                <ElTag effect="plain" type="info">{{ questionChapter(currentQuestion) }}</ElTag>
+              </div>
+              <ElButton link :loading="noteLoading" @click="openNoteDialog">
+                {{ currentNoteContent ? '编辑笔记' : '添加笔记' }}
+              </ElButton>
             </div>
           </template>
 
@@ -115,6 +121,22 @@
             <div v-if="answerAnalysis" class="result-item mt-2"><strong>解析：</strong>{{ answerAnalysis }}</div>
             <div v-if="aiScore !== undefined" class="result-item mt-2"><strong>AI 得分：</strong>{{ aiScore }}</div>
             <div v-if="aiFeedback" class="result-item mt-2"><strong>AI 反馈：</strong>{{ aiFeedback }}</div>
+          </div>
+
+          <div class="mt-4 note-box">
+            <div class="flex items-center justify-between">
+              <div class="font-semibold">我的笔记</div>
+              <ElButton link :loading="noteSaving" @click="openNoteDialog">
+                {{ currentNoteContent ? '编辑笔记' : '添加笔记' }}
+              </ElButton>
+            </div>
+            <div
+              v-if="currentNoteContent"
+              class="note-content markdown-body mt-2"
+              v-highlight
+              v-html="renderQuestionMarkdown(currentNoteContent)"
+            />
+            <div v-else class="text-sm text-gray-500 mt-2">暂无笔记</div>
           </div>
 
           <div class="mt-4 ai-box">
@@ -205,11 +227,64 @@
         <ElButton type="danger" plain @click="resetPractice">清空答题状态</ElButton>
       </template>
     </ElDrawer>
+
+    <ElDialog v-model="noteDialogVisible" title="题目笔记" width="640px" destroy-on-close>
+      <div v-loading="noteLoading">
+        <BigoMarkdownEditor
+          v-model="noteDraft"
+          placeholder="记录这道题的思路、易错点或复盘"
+          :min-height="260"
+          :upload-image="uploadAnswerImage"
+        />
+      </div>
+      <template #footer>
+        <ElButton type="danger" plain :disabled="noteSaving || !currentNoteContent" @click="deleteCurrentNote">
+          删除
+        </ElButton>
+        <ElButton @click="noteDialogVisible = false">取消</ElButton>
+        <ElButton type="primary" :loading="noteSaving" @click="saveCurrentNote">保存</ElButton>
+      </template>
+    </ElDialog>
+
+    <ElDrawer v-model="notesDrawerVisible" title="我的笔记" size="640px">
+      <div class="notes-toolbar">
+        <ElButton link :loading="noteLoading" @click="loadQuestionNotes">刷新</ElButton>
+      </div>
+
+      <ElEmpty v-if="!noteLoading && allNotes.length === 0" description="暂无笔记" />
+      <div v-else v-loading="noteLoading" class="notes-list">
+        <div
+          v-for="note in allNotes"
+          :key="note.id || note.questionId"
+          class="note-card"
+          @click="jumpToNoteQuestion(note)"
+        >
+          <div class="note-card-head">
+            <div class="note-title">{{ questionTitleSummary(note.questionTitle) }}</div>
+            <ElTag size="small">{{ questionTypeLabel(note.questionType) }}</ElTag>
+          </div>
+          <div class="note-meta">
+            {{ note.chapter || '未分章' }}
+            <span v-if="note.updatedAt"> · {{ note.updatedAt }}</span>
+          </div>
+          <div class="note-content markdown-body mt-2" v-highlight v-html="renderQuestionMarkdown(note.content)" />
+        </div>
+      </div>
+    </ElDrawer>
   </div>
 </template>
 
 <script setup lang="ts">
-  import { fetchBankDetail, fetchQuestionAiExplanation, fetchResetPractice, fetchSubmitQuestion, fetchUploadImage } from '@/api/bigo'
+  import {
+    fetchBankDetail,
+    fetchQuestionAiExplanation,
+    fetchQuestionNote,
+    fetchQuestionNotes,
+    fetchResetPractice,
+    fetchSaveQuestionNote,
+    fetchSubmitQuestion,
+    fetchUploadImage
+  } from '@/api/bigo'
   import BigoMarkdownEditor from '@/components/business/bigo-markdown-editor/index.vue'
   import '@/assets/styles/core/md.scss'
   import { renderQuestionMarkdown } from '@/utils/bigo/markdown'
@@ -268,6 +343,13 @@
   const aiContent = ref('')
   const aiError = ref('')
 
+  const noteLoading = ref(false)
+  const noteSaving = ref(false)
+  const noteDialogVisible = ref(false)
+  const notesDrawerVisible = ref(false)
+  const noteDraft = ref('')
+  const allNotes = ref<Api.Bigo.QuestionNote[]>([])
+
   const modeDialogVisible = ref(false)
   const draftMode = ref<PracticeMode>('sequential')
   const draftType = ref<string>()
@@ -278,6 +360,9 @@
   const currentQuestion = computed<PracticeQuestion>(() => {
     return questions.value[currentIndex.value] || ({} as PracticeQuestion)
   })
+
+  const currentNote = computed(() => currentQuestion.value.note)
+  const currentNoteContent = computed(() => String(currentNote.value?.content || '').trim())
 
   const currentQuestionType = computed(() => normalizePracticeQuestionType(currentQuestion.value))
 
@@ -400,6 +485,16 @@
   const questionChapter = (question: Api.Bigo.QuestionItem) => {
     const value = String(question.chapter || '').trim()
     return value || '未分章'
+  }
+
+  const questionTitleSummary = (value: unknown) => {
+    const text = String(value || '')
+      .replace(/!\[[^\]]*]\([^)]+\)/g, '[图片]')
+      .replace(/\[[^\]]+]\([^)]+\)/g, (match) => match.replace(/^\[|\]\([^)]+\)$/g, ''))
+      .replace(/[#>*_`~]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+    return text.length > 80 ? `${text.slice(0, 80)}...` : text || '未命名题目'
   }
 
   const questionSortNo = (question: Api.Bigo.QuestionItem) => {
@@ -562,6 +657,25 @@
     })
   }
 
+  const updateLocalQuestionNote = (questionId: number, note?: Api.Bigo.QuestionNote) => {
+    const normalizedNote = note && String(note.content || '').trim() ? note : undefined
+    const patchNote = (item: PracticeQuestion) => {
+      if (item.id !== questionId) {
+        return item
+      }
+      const next = { ...item }
+      if (normalizedNote) {
+        next.note = normalizedNote
+      } else {
+        delete next.note
+      }
+      return next
+    }
+
+    allQuestions.value = allQuestions.value.map(patchNote)
+    questions.value = questions.value.map(patchNote)
+  }
+
   const buildCorrectAnswerText = (correctAnswer: string) => {
     if (isBlankQuestion(currentQuestionType.value) || isOpenQuestion(currentQuestionType.value)) {
       return correctAnswer || '-'
@@ -683,6 +797,112 @@
   const uploadAnswerImage = async (file: File): Promise<string> => {
     const result = await fetchUploadImage(file)
     return result.url
+  }
+
+  const openNoteDialog = async () => {
+    const questionId = currentQuestion.value?.id
+    if (!bankId.value || !questionId) {
+      return
+    }
+
+    noteDialogVisible.value = true
+    noteDraft.value = currentNoteContent.value
+    noteLoading.value = true
+    try {
+      const note = await fetchQuestionNote(bankId.value, questionId)
+      updateLocalQuestionNote(questionId, note)
+      noteDraft.value = String(note.content || '')
+    } finally {
+      noteLoading.value = false
+    }
+  }
+
+  const saveCurrentNote = async () => {
+    const questionId = currentQuestion.value?.id
+    if (!bankId.value || !questionId || noteSaving.value) {
+      return
+    }
+
+    noteSaving.value = true
+    try {
+      const note = await fetchSaveQuestionNote(bankId.value, questionId, noteDraft.value)
+      updateLocalQuestionNote(questionId, note)
+      noteDraft.value = String(note.content || '')
+      noteDialogVisible.value = false
+      if (notesDrawerVisible.value) {
+        await loadQuestionNotes()
+      }
+    } finally {
+      noteSaving.value = false
+    }
+  }
+
+  const deleteCurrentNote = async () => {
+    const questionId = currentQuestion.value?.id
+    if (!bankId.value || !questionId || noteSaving.value) {
+      return
+    }
+
+    await ElMessageBox.confirm('删除这道题的笔记后不可恢复，是否继续？', '删除笔记', {
+      type: 'warning'
+    })
+
+    noteSaving.value = true
+    try {
+      await fetchSaveQuestionNote(bankId.value, questionId, '')
+      updateLocalQuestionNote(questionId)
+      noteDraft.value = ''
+      noteDialogVisible.value = false
+      if (notesDrawerVisible.value) {
+        await loadQuestionNotes()
+      }
+    } finally {
+      noteSaving.value = false
+    }
+  }
+
+  const loadQuestionNotes = async () => {
+    if (!bankId.value) {
+      allNotes.value = []
+      return
+    }
+
+    noteLoading.value = true
+    try {
+      allNotes.value = await fetchQuestionNotes(bankId.value)
+    } finally {
+      noteLoading.value = false
+    }
+  }
+
+  const openNotesDrawer = async () => {
+    notesDrawerVisible.value = true
+    await loadQuestionNotes()
+  }
+
+  const jumpToNoteQuestion = (note: Api.Bigo.QuestionNote) => {
+    const questionId = Number(note.questionId || 0)
+    if (!questionId) {
+      return
+    }
+
+    let index = questions.value.findIndex((item) => item.id === questionId)
+    if (index < 0) {
+      practiceMode.value = 'sequential'
+      typeFilter.value = undefined
+      chapterFilter.value = undefined
+      allowCompletedPractice.value = true
+      questions.value = arrangeQuestionsForMode(allQuestions.value)
+      index = questions.value.findIndex((item) => item.id === questionId)
+    }
+
+    if (index < 0) {
+      ElMessage.warning('这道题可能已被删除')
+      return
+    }
+
+    switchQuestion(index)
+    notesDrawerVisible.value = false
   }
 
   const goNextQuestion = () => {
@@ -1002,7 +1222,15 @@
     background: #f8fbff;
   }
 
-  .ai-content {
+  .note-box {
+    border: 1px solid #d7eadc;
+    border-radius: 10px;
+    padding: 12px;
+    background: #f7fcf8;
+  }
+
+  .ai-content,
+  .note-content {
     font-size: 14px;
     line-height: 1.7;
 
@@ -1018,6 +1246,56 @@
     :deep(:last-child) {
       margin-bottom: 0;
     }
+  }
+
+  .notes-toolbar {
+    display: flex;
+    justify-content: flex-end;
+    margin-bottom: 12px;
+  }
+
+  .notes-list {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-height: 120px;
+  }
+
+  .note-card {
+    padding: 12px;
+    border: 1px solid var(--art-border-color);
+    border-radius: 8px;
+    background: var(--el-fill-color-extra-light);
+    cursor: pointer;
+    transition:
+      border-color 0.2s,
+      background 0.2s;
+  }
+
+  .note-card:hover {
+    border-color: var(--el-color-primary);
+    background: #f8fbff;
+  }
+
+  .note-card-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .note-title {
+    min-width: 0;
+    color: var(--el-text-color-primary);
+    font-weight: 700;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+  }
+
+  .note-meta {
+    margin-top: 4px;
+    color: var(--el-text-color-secondary);
+    font-size: 12px;
   }
 
   .sheet-grid {

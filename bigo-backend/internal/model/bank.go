@@ -90,3 +90,17 @@ type QuestionItem struct {
 func (QuestionItem) TableName() string {
 	return "question_item"
 }
+
+// QuestionNote 对应 question_note 表
+type QuestionNote struct {
+	BaseEntity
+	ID         int64  `gorm:"primaryKey;autoIncrement" json:"id"`
+	UserID     int64  `gorm:"column:user_id;not null;uniqueIndex:idx_question_note_user_question;index" json:"userId"`
+	BankID     int64  `gorm:"column:bank_id;not null;index" json:"bankId"`
+	QuestionID int64  `gorm:"column:question_id;not null;uniqueIndex:idx_question_note_user_question;index" json:"questionId"`
+	Content    string `gorm:"column:content;type:longtext;not null" json:"content"`
+}
+
+func (QuestionNote) TableName() string {
+	return "question_note"
+}

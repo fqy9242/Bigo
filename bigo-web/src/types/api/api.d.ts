@@ -89,9 +89,21 @@ declare namespace Api {
       answer?: string
       analysis?: string
       aiExplanation?: string
+      note?: QuestionNote
       subQuestions?: OpenSubQuestion[]
       completed?: boolean
       correct?: boolean
+    }
+
+    interface QuestionNote {
+      id?: number
+      bankId: number
+      questionId: number
+      questionTitle?: string
+      questionType?: string
+      chapter?: string
+      content: string
+      updatedAt?: string
     }
 
     interface OpenSubQuestion {

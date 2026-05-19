@@ -115,6 +115,7 @@ type BankQuestionVO struct {
 	SubQuestions  []OpenSubQuestionVO `json:"subQuestions"`
 	Completed     bool                `json:"completed"`
 	Correct       *bool               `json:"correct"`
+	Note          *QuestionNoteVO     `json:"note,omitempty"`
 }
 
 type OpenSubQuestionVO struct {
@@ -179,4 +180,19 @@ type QuestionAIExplanationVO struct {
 	QuestionID int64  `json:"questionId"`
 	Content    string `json:"content"`
 	Cached     bool   `json:"cached"`
+}
+
+type SaveQuestionNoteRequest struct {
+	Content string `json:"content"`
+}
+
+type QuestionNoteVO struct {
+	ID            int64  `json:"id"`
+	BankID        int64  `json:"bankId"`
+	QuestionID    int64  `json:"questionId"`
+	QuestionTitle string `json:"questionTitle"`
+	QuestionType  string `json:"questionType"`
+	Chapter       string `json:"chapter"`
+	Content       string `json:"content"`
+	UpdatedAt     string `json:"updatedAt"`
 }

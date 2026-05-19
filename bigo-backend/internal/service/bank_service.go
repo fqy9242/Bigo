@@ -332,9 +332,17 @@ func (s *BankService) GetBankDetail(userID int64, bankID int64) (*dto.BankDetail
 
 	var items []model.QuestionItem
 	repository.DB.Where("bank_id = ?", bankID).Order("id asc").Find(&items)
-	var qVOs []dto.BankQuestionVO
+	questionIDs := make([]int64, 0, len(items))
 	for _, item := range items {
-		qVOs = append(qVOs, toBankQuestionVO(item, chapterName))
+		questionIDs = append(questionIDs, item.ID)
+	}
+	noteMap := s.listQuestionNoteMap(userID, bankID, questionIDs)
+
+	qVOs := make([]dto.BankQuestionVO, 0, len(items))
+	for _, item := range items {
+		qVO := toBankQuestionVO(item, chapterName)
+		qVO.Note = noteMap[item.ID]
+		qVOs = append(qVOs, qVO)
 	}
 
 	return &dto.BankDetailVO{
@@ -847,6 +855,116 @@ func (s *BankService) GenerateQuestionAIExplanation(
 	}, nil
 }
 
+func (s *BankService) GetQuestionNote(userID int64, bankID int64, questionID int64) (*dto.QuestionNoteVO, error) {
+	if _, err := s.ensureBankAccess(userID, bankID); err != nil {
+		return nil, err
+	}
+
+	item, err := s.getBankQuestion(bankID, questionID)
+	if err != nil {
+		return nil, err
+	}
+
+	var note model.QuestionNote
+	if err := repository.DB.Where("user_id = ? AND bank_id = ? AND question_id = ?", userID, bankID, questionID).
+		First(&note).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return &dto.QuestionNoteVO{
+				BankID:        bankID,
+				QuestionID:    questionID,
+				QuestionTitle: item.QuestionTitle,
+				QuestionType:  item.QuestionType,
+				Chapter:       item.QuestionChapter,
+			}, nil
+		}
+		return nil, err
+	}
+	return toQuestionNoteVO(note, item), nil
+}
+
+func (s *BankService) SaveQuestionNote(userID int64, bankID int64, questionID int64, req dto.SaveQuestionNoteRequest) (*dto.QuestionNoteVO, error) {
+	if _, err := s.ensureBankAccess(userID, bankID); err != nil {
+		return nil, err
+	}
+
+	item, err := s.getBankQuestion(bankID, questionID)
+	if err != nil {
+		return nil, err
+	}
+
+	content := strings.TrimSpace(req.Content)
+	if content == "" {
+		if err := repository.DB.Unscoped().
+			Where("user_id = ? AND bank_id = ? AND question_id = ?", userID, bankID, questionID).
+			Delete(&model.QuestionNote{}).Error; err != nil {
+			return nil, err
+		}
+		return &dto.QuestionNoteVO{
+			BankID:        bankID,
+			QuestionID:    questionID,
+			QuestionTitle: item.QuestionTitle,
+			QuestionType:  item.QuestionType,
+			Chapter:       item.QuestionChapter,
+		}, nil
+	}
+
+	var note model.QuestionNote
+	err = repository.DB.Where("user_id = ? AND bank_id = ? AND question_id = ?", userID, bankID, questionID).First(&note).Error
+	if err != nil {
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, err
+		}
+		note = model.QuestionNote{
+			UserID:     userID,
+			BankID:     bankID,
+			QuestionID: questionID,
+			Content:    content,
+		}
+		if err := repository.DB.Create(&note).Error; err != nil {
+			return nil, err
+		}
+		return toQuestionNoteVO(note, item), nil
+	}
+
+	note.Content = content
+	if err := repository.DB.Save(&note).Error; err != nil {
+		return nil, err
+	}
+	return toQuestionNoteVO(note, item), nil
+}
+
+func (s *BankService) ListQuestionNotes(userID int64, bankID int64) ([]dto.QuestionNoteVO, error) {
+	if _, err := s.ensureBankAccess(userID, bankID); err != nil {
+		return nil, err
+	}
+
+	var notes []model.QuestionNote
+	if err := repository.DB.Where("user_id = ? AND bank_id = ?", userID, bankID).
+		Order("updated_at desc").
+		Find(&notes).Error; err != nil {
+		return nil, err
+	}
+	if len(notes) == 0 {
+		return []dto.QuestionNoteVO{}, nil
+	}
+
+	questionIDs := make([]int64, 0, len(notes))
+	for _, note := range notes {
+		questionIDs = append(questionIDs, note.QuestionID)
+	}
+
+	itemMap := s.listQuestionItemMap(bankID, questionIDs)
+	result := make([]dto.QuestionNoteVO, 0, len(notes))
+	for _, note := range notes {
+		item, ok := itemMap[note.QuestionID]
+		if !ok {
+			continue
+		}
+		result = append(result, *toQuestionNoteVO(note, item))
+	}
+	return result, nil
+}
+
 func (s *BankService) importQuestionDrafts(
 	userID int64,
 	bankID int64,
@@ -958,6 +1076,69 @@ func toBankQuestionVO(item model.QuestionItem, chapterName string) dto.BankQuest
 		SubQuestions:  parseOpenSubQuestionsFromDB(item.SubQuestionsJSON),
 		Completed:     item.Completed,
 		Correct:       item.CorrectFlag,
+	}
+}
+
+func (s *BankService) getBankQuestion(bankID int64, questionID int64) (model.QuestionItem, error) {
+	var item model.QuestionItem
+	if err := repository.DB.Where("id = ? AND bank_id = ?", questionID, bankID).First(&item).Error; err != nil {
+		return model.QuestionItem{}, errors.New("题目不存在")
+	}
+	return item, nil
+}
+
+func (s *BankService) listQuestionNoteMap(userID int64, bankID int64, questionIDs []int64) map[int64]*dto.QuestionNoteVO {
+	result := make(map[int64]*dto.QuestionNoteVO)
+	if len(questionIDs) == 0 {
+		return result
+	}
+
+	var notes []model.QuestionNote
+	if err := repository.DB.Where("user_id = ? AND bank_id = ? AND question_id IN ?", userID, bankID, questionIDs).
+		Find(&notes).Error; err != nil {
+		return result
+	}
+	if len(notes) == 0 {
+		return result
+	}
+
+	itemMap := s.listQuestionItemMap(bankID, questionIDs)
+	for _, note := range notes {
+		item, ok := itemMap[note.QuestionID]
+		if !ok {
+			continue
+		}
+		result[note.QuestionID] = toQuestionNoteVO(note, item)
+	}
+	return result
+}
+
+func (s *BankService) listQuestionItemMap(bankID int64, questionIDs []int64) map[int64]model.QuestionItem {
+	result := make(map[int64]model.QuestionItem)
+	if len(questionIDs) == 0 {
+		return result
+	}
+
+	var items []model.QuestionItem
+	if err := repository.DB.Where("bank_id = ? AND id IN ?", bankID, questionIDs).Find(&items).Error; err != nil {
+		return result
+	}
+	for _, item := range items {
+		result[item.ID] = item
+	}
+	return result
+}
+
+func toQuestionNoteVO(note model.QuestionNote, item model.QuestionItem) *dto.QuestionNoteVO {
+	return &dto.QuestionNoteVO{
+		ID:            note.ID,
+		BankID:        note.BankID,
+		QuestionID:    note.QuestionID,
+		QuestionTitle: item.QuestionTitle,
+		QuestionType:  item.QuestionType,
+		Chapter:       item.QuestionChapter,
+		Content:       note.Content,
+		UpdatedAt:     note.UpdatedAt.Format("2006-01-02 15:04:05"),
 	}
 }
 
