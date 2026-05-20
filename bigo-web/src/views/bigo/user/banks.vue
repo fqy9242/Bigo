@@ -125,25 +125,33 @@
         >
           <ElIcon class="collection-icon"><FolderOpened /></ElIcon>
           <span class="collection-body">
-            <span class="collection-name">{{ cat.name }}</span>
-            <span class="collection-desc">{{ categoryQuestionCount(cat) }} 道题</span>
+            <span class="collection-name" :title="cat.name || '未命名章节'">{{ cat.name || '未命名章节' }}</span>
+            <span class="collection-desc">{{ categoryQuestionCount(cat) }} 道题 · {{ cat.banks.length }} 题库</span>
           </span>
-          <span class="collection-count">{{ cat.banks.length }} 题库</span>
           <span class="collection-actions">
-            <ElButton link type="primary" @click.stop="openEditCategory(cat)">
+            <button
+              type="button"
+              class="category-icon-action"
+              title="改名"
+              aria-label="改名章节"
+              @click.stop="openEditCategory(cat)"
+            >
               <ElIcon><EditPen /></ElIcon>
-              改名
-            </ElButton>
+            </button>
             <ElPopconfirm :title="categoryDeleteTitle(cat)" @confirm="removeCategory(cat.id)">
               <template #reference>
-                <ElButton link type="danger" @click.stop>
+                <button
+                  type="button"
+                  class="category-icon-action is-danger"
+                  title="删除"
+                  aria-label="删除章节"
+                  @click.stop
+                >
                   <ElIcon><Delete /></ElIcon>
-                  删除
-                </ElButton>
+                </button>
               </template>
             </ElPopconfirm>
           </span>
-          <ElIcon class="collection-arrow"><ArrowRight /></ElIcon>
         </article>
 
         <ElEmpty
@@ -1115,8 +1123,7 @@
 
   .primary-page-action .el-icon,
   .bank-actions .el-icon,
-  .bank-secondary-actions .el-icon,
-  .collection-actions .el-icon {
+  .bank-secondary-actions .el-icon {
     margin-right: 4px;
     font-size: 16px;
   }
@@ -1130,7 +1137,7 @@
   .collection-card {
     position: relative;
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto auto auto;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
     gap: 13px;
     align-items: center;
     min-height: 108px;
@@ -1161,6 +1168,11 @@
 
   .collection-card.is-category::before {
     background: #0f766e;
+  }
+
+  .collection-card.is-category {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    padding-right: 16px;
   }
 
   .collection-card:hover {
@@ -1225,10 +1237,49 @@
   }
 
   .collection-actions {
-    display: inline-flex;
+    display: flex;
     gap: 8px;
     align-items: center;
-    white-space: nowrap;
+    justify-content: flex-end;
+    min-width: 68px;
+  }
+
+  .category-icon-action {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    color: #475569;
+    cursor: pointer;
+    background: rgba(255, 255, 255, 0.86);
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    transition:
+      color 0.18s ease,
+      background-color 0.18s ease,
+      border-color 0.18s ease,
+      box-shadow 0.18s ease;
+  }
+
+  .category-icon-action:hover {
+    color: #2563eb;
+    background: #eff6ff;
+    border-color: #bfdbfe;
+    box-shadow: 0 4px 10px rgba(37, 99, 235, 0.1);
+  }
+
+  .category-icon-action.is-danger:hover {
+    color: #dc2626;
+    background: #fef2f2;
+    border-color: #fecaca;
+    box-shadow: 0 4px 10px rgba(220, 38, 38, 0.1);
+  }
+
+  .category-icon-action .el-icon {
+    margin: 0;
+    font-size: 16px;
   }
 
   .collection-arrow {
@@ -1526,16 +1577,8 @@
     }
 
     .collection-card.is-category {
-      grid-template-columns: auto minmax(0, 1fr);
-    }
-
-    .collection-card.is-category .collection-actions {
-      grid-column: 1 / -1;
-      padding-left: 57px;
-    }
-
-    .collection-card.is-category .collection-arrow {
-      display: none;
+      grid-template-columns: auto minmax(0, 1fr) auto;
+      padding-right: 16px;
     }
 
     .collection-count {
