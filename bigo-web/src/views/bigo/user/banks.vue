@@ -114,12 +114,14 @@
       </div>
 
       <div v-else-if="viewLevel === 'category'" class="collection-grid">
-        <button
+        <article
           v-for="cat in currentSubject?.children || []"
           :key="cat.id"
-          type="button"
           class="collection-card is-category"
+          role="button"
+          tabindex="0"
           @click="selectCategory(cat)"
+          @keydown.enter.prevent="selectCategory(cat)"
         >
           <ElIcon class="collection-icon"><FolderOpened /></ElIcon>
           <span class="collection-body">
@@ -127,8 +129,22 @@
             <span class="collection-desc">{{ categoryQuestionCount(cat) }} 道题</span>
           </span>
           <span class="collection-count">{{ cat.banks.length }} 题库</span>
+          <span class="collection-actions">
+            <ElButton link type="primary" @click.stop="openEditCategory(cat)">
+              <ElIcon><EditPen /></ElIcon>
+              改名
+            </ElButton>
+            <ElPopconfirm :title="categoryDeleteTitle(cat)" @confirm="removeCategory(cat.id)">
+              <template #reference>
+                <ElButton link type="danger" @click.stop>
+                  <ElIcon><Delete /></ElIcon>
+                  删除
+                </ElButton>
+              </template>
+            </ElPopconfirm>
+          </span>
           <ElIcon class="collection-arrow"><ArrowRight /></ElIcon>
-        </button>
+        </article>
 
         <ElEmpty
           v-if="(currentSubject?.children.length || 0) === 0"
@@ -270,7 +286,7 @@
       </template>
     </ElDialog>
 
-    <ElDialog v-model="categoryVisible" title="新建章节" width="420px" destroy-on-close>
+    <ElDialog v-model="categoryVisible" :title="categoryDialogTitle" width="420px" destroy-on-close>
       <ElForm ref="categoryFormRef" :model="categoryForm" :rules="categoryRules" label-width="80px">
         <ElFormItem label="章节名称" prop="name">
           <ElInput v-model.trim="categoryForm.name" maxlength="128" placeholder="例如：第一章 基础知识" />
@@ -286,7 +302,7 @@
       </ElForm>
       <template #footer>
         <ElButton @click="categoryVisible = false">取消</ElButton>
-        <ElButton type="primary" :loading="saving" @click="submitCategory">确定</ElButton>
+        <ElButton type="primary" :loading="saving" @click="submitCategory">{{ categorySubmitText }}</ElButton>
       </template>
     </ElDialog>
 
@@ -339,6 +355,8 @@
     fetchSubjectList,
     fetchCreateSubject,
     fetchCreateCategory,
+    fetchUpdateCategory,
+    fetchDeleteCategory,
     fetchCreateBank,
     fetchUpdateBank,
     fetchDeleteBank
@@ -406,6 +424,7 @@
   const subjectVisible = ref(false)
   const categoryVisible = ref(false)
   const createVisible = ref(false)
+  const editingCategory = ref<CategoryNode | null>(null)
   const editingBank = ref<BankRecord | null>(null)
 
   const subjectFormRef = ref<FormInstance>()
@@ -430,6 +449,9 @@
   const rules = reactive<FormRules>({
     name: [{ required: true, message: '请输入题库名称', trigger: 'blur' }]
   })
+
+  const categoryDialogTitle = computed(() => (editingCategory.value ? '编辑章节' : '新建章节'))
+  const categorySubmitText = computed(() => (editingCategory.value ? '保存' : '确定'))
 
   const statusFilters: Array<{ label: string; value: FilterValue }> = [
     { label: '全部', value: 'all' },
@@ -709,9 +731,18 @@
   }
 
   const openCreateCategory = (subjectId: number) => {
+    editingCategory.value = null
     categoryForm.subjectId = subjectId
     categoryForm.name = ''
     categoryForm.description = ''
+    categoryVisible.value = true
+  }
+
+  const openEditCategory = (category: CategoryNode) => {
+    editingCategory.value = category
+    categoryForm.subjectId = category.subjectId
+    categoryForm.name = category.name || ''
+    categoryForm.description = category.description || ''
     categoryVisible.value = true
   }
 
@@ -720,12 +751,32 @@
     await categoryFormRef.value.validate()
     saving.value = true
     try {
-      await fetchCreateCategory({ ...categoryForm })
+      if (editingCategory.value) {
+        await fetchUpdateCategory(editingCategory.value.id, {
+          name: categoryForm.name,
+          description: categoryForm.description
+        })
+      } else {
+        await fetchCreateCategory({ ...categoryForm })
+      }
       categoryVisible.value = false
+      editingCategory.value = null
       await loadData()
     } finally {
       saving.value = false
     }
+  }
+
+  const categoryDeleteTitle = (category: CategoryNode) => {
+    if (category.banks.length === 0) {
+      return '确认删除该章节吗？'
+    }
+    return `确认删除该章节及其 ${category.banks.length} 个题库吗？`
+  }
+
+  const removeCategory = async (categoryId: number) => {
+    await fetchDeleteCategory(categoryId)
+    await loadData()
   }
 
   const openCreateBank = () => {
@@ -1064,7 +1115,8 @@
 
   .primary-page-action .el-icon,
   .bank-actions .el-icon,
-  .bank-secondary-actions .el-icon {
+  .bank-secondary-actions .el-icon,
+  .collection-actions .el-icon {
     margin-right: 4px;
     font-size: 16px;
   }
@@ -1078,7 +1130,7 @@
   .collection-card {
     position: relative;
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    grid-template-columns: auto minmax(0, 1fr) auto auto auto;
     gap: 13px;
     align-items: center;
     min-height: 108px;
@@ -1170,6 +1222,13 @@
     background: #f8fafc;
     border: 1px solid #e2e8f0;
     border-radius: 999px;
+  }
+
+  .collection-actions {
+    display: inline-flex;
+    gap: 8px;
+    align-items: center;
+    white-space: nowrap;
   }
 
   .collection-arrow {
@@ -1464,6 +1523,19 @@
       grid-template-columns: auto minmax(0, 1fr) auto;
       min-height: 104px;
       padding: 16px;
+    }
+
+    .collection-card.is-category {
+      grid-template-columns: auto minmax(0, 1fr);
+    }
+
+    .collection-card.is-category .collection-actions {
+      grid-column: 1 / -1;
+      padding-left: 57px;
+    }
+
+    .collection-card.is-category .collection-arrow {
+      display: none;
     }
 
     .collection-count {

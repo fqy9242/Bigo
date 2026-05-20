@@ -44,6 +44,11 @@ type CreateCategoryRequest struct {
 	Description string `json:"description"`
 }
 
+type UpdateCategoryRequest struct {
+	Name        string `json:"name" binding:"required"`
+	Description string `json:"description"`
+}
+
 type BankVO struct {
 	ID           int64    `json:"id"`
 	Name         string   `json:"name"`

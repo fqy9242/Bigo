@@ -50,6 +50,21 @@ export function fetchCreateCategory(payload: { subjectId: number; name: string; 
   })
 }
 
+export function fetchUpdateCategory(categoryId: number, payload: { name: string; description?: string }) {
+  return request.put<any>({
+    url: `/banks/categories/${categoryId}`,
+    params: payload,
+    showSuccessMessage: true
+  })
+}
+
+export function fetchDeleteCategory(categoryId: number) {
+  return request.del<boolean>({
+    url: `/banks/categories/${categoryId}`,
+    showSuccessMessage: true
+  })
+}
+
 export function fetchCreateBank(payload: {
   name: string
   subjectId?: number

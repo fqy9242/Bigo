@@ -173,22 +173,91 @@ func (s *BankService) CreateSubject(userID int64, req dto.CreateSubjectRequest) 
 }
 
 func (s *BankService) CreateCategory(userID int64, req dto.CreateCategoryRequest) (*dto.CategoryVO, error) {
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		return nil, errors.New("章节名称不能为空")
+	}
+
+	var subject model.CourseSubject
+	if err := repository.DB.Where("id = ? AND owner_user_id = ?", req.SubjectID, userID).First(&subject).Error; err != nil {
+		return nil, errors.New("科目不存在或无权限")
+	}
+
 	cat := model.CourseCategory{
 		OwnerUserID: userID,
-		SubjectID:   req.SubjectID,
-		Name:        req.Name,
-		Description: req.Description,
+		SubjectID:   subject.ID,
+		Name:        name,
+		Description: strings.TrimSpace(req.Description),
 	}
 	if err := repository.DB.Create(&cat).Error; err != nil {
 		return nil, err
 	}
-	return &dto.CategoryVO{
-		ID:          cat.ID,
-		SubjectID:   cat.SubjectID,
-		Name:        cat.Name,
-		Description: cat.Description,
-		Banks:       []dto.BankVO{},
-	}, nil
+	return toCategoryVO(cat, nil), nil
+}
+
+func (s *BankService) UpdateCategory(userID int64, categoryID int64, req dto.UpdateCategoryRequest) (*dto.CategoryVO, error) {
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		return nil, errors.New("章节名称不能为空")
+	}
+
+	var result *dto.CategoryVO
+	err := repository.DB.Transaction(func(tx *gorm.DB) error {
+		var cat model.CourseCategory
+		if err := tx.Where("id = ? AND owner_user_id = ?", categoryID, userID).First(&cat).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return errors.New("章节不存在或无权限")
+			}
+			return err
+		}
+
+		oldName := cat.Name
+		cat.Name = name
+		cat.Description = strings.TrimSpace(req.Description)
+		if err := tx.Save(&cat).Error; err != nil {
+			return err
+		}
+
+		var bankIDs []int64
+		if err := tx.Model(&model.QuestionBank{}).
+			Where("owner_user_id = ? AND category_id = ?", userID, categoryID).
+			Pluck("id", &bankIDs).Error; err != nil {
+			return err
+		}
+		if len(bankIDs) > 0 && strings.TrimSpace(oldName) != "" && oldName != name {
+			if err := tx.Model(&model.QuestionItem{}).
+				Where("bank_id IN ? AND question_chapter = ?", bankIDs, oldName).
+				Update("question_chapter", name).Error; err != nil {
+				return err
+			}
+		}
+
+		result = toCategoryVO(cat, nil)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+func (s *BankService) DeleteCategory(userID int64, categoryID int64) error {
+	return repository.DB.Transaction(func(tx *gorm.DB) error {
+		var cat model.CourseCategory
+		if err := tx.Where("id = ? AND owner_user_id = ?", categoryID, userID).First(&cat).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return errors.New("章节不存在或无权限")
+			}
+			return err
+		}
+
+		if err := tx.Where("category_id = ? AND owner_user_id = ?", categoryID, userID).
+			Delete(&model.QuestionBank{}).Error; err != nil {
+			return err
+		}
+
+		return tx.Delete(&cat).Error
+	})
 }
 
 func (s *BankService) CreateBank(userID int64, req dto.CreateBankRequest) (*dto.BankVO, error) {
@@ -1076,6 +1145,19 @@ func toBankQuestionVO(item model.QuestionItem, chapterName string) dto.BankQuest
 		SubQuestions:  parseOpenSubQuestionsFromDB(item.SubQuestionsJSON),
 		Completed:     item.Completed,
 		Correct:       item.CorrectFlag,
+	}
+}
+
+func toCategoryVO(cat model.CourseCategory, banks []dto.BankVO) *dto.CategoryVO {
+	if banks == nil {
+		banks = []dto.BankVO{}
+	}
+	return &dto.CategoryVO{
+		ID:          cat.ID,
+		SubjectID:   cat.SubjectID,
+		Name:        cat.Name,
+		Description: cat.Description,
+		Banks:       banks,
 	}
 }
 

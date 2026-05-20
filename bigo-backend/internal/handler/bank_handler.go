@@ -27,6 +27,8 @@ func (h *BankHandler) RegisterRoutes(r *gin.RouterGroup) {
 		bankGroup.GET("/subjects", h.ListSubjects)
 		bankGroup.POST("/subjects", h.CreateSubject)
 		bankGroup.POST("/categories", h.CreateCategory)
+		bankGroup.PUT("/categories/:categoryId", h.UpdateCategory)
+		bankGroup.DELETE("/categories/:categoryId", h.DeleteCategory)
 		bankGroup.GET("", h.List)
 		bankGroup.POST("", h.Create)
 		bankGroup.GET("/:bankId", h.Detail)
@@ -103,6 +105,35 @@ func (h *BankHandler) CreateCategory(c *gin.Context) {
 		return
 	}
 	response.Success(c, res)
+}
+
+func (h *BankHandler) UpdateCategory(c *gin.Context) {
+	userID := c.GetInt64("userID")
+	categoryID, _ := strconv.ParseInt(c.Param("categoryId"), 10, 64)
+
+	var req dto.UpdateCategoryRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Error(c, 400, "参数错误")
+		return
+	}
+
+	res, err := h.bankService.UpdateCategory(userID, categoryID, req)
+	if err != nil {
+		response.Error(c, 500, err.Error())
+		return
+	}
+	response.Success(c, res)
+}
+
+func (h *BankHandler) DeleteCategory(c *gin.Context) {
+	userID := c.GetInt64("userID")
+	categoryID, _ := strconv.ParseInt(c.Param("categoryId"), 10, 64)
+
+	if err := h.bankService.DeleteCategory(userID, categoryID); err != nil {
+		response.Error(c, 500, err.Error())
+		return
+	}
+	response.Success(c, true)
 }
 
 func (h *BankHandler) Create(c *gin.Context) {
