@@ -107,8 +107,18 @@
             </ElButton>
           </div>
 
-          <div class="mt-4">
+          <div class="practice-actions mt-4">
             <ElCheckbox v-model="autoNextOnCorrect">答对自动下一题</ElCheckbox>
+            <div class="practice-nav">
+              <ElButton :disabled="answering || !canGoPreviousQuestion" @click="goPreviousQuestion">
+                <ElIcon><ArrowLeft /></ElIcon>
+                上一题
+              </ElButton>
+              <ElButton type="primary" :disabled="answering || !canGoForwardQuestion" @click="goNextQuestion()">
+                {{ nextQuestionButtonText }}
+                <ElIcon><ArrowRight /></ElIcon>
+              </ElButton>
+            </div>
           </div>
 
           <div v-if="questionAnswered" class="answer-result mt-4">
@@ -299,6 +309,7 @@
     normalizeQuestionType,
     type OpenAnswerSlot
   } from '@/utils/bigo/practice-answer'
+  import { ArrowLeft, ArrowRight } from '@element-plus/icons-vue'
   import { ElMessageBox } from 'element-plus'
 
   defineOptions({ name: 'BigoUserPractice' })
@@ -337,7 +348,8 @@
   const aiScore = ref<number>()
   const aiFeedback = ref('')
   const answering = ref(false)
-  const autoNextOnCorrect = ref(false)
+  const autoNextOnCorrect = ref(true)
+  const autoNextTimer = ref<number>()
 
   const aiLoading = ref(false)
   const aiContent = ref('')
@@ -440,6 +452,26 @@
     }
   })
 
+  const canGoPreviousQuestion = computed(() => currentIndex.value > 0)
+
+  const nextUnansweredIndex = computed(() => {
+    return questions.value.findIndex((item, index) => index !== currentIndex.value && item.completed !== true)
+  })
+
+  const canGoForwardQuestion = computed(() => {
+    return currentIndex.value < questions.value.length - 1 || nextUnansweredIndex.value >= 0
+  })
+
+  const nextQuestionButtonText = computed(() => {
+    if (currentIndex.value < questions.value.length - 1) {
+      return '下一题'
+    }
+    if (nextUnansweredIndex.value >= 0) {
+      return '下一道未完成'
+    }
+    return practiceStats.value.remaining === 0 ? '本轮已完成' : '已是最后一题'
+  })
+
   const normalizeMode = (value: unknown): PracticeMode => {
     const mode = String(value || '').trim().toLowerCase()
     if (['sequential', 'random', 'chapter', 'type', 'wrong'].includes(mode)) {
@@ -527,7 +559,15 @@
     return ''
   }
 
+  const clearAutoNextTimer = () => {
+    if (autoNextTimer.value !== undefined) {
+      window.clearTimeout(autoNextTimer.value)
+      autoNextTimer.value = undefined
+    }
+  }
+
   const resetQuestionState = () => {
+    clearAutoNextTimer()
     selectedOptions.value = []
     correctOptions.value = []
     blankAnswer.value = ''
@@ -727,9 +767,12 @@
       updateLocalQuestionResult(currentQuestion.value.id, correct)
 
       if (autoNextOnCorrect.value && correct) {
-        window.setTimeout(() => {
-          goNextQuestion()
-        }, 400)
+        const answeredQuestionId = currentQuestion.value.id
+        clearAutoNextTimer()
+        autoNextTimer.value = window.setTimeout(() => {
+          autoNextTimer.value = undefined
+          goNextQuestion({ fromQuestionId: answeredQuestionId, silent: true })
+        }, 500)
       }
     } finally {
       answering.value = false
@@ -905,19 +948,45 @@
     notesDrawerVisible.value = false
   }
 
-  const goNextQuestion = () => {
-    if (questions.value.length === 0) {
+  const goPreviousQuestion = () => {
+    if (currentIndex.value <= 0) {
       return
+    }
+
+    currentIndex.value -= 1
+    resetQuestionState()
+  }
+
+  const goNextQuestion = (options: { fromQuestionId?: number; silent?: boolean } = {}) => {
+    if (questions.value.length === 0) {
+      return false
+    }
+
+    if (options.fromQuestionId && currentQuestion.value.id !== options.fromQuestionId) {
+      return false
     }
 
     if (currentIndex.value < questions.value.length - 1) {
       currentIndex.value += 1
       resetQuestionState()
-      return
+      return true
     }
 
-    refreshQuestions()
-    resetQuestionState()
+    if (nextUnansweredIndex.value >= 0) {
+      currentIndex.value = nextUnansweredIndex.value
+      resetQuestionState()
+      return true
+    }
+
+    if (!options.silent) {
+      if (practiceStats.value.remaining === 0) {
+        ElMessage.success('本轮练习已完成')
+      } else {
+        ElMessage.info('已经是最后一题')
+      }
+    }
+
+    return false
   }
 
   const switchQuestion = (index: number) => {
@@ -1094,6 +1163,7 @@
   )
 
   onUnmounted(() => {
+    clearAutoNextTimer()
     mittBus.emit('setAiPracticeContext', undefined)
   })
 </script>
@@ -1208,6 +1278,25 @@
     padding: 12px;
     border-radius: 10px;
     background: #f8fafc;
+  }
+
+  .practice-actions {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px;
+    border: 1px solid var(--art-border-color);
+    border-radius: 10px;
+    background: #f8fafc;
+  }
+
+  .practice-nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+    justify-content: flex-end;
   }
 
   .result-item {
@@ -1334,6 +1423,21 @@
   }
 
   @media (max-width: 768px) {
+    .practice-actions {
+      align-items: stretch;
+      flex-direction: column;
+    }
+
+    .practice-nav {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .practice-nav :deep(.el-button) {
+      width: 100%;
+      margin-left: 0;
+    }
+
     .sheet-grid {
       grid-template-columns: repeat(6, minmax(0, 1fr));
     }
