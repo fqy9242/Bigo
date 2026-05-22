@@ -1,9 +1,19 @@
 import 'package:flutter/material.dart';
 
 import '../core/api_service.dart';
+import '../widgets/simple_markdown.dart';
 
 class AiScreen extends StatefulWidget {
-  const AiScreen({super.key});
+  const AiScreen({
+    super.key,
+    this.initialContext,
+    this.contextTitle,
+    this.contextBankId,
+  });
+
+  final String? initialContext;
+  final String? contextTitle;
+  final int? contextBankId;
 
   @override
   State<AiScreen> createState() => _AiScreenState();
@@ -17,6 +27,8 @@ class _AiScreenState extends State<AiScreen> {
   bool _loading = true;
   bool _sending = false;
   int? _sessionId;
+
+  String get _contextText => (widget.initialContext ?? '').trim();
 
   @override
   void initState() {
@@ -84,9 +96,13 @@ class _AiScreenState extends State<AiScreen> {
     _scrollToBottom();
 
     try {
+      final String payloadText = _contextText.isEmpty
+          ? text
+          : '[当前上下文]\n$_contextText\n\n[用户问题]\n$text';
       final Map<String, dynamic> data = await ApiService.instance.chat(
-        message: text,
+        message: payloadText,
         sessionId: _sessionId,
+        contextBankId: widget.contextBankId,
       );
       if (!mounted) {
         return;
@@ -124,7 +140,9 @@ class _AiScreenState extends State<AiScreen> {
     if (!mounted) {
       return;
     }
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
   }
 
   void _scrollToBottom() {
@@ -147,18 +165,53 @@ class _AiScreenState extends State<AiScreen> {
       appBar: AppBar(
         title: const Text(
           'AI 助教',
-          style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF0041D8)),
+          style: TextStyle(
+            fontWeight: FontWeight.bold,
+            color: Color(0xFF0041D8),
+          ),
         ),
         centerTitle: true,
         actions: <Widget>[
-          IconButton(
-            icon: const Icon(Icons.history),
-            onPressed: _loadHistory,
-          ),
+          IconButton(icon: const Icon(Icons.history), onPressed: _loadHistory),
         ],
       ),
       body: Column(
         children: <Widget>[
+          if (_contextText.isNotEmpty)
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFEAF1FF),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: const Color(0xFF0041D8).withOpacity(0.12),
+                ),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  const Icon(
+                    Icons.auto_awesome,
+                    color: Color(0xFF0041D8),
+                    size: 18,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      widget.contextTitle?.trim().isNotEmpty == true
+                          ? widget.contextTitle!.trim()
+                          : '已附带当前上下文',
+                      style: const TextStyle(
+                        color: Color(0xFF0041D8),
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           Expanded(
             child: _loading
                 ? const Center(child: CircularProgressIndicator())
@@ -294,11 +347,19 @@ class _AiScreenState extends State<AiScreen> {
                       color: Colors.white.withOpacity(0.2),
                       borderRadius: BorderRadius.circular(12),
                     ),
-                    child: const Icon(Icons.image, color: Colors.white, size: 40),
+                    child: const Icon(
+                      Icons.image,
+                      color: Colors.white,
+                      size: 40,
+                    ),
                   ),
-                Text(
+                SimpleMarkdown(
                   text,
-                  style: const TextStyle(color: Colors.white, fontSize: 15, height: 1.5),
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 15,
+                    height: 1.5,
+                  ),
                 ),
               ],
             ),
@@ -314,7 +375,11 @@ class _AiScreenState extends State<AiScreen> {
     );
   }
 
-  Widget _buildAiMessage(String text, {String? insightTitle, String? insightContent}) {
+  Widget _buildAiMessage(
+    String text, {
+    String? insightTitle,
+    String? insightContent,
+  }) {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
@@ -343,9 +408,13 @@ class _AiScreenState extends State<AiScreen> {
                     topLeft: Radius.circular(4),
                   ),
                 ),
-                child: Text(
+                child: SimpleMarkdown(
                   text,
-                  style: const TextStyle(color: Color(0xFF191C1D), fontSize: 15, height: 1.6),
+                  style: const TextStyle(
+                    color: Color(0xFF191C1D),
+                    fontSize: 15,
+                    height: 1.6,
+                  ),
                 ),
               ),
               if (insightTitle != null && insightContent != null) ...<Widget>[
@@ -355,15 +424,20 @@ class _AiScreenState extends State<AiScreen> {
                   decoration: BoxDecoration(
                     color: const Color(0xFFE3F2FD),
                     borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: const Color(0xFF0041D8).withOpacity(0.1)),
+                    border: Border.all(
+                      color: const Color(0xFF0041D8).withOpacity(0.1),
+                    ),
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
                       Row(
                         children: <Widget>[
-                          const Icon(Icons.lightbulb_outline,
-                              color: Color(0xFF0041D8), size: 16),
+                          const Icon(
+                            Icons.lightbulb_outline,
+                            color: Color(0xFF0041D8),
+                            size: 16,
+                          ),
                           const SizedBox(width: 8),
                           Text(
                             insightTitle,
@@ -376,7 +450,7 @@ class _AiScreenState extends State<AiScreen> {
                         ],
                       ),
                       const SizedBox(height: 8),
-                      Text(
+                      SimpleMarkdown(
                         insightContent,
                         style: const TextStyle(
                           color: Color(0xFF434655),

@@ -14,14 +14,8 @@ import '../screens/practice_screen.dart';
 final GoRouter appRouter = GoRouter(
   initialLocation: '/splash',
   routes: [
-    GoRoute(
-      path: '/splash',
-      builder: (context, state) => const SplashScreen(),
-    ),
-    GoRoute(
-      path: '/login',
-      builder: (context, state) => const LoginScreen(),
-    ),
+    GoRoute(path: '/splash', builder: (context, state) => const SplashScreen()),
+    GoRoute(path: '/login', builder: (context, state) => const LoginScreen()),
     GoRoute(
       path: '/register',
       builder: (context, state) => const RegisterScreen(),
@@ -53,17 +47,23 @@ final GoRouter appRouter = GoRouter(
         return MainScaffold(child: child);
       },
       routes: [
-        GoRoute(
-          path: '/home',
-          builder: (context, state) => const HomeScreen(),
-        ),
+        GoRoute(path: '/home', builder: (context, state) => const HomeScreen()),
         GoRoute(
           path: '/banks',
           builder: (context, state) => const BanksScreen(),
         ),
         GoRoute(
           path: '/ai',
-          builder: (context, state) => const AiScreen(),
+          builder: (context, state) {
+            final int? contextBankId = int.tryParse(
+              state.uri.queryParameters['bankId'] ?? '',
+            );
+            return AiScreen(
+              initialContext: state.uri.queryParameters['context'],
+              contextTitle: state.uri.queryParameters['contextTitle'],
+              contextBankId: contextBankId,
+            );
+          },
         ),
         GoRoute(
           path: '/stats',
@@ -77,6 +77,3 @@ final GoRouter appRouter = GoRouter(
     ),
   ],
 );
-
-
-

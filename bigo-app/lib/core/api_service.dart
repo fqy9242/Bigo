@@ -65,7 +65,6 @@ class ApiService {
     return data;
   }
 
-
   Future<Map<String, dynamic>> register({
     required String account,
     required String password,
@@ -91,6 +90,7 @@ class ApiService {
     }
     return data;
   }
+
   Future<Map<String, dynamic>> getHomeStats() {
     return _requestMap(method: 'GET', path: '/user/home/stats');
   }
@@ -130,13 +130,10 @@ class ApiService {
     );
   }
 
-
   Future<void> deleteBank(String bankId) async {
-    await _request(
-      method: 'DELETE',
-      path: '/banks/$bankId',
-    );
+    await _request(method: 'DELETE', path: '/banks/$bankId');
   }
+
   Future<Map<String, dynamic>> getBankDetail(String bankId) {
     return _requestMap(method: 'GET', path: '/banks/$bankId');
   }
@@ -146,10 +143,7 @@ class ApiService {
   }
 
   Future<void> resetPractice(String bankId) async {
-    await _request(
-      method: 'POST',
-      path: '/banks/$bankId/practice/reset',
-    );
+    await _request(method: 'POST', path: '/banks/$bankId/practice/reset');
   }
 
   Future<Map<String, dynamic>> createQuestion({
@@ -164,28 +158,28 @@ class ApiService {
     return _requestMap(
       method: 'POST',
       path: '/banks/$bankId/questions',
-      body: <String, dynamic>{
-        'title': title,
-        'type': type,
-        'options': options,
-        'answer': answer,
-        'chapter': chapter,
-        'analysis': analysis,
-      }..removeWhere((String key, dynamic value) {
-          if (value == null) {
-            return true;
-          }
-          if (value is String && value.trim().isEmpty) {
-            return true;
-          }
-          if (value is List && value.isEmpty) {
-            return true;
-          }
-          return false;
-        }),
+      body:
+          <String, dynamic>{
+            'title': title,
+            'type': type,
+            'options': options,
+            'answer': answer,
+            'chapter': chapter,
+            'analysis': analysis,
+          }..removeWhere((String key, dynamic value) {
+            if (value == null) {
+              return true;
+            }
+            if (value is String && value.trim().isEmpty) {
+              return true;
+            }
+            if (value is List && value.isEmpty) {
+              return true;
+            }
+            return false;
+          }),
     );
   }
-
 
   Future<Map<String, dynamic>> importQuestionsByDocument({
     required String bankId,
@@ -206,11 +200,7 @@ class ApiService {
       request.headers['Authorization'] = 'Bearer ${sessionStore.token}';
     }
     request.files.add(
-      http.MultipartFile.fromBytes(
-        'file',
-        fileBytes,
-        filename: fileName,
-      ),
+      http.MultipartFile.fromBytes('file', fileBytes, filename: fileName),
     );
 
     http.Response response;
@@ -245,6 +235,53 @@ class ApiService {
     }
     throw ApiException('响应数据格式错误');
   }
+
+  Future<Map<String, dynamic>> parseQuestionsWithAI({
+    required String bankId,
+    required List<PlatformUploadFile> questionFiles,
+    List<PlatformUploadFile> answerFiles = const <PlatformUploadFile>[],
+  }) async {
+    if (questionFiles.isEmpty) {
+      throw ApiException('请先选择题目材料');
+    }
+
+    final Uri uri = Uri.parse('$_baseUrl/banks/$bankId/questions/ai-parse');
+    final http.MultipartRequest request = http.MultipartRequest('POST', uri);
+    _attachAuthHeaders(request.headers);
+
+    for (final PlatformUploadFile file in questionFiles) {
+      request.files.add(
+        http.MultipartFile.fromBytes(
+          'questionFiles',
+          file.bytes,
+          filename: file.name,
+        ),
+      );
+    }
+    for (final PlatformUploadFile file in answerFiles) {
+      request.files.add(
+        http.MultipartFile.fromBytes(
+          'answerFiles',
+          file.bytes,
+          filename: file.name,
+        ),
+      );
+    }
+
+    return _sendMultipartMap(request);
+  }
+
+  Future<Map<String, dynamic>> confirmAiImportQuestions({
+    required String bankId,
+    required List<Map<String, dynamic>> questions,
+  }) {
+    return _requestMap(
+      method: 'POST',
+      path: '/banks/$bankId/questions/ai-confirm',
+      body: <String, dynamic>{'questions': questions},
+    );
+  }
+
   Future<Map<String, dynamic>> submitQuestion({
     required String bankId,
     required String questionId,
@@ -265,6 +302,49 @@ class ApiService {
         'duration_seconds': durationSeconds,
       }..removeWhere((String key, dynamic value) => value == null),
     );
+  }
+
+  Future<Map<String, dynamic>> generateQuestionAIExplanation({
+    required String bankId,
+    required String questionId,
+  }) {
+    return _requestMap(
+      method: 'POST',
+      path: '/banks/$bankId/questions/$questionId/ai-explain',
+    );
+  }
+
+  Future<Map<String, dynamic>> getQuestionNote({
+    required String bankId,
+    required String questionId,
+  }) {
+    return _requestMap(
+      method: 'GET',
+      path: '/banks/$bankId/questions/$questionId/note',
+    );
+  }
+
+  Future<Map<String, dynamic>> saveQuestionNote({
+    required String bankId,
+    required String questionId,
+    required String content,
+  }) {
+    return _requestMap(
+      method: 'PUT',
+      path: '/banks/$bankId/questions/$questionId/note',
+      body: <String, dynamic>{'content': content},
+    );
+  }
+
+  Future<List<dynamic>> listQuestionNotes({required String bankId}) async {
+    final dynamic data = await _request(
+      method: 'GET',
+      path: '/banks/$bankId/notes',
+    );
+    if (data is List<dynamic>) {
+      return data;
+    }
+    return <dynamic>[];
   }
 
   Future<Map<String, dynamic>> chat({
@@ -324,14 +404,8 @@ class ApiService {
       'Content-Type': 'application/json',
     };
 
-    final SessionStore sessionStore = SessionStore.instance;
     if (withAuth) {
-      if (sessionStore.userId != null) {
-        headers['X-USER-ID'] = sessionStore.userId.toString();
-      }
-      if (sessionStore.token?.isNotEmpty == true) {
-        headers['Authorization'] = 'Bearer ${sessionStore.token}';
-      }
+      _attachAuthHeaders(headers);
     }
 
     late http.Response response;
@@ -350,6 +424,13 @@ class ApiService {
           break;
         case 'DELETE':
           response = await _client.delete(uri, headers: headers);
+          break;
+        case 'PUT':
+          response = await _client.put(
+            uri,
+            headers: headers,
+            body: jsonEncode(body ?? <String, dynamic>{}),
+          );
           break;
         default:
           throw ApiException('不支持的请求方法: $normalizedMethod');
@@ -375,6 +456,52 @@ class ApiService {
     return decoded['data'];
   }
 
+  Future<Map<String, dynamic>> _sendMultipartMap(
+    http.MultipartRequest request,
+  ) async {
+    late http.Response response;
+    try {
+      final http.StreamedResponse streamed = await request.send();
+      response = await http.Response.fromStream(streamed);
+    } catch (exception) {
+      throw ApiException('网络请求失败: $exception');
+    }
+
+    if (response.body.isEmpty) {
+      throw ApiException('服务端返回空响应');
+    }
+
+    final dynamic decoded = jsonDecode(response.body);
+    if (decoded is! Map<String, dynamic>) {
+      throw ApiException('响应格式错误');
+    }
+
+    final int code = _parseInt(decoded['code']);
+    final String message = (decoded['message'] ?? '请求失败').toString();
+    if (code != 200) {
+      throw ApiException(message);
+    }
+
+    final dynamic data = decoded['data'];
+    if (data is Map<String, dynamic>) {
+      return data;
+    }
+    if (data is Map) {
+      return Map<String, dynamic>.from(data);
+    }
+    throw ApiException('响应数据格式错误');
+  }
+
+  void _attachAuthHeaders(Map<String, String> headers) {
+    final SessionStore sessionStore = SessionStore.instance;
+    if (sessionStore.userId != null) {
+      headers['X-USER-ID'] = sessionStore.userId.toString();
+    }
+    if (sessionStore.token?.isNotEmpty == true) {
+      headers['Authorization'] = 'Bearer ${sessionStore.token}';
+    }
+  }
+
   int _parseInt(dynamic value) {
     if (value is int) {
       return value;
@@ -386,3 +513,9 @@ class ApiService {
   }
 }
 
+class PlatformUploadFile {
+  const PlatformUploadFile({required this.name, required this.bytes});
+
+  final String name;
+  final List<int> bytes;
+}

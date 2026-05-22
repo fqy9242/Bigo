@@ -10,9 +10,8 @@ class MainScaffold extends StatelessWidget {
     final String location = GoRouterState.of(context).uri.path;
     if (location.startsWith('/home')) return 0;
     if (location.startsWith('/banks')) return 1;
-    if (location.startsWith('/ai')) return 2;
-    if (location.startsWith('/stats')) return 3;
-    if (location.startsWith('/profile')) return 4;
+    if (location.startsWith('/stats')) return 2;
+    if (location.startsWith('/profile')) return 3;
     return 0;
   }
 
@@ -25,12 +24,9 @@ class MainScaffold extends StatelessWidget {
         context.go('/banks');
         break;
       case 2:
-        context.go('/ai');
-        break;
-      case 3:
         context.go('/stats');
         break;
-      case 4:
+      case 3:
         context.go('/profile');
         break;
     }
@@ -39,9 +35,17 @@ class MainScaffold extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final currentIndex = _calculateSelectedIndex(context);
-    
+    final String location = GoRouterState.of(context).uri.path;
+
     return Scaffold(
       body: child,
+      floatingActionButton: location.startsWith('/ai')
+          ? null
+          : FloatingActionButton(
+              onPressed: () => context.go('/ai'),
+              backgroundColor: const Color(0xFF0041D8),
+              child: const Icon(Icons.psychology, color: Colors.white),
+            ),
       bottomNavigationBar: Container(
         decoration: BoxDecoration(
           color: Colors.white.withOpacity(0.9),
@@ -76,11 +80,6 @@ class MainScaffold extends StatelessWidget {
                 icon: Icon(Icons.menu_book_outlined),
                 activeIcon: Icon(Icons.menu_book),
                 label: '题库',
-              ),
-              BottomNavigationBarItem(
-                icon: Icon(Icons.psychology_outlined),
-                activeIcon: Icon(Icons.psychology),
-                label: 'AI解析',
               ),
               BottomNavigationBarItem(
                 icon: Icon(Icons.leaderboard_outlined),

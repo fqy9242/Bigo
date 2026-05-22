@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:file_picker/file_picker.dart';
 
 import '../core/api_service.dart';
+import '../widgets/simple_markdown.dart';
 
 class BankDetailScreen extends StatefulWidget {
   const BankDetailScreen({super.key, required this.id});
@@ -61,9 +62,9 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('题库已删除')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('题库已删除')));
       context.pop();
     } catch (exception) {
       if (!mounted) {
@@ -78,7 +79,6 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
       );
     }
   }
-
 
   Future<void> _importQuestionsFromDocument() async {
     try {
@@ -97,18 +97,18 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
         if (!mounted) {
           return;
         }
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('未读取到文件内容，请重新选择文件')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('未读取到文件内容，请重新选择文件')));
         return;
       }
 
-      final Map<String, dynamic> result =
-          await ApiService.instance.importQuestionsByDocument(
-        bankId: widget.id,
-        fileBytes: bytes,
-        fileName: file.name,
-      );
+      final Map<String, dynamic> result = await ApiService.instance
+          .importQuestionsByDocument(
+            bankId: widget.id,
+            fileBytes: bytes,
+            fileName: file.name,
+          );
 
       if (!mounted) {
         return;
@@ -121,9 +121,9 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
           result['failure_reasons'] as List<dynamic>? ?? <dynamic>[];
 
       final String summary = '识别 $detected 题，导入成功 $imported 题，失败 $failed 题';
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(summary)),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(summary)));
 
       if (failed > 0 && reasons.isNotEmpty) {
         await showDialog<void>(
@@ -162,6 +162,393 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
       );
     }
   }
+
+  Future<List<PlatformUploadFile>> _pickAiImportFiles(String title) async {
+    final FilePickerResult? picked = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowMultiple: true,
+      withData: true,
+      dialogTitle: title,
+      allowedExtensions: <String>[
+        'png',
+        'jpg',
+        'jpeg',
+        'webp',
+        'txt',
+        'md',
+        'docx',
+      ],
+    );
+    if (picked == null || picked.files.isEmpty) {
+      return <PlatformUploadFile>[];
+    }
+
+    final List<PlatformUploadFile> files = <PlatformUploadFile>[];
+    for (final PlatformFile file in picked.files) {
+      final List<int> bytes = file.bytes?.toList() ?? <int>[];
+      if (bytes.isEmpty) {
+        continue;
+      }
+      files.add(PlatformUploadFile(name: file.name, bytes: bytes));
+    }
+    return files;
+  }
+
+  Future<void> _importQuestionsWithAI() async {
+    bool loadingDialogShown = false;
+    try {
+      final List<PlatformUploadFile> questionFiles = await _pickAiImportFiles(
+        '选择题目材料',
+      );
+      if (questionFiles.isEmpty) {
+        return;
+      }
+
+      if (!mounted) {
+        return;
+      }
+      final bool? withAnswers = await showDialog<bool>(
+        context: context,
+        builder: (BuildContext context) {
+          return AlertDialog(
+            title: const Text('答案材料'),
+            content: const Text('是否继续选择答案、解析或参考资料？不选择也可以直接解析题目。'),
+            actions: <Widget>[
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(false),
+                child: const Text('跳过'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(context).pop(true),
+                child: const Text('选择答案材料'),
+              ),
+            ],
+          );
+        },
+      );
+
+      final List<PlatformUploadFile> answerFiles = withAnswers == true
+          ? await _pickAiImportFiles('选择答案材料')
+          : <PlatformUploadFile>[];
+
+      if (!mounted) {
+        return;
+      }
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (BuildContext context) {
+          return const AlertDialog(
+            content: Row(
+              children: <Widget>[
+                SizedBox(
+                  width: 22,
+                  height: 22,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+                SizedBox(width: 14),
+                Expanded(child: Text('AI 正在解析，请稍候...')),
+              ],
+            ),
+          );
+        },
+      );
+      loadingDialogShown = true;
+
+      final Map<String, dynamic> parsed = await ApiService.instance
+          .parseQuestionsWithAI(
+            bankId: widget.id,
+            questionFiles: questionFiles,
+            answerFiles: answerFiles,
+          );
+
+      if (!mounted) {
+        return;
+      }
+      Navigator.of(context, rootNavigator: true).pop();
+      loadingDialogShown = false;
+
+      final List<Map<String, dynamic>> questions =
+          (parsed['questions'] as List<dynamic>? ?? <dynamic>[])
+              .whereType<Map>()
+              .map((Map item) => Map<String, dynamic>.from(item))
+              .where((Map<String, dynamic> item) {
+                return (item['title'] ?? '').toString().trim().isNotEmpty;
+              })
+              .toList();
+      final List<String> warnings =
+          (parsed['warnings'] as List<dynamic>? ?? <dynamic>[])
+              .map((dynamic item) => item.toString())
+              .where((String item) => item.trim().isNotEmpty)
+              .toList();
+
+      if (questions.isEmpty) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('AI 未识别到可导入题目')));
+        return;
+      }
+
+      final bool? confirmed = await _showAiImportPreview(
+        questions: questions,
+        warnings: warnings,
+      );
+      if (confirmed != true) {
+        return;
+      }
+
+      final Map<String, dynamic> result = await ApiService.instance
+          .confirmAiImportQuestions(bankId: widget.id, questions: questions);
+      if (!mounted) {
+        return;
+      }
+
+      final int detected = _asInt(result['detected_count']);
+      final int imported = _asInt(result['imported_count']);
+      final int failed = _asInt(result['failed_count']);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('识别 $detected 题，导入成功 $imported 题，失败 $failed 题')),
+      );
+      await _reload();
+    } catch (exception) {
+      if (!mounted) {
+        return;
+      }
+      if (loadingDialogShown) {
+        final NavigatorState navigator = Navigator.of(
+          context,
+          rootNavigator: true,
+        );
+        if (navigator.canPop()) {
+          navigator.pop();
+        }
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            exception.toString().replaceFirst('ApiException: ', ''),
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<bool?> _showAiImportPreview({
+    required List<Map<String, dynamic>> questions,
+    required List<String> warnings,
+  }) {
+    return showDialog<bool>(
+      context: context,
+      builder: (BuildContext context) {
+        return AlertDialog(
+          title: Text('AI 已识别 ${questions.length} 题'),
+          content: SizedBox(
+            width: 520,
+            height: 520,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                if (warnings.isNotEmpty) ...<Widget>[
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFF7ED),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      warnings.take(3).join('\n'),
+                      style: const TextStyle(
+                        color: Color(0xFF9A3412),
+                        fontSize: 12,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                Expanded(
+                  child: ListView.separated(
+                    itemCount: questions.length,
+                    separatorBuilder: (BuildContext context, int index) =>
+                        const Divider(height: 18),
+                    itemBuilder: (BuildContext context, int index) {
+                      final Map<String, dynamic> question = questions[index];
+                      final String title = (question['title'] ?? '')
+                          .toString()
+                          .trim();
+                      final String type = (question['type'] ?? 'single')
+                          .toString()
+                          .trim();
+                      final String answer = (question['answer'] ?? '')
+                          .toString()
+                          .trim();
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            '${index + 1}. $title',
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            '题型：$type${answer.isEmpty ? '' : ' · 答案：$answer'}',
+                            style: const TextStyle(
+                              color: Color(0xFF747687),
+                              fontSize: 12,
+                            ),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('确认导入'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Future<void> _showQuestionNotes() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (BuildContext sheetContext) {
+        return SafeArea(
+          child: SizedBox(
+            height: MediaQuery.of(sheetContext).size.height * 0.75,
+            child: FutureBuilder<List<dynamic>>(
+              future: ApiService.instance.listQuestionNotes(bankId: widget.id),
+              builder:
+                  (
+                    BuildContext context,
+                    AsyncSnapshot<List<dynamic>> snapshot,
+                  ) {
+                    if (snapshot.connectionState == ConnectionState.waiting) {
+                      return const Center(child: CircularProgressIndicator());
+                    }
+                    if (snapshot.hasError) {
+                      return Center(
+                        child: Text(
+                          snapshot.error.toString().replaceFirst(
+                            'ApiException: ',
+                            '',
+                          ),
+                        ),
+                      );
+                    }
+
+                    final List<Map<String, dynamic>> notes =
+                        (snapshot.data ?? <dynamic>[])
+                            .whereType<Map>()
+                            .map((Map item) => Map<String, dynamic>.from(item))
+                            .toList();
+
+                    return Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          const Text(
+                            '我的笔记',
+                            style: TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          if (notes.isEmpty)
+                            const Expanded(child: Center(child: Text('暂无笔记')))
+                          else
+                            Expanded(
+                              child: ListView.separated(
+                                itemCount: notes.length,
+                                separatorBuilder:
+                                    (BuildContext context, int index) =>
+                                        const SizedBox(height: 10),
+                                itemBuilder: (BuildContext context, int index) {
+                                  final Map<String, dynamic> note =
+                                      notes[index];
+                                  final String title =
+                                      (note['questionTitle'] ?? '未命名题目')
+                                          .toString();
+                                  return Container(
+                                    padding: const EdgeInsets.all(14),
+                                    decoration: BoxDecoration(
+                                      color: Colors.white,
+                                      borderRadius: BorderRadius.circular(14),
+                                      border: Border.all(
+                                        color: const Color(0xFFE1E3E4),
+                                      ),
+                                    ),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: <Widget>[
+                                        Text(
+                                          title,
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 6),
+                                        Text(
+                                          [
+                                                (note['chapter'] ?? '未分章')
+                                                    .toString(),
+                                                (note['updatedAt'] ?? '')
+                                                    .toString(),
+                                              ]
+                                              .where(
+                                                (String item) =>
+                                                    item.isNotEmpty,
+                                              )
+                                              .join(' · '),
+                                          style: const TextStyle(
+                                            color: Color(0xFF747687),
+                                            fontSize: 12,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 8),
+                                        SimpleMarkdown(
+                                          (note['content'] ?? '').toString(),
+                                          style: const TextStyle(
+                                            color: Color(0xFF0F172A),
+                                            fontSize: 13,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                },
+                              ),
+                            ),
+                        ],
+                      ),
+                    );
+                  },
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   Future<void> _showCreateQuestionDialog() async {
     final BuildContext parentContext = context;
     final TextEditingController titleController = TextEditingController();
@@ -217,9 +604,7 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
                     const SizedBox(height: 12),
                     TextField(
                       controller: chapterController,
-                      decoration: const InputDecoration(
-                        labelText: '章节（可选）',
-                      ),
+                      decoration: const InputDecoration(labelText: '章节（可选）'),
                     ),
                     if (isChoice) ...<Widget>[
                       const SizedBox(height: 12),
@@ -330,16 +715,21 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
                           List<String>? options;
                           String? submitAnswer;
                           if (type == '单选题' || type == '多选题') {
-                            options = <String>[
-                              optionAController.text.trim(),
-                              optionBController.text.trim(),
-                              optionCController.text.trim(),
-                              optionDController.text.trim(),
-                            ].where((String value) => value.isNotEmpty).toList();
+                            options =
+                                <String>[
+                                      optionAController.text.trim(),
+                                      optionBController.text.trim(),
+                                      optionCController.text.trim(),
+                                      optionDController.text.trim(),
+                                    ]
+                                    .where((String value) => value.isNotEmpty)
+                                    .toList();
 
                             if (options.length < 2) {
                               if (parentContext.mounted) {
-                                ScaffoldMessenger.of(parentContext).showSnackBar(
+                                ScaffoldMessenger.of(
+                                  parentContext,
+                                ).showSnackBar(
                                   SnackBar(content: Text('$type至少需要2个选项')),
                                 );
                               }
@@ -347,40 +737,57 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
                             }
 
                             if (type == '单选题') {
-                              final int answerIndex =
-                                  const <String>['A', 'B', 'C', 'D'].indexOf(singleAnswer);
-                              if (answerIndex < 0 || answerIndex >= options.length) {
+                              final int answerIndex = const <String>[
+                                'A',
+                                'B',
+                                'C',
+                                'D',
+                              ].indexOf(singleAnswer);
+                              if (answerIndex < 0 ||
+                                  answerIndex >= options.length) {
                                 if (parentContext.mounted) {
-                                  ScaffoldMessenger.of(parentContext).showSnackBar(
-                                    const SnackBar(content: Text('正确答案必须落在已填写选项范围内')),
+                                  ScaffoldMessenger.of(
+                                    parentContext,
+                                  ).showSnackBar(
+                                    const SnackBar(
+                                      content: Text('正确答案必须落在已填写选项范围内'),
+                                    ),
                                   );
                                 }
                                 return;
                               }
                               submitAnswer = singleAnswer;
                             } else {
-                              final String rawAnswer = multiAnswerController.text
+                              final String rawAnswer = multiAnswerController
+                                  .text
                                   .trim()
                                   .toUpperCase()
                                   .replaceAll('，', ',');
                               if (rawAnswer.isEmpty) {
                                 if (parentContext.mounted) {
-                                  ScaffoldMessenger.of(parentContext).showSnackBar(
-                                    const SnackBar(content: Text('请填写多选题正确答案，例如 A,C')),
+                                  ScaffoldMessenger.of(
+                                    parentContext,
+                                  ).showSnackBar(
+                                    const SnackBar(
+                                      content: Text('请填写多选题正确答案，例如 A,C'),
+                                    ),
                                   );
                                 }
                                 return;
                               }
-                              final List<String> labels = rawAnswer
-                                  .split(',')
-                                  .map((String item) => item.trim())
-                                  .where((String item) => item.isNotEmpty)
-                                  .toSet()
-                                  .toList()
-                                ..sort();
+                              final List<String> labels =
+                                  rawAnswer
+                                      .split(',')
+                                      .map((String item) => item.trim())
+                                      .where((String item) => item.isNotEmpty)
+                                      .toSet()
+                                      .toList()
+                                    ..sort();
                               if (labels.isEmpty) {
                                 if (parentContext.mounted) {
-                                  ScaffoldMessenger.of(parentContext).showSnackBar(
+                                  ScaffoldMessenger.of(
+                                    parentContext,
+                                  ).showSnackBar(
                                     const SnackBar(content: Text('多选题答案格式错误')),
                                   );
                                 }
@@ -388,11 +795,20 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
                               }
                               final int maxOptionIndex = options.length;
                               for (final String label in labels) {
-                                final int index = const <String>['A', 'B', 'C', 'D'].indexOf(label);
+                                final int index = const <String>[
+                                  'A',
+                                  'B',
+                                  'C',
+                                  'D',
+                                ].indexOf(label);
                                 if (index < 0 || index >= maxOptionIndex) {
                                   if (parentContext.mounted) {
-                                    ScaffoldMessenger.of(parentContext).showSnackBar(
-                                      const SnackBar(content: Text('多选题答案超出已填写选项范围')),
+                                    ScaffoldMessenger.of(
+                                      parentContext,
+                                    ).showSnackBar(
+                                      const SnackBar(
+                                        content: Text('多选题答案超出已填写选项范围'),
+                                      ),
                                     );
                                   }
                                   return;
@@ -407,7 +823,9 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
                             submitAnswer = fillAnswerController.text.trim();
                             if (submitAnswer.isEmpty) {
                               if (parentContext.mounted) {
-                                ScaffoldMessenger.of(parentContext).showSnackBar(
+                                ScaffoldMessenger.of(
+                                  parentContext,
+                                ).showSnackBar(
                                   const SnackBar(content: Text('填空题答案不能为空')),
                                 );
                               }
@@ -438,9 +856,10 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
                               ScaffoldMessenger.of(parentContext).showSnackBar(
                                 SnackBar(
                                   content: Text(
-                                    exception
-                                        .toString()
-                                        .replaceFirst('ApiException: ', ''),
+                                    exception.toString().replaceFirst(
+                                      'ApiException: ',
+                                      '',
+                                    ),
                                   ),
                                 ),
                               );
@@ -501,7 +920,9 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
       return '';
     }
     final String value =
-        (question['chapter'] ?? question['question_chapter'] ?? '').toString().trim();
+        (question['chapter'] ?? question['question_chapter'] ?? '')
+            .toString()
+            .trim();
     return value;
   }
 
@@ -552,7 +973,10 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
                   children: <Widget>[
                     const Text(
                       '选择刷题模式',
-                      style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                      style: TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                     const SizedBox(height: 12),
                     ...const <Map<String, String>>[
@@ -689,202 +1113,235 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
       body: FutureBuilder<Map<String, dynamic>>(
         future: _future,
         builder:
-            (BuildContext context, AsyncSnapshot<Map<String, dynamic>> snapshot) {
-          if (snapshot.connectionState == ConnectionState.waiting) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          if (snapshot.hasError || !snapshot.hasData) {
-            return Center(
-              child: TextButton(
-                onPressed: _reload,
-                child: const Text('加载失败，点击重试'),
-              ),
-            );
-          }
+            (
+              BuildContext context,
+              AsyncSnapshot<Map<String, dynamic>> snapshot,
+            ) {
+              if (snapshot.connectionState == ConnectionState.waiting) {
+                return const Center(child: CircularProgressIndicator());
+              }
+              if (snapshot.hasError || !snapshot.hasData) {
+                return Center(
+                  child: TextButton(
+                    onPressed: _reload,
+                    child: const Text('加载失败，点击重试'),
+                  ),
+                );
+              }
 
-          final Map<String, dynamic> data = snapshot.data!;
-          final List<dynamic> tags = data['tags'] as List<dynamic>? ?? <dynamic>[];
-          final List<dynamic> questions =
-              data['questions'] as List<dynamic>? ?? <dynamic>[];
-          final int progress = _asInt(data['progress']);
-          final int studied = _asInt(data['studied_count']);
-          final int total = _asInt(data['total_count']);
-          final int wrongCount =
-              questions.where((dynamic q) => q['correct'] == false).length;
+              final Map<String, dynamic> data = snapshot.data!;
+              final List<dynamic> tags =
+                  data['tags'] as List<dynamic>? ?? <dynamic>[];
+              final List<dynamic> questions =
+                  data['questions'] as List<dynamic>? ?? <dynamic>[];
+              final int progress = _asInt(data['progress']);
+              final int studied = _asInt(data['studied_count']);
+              final int total = _asInt(data['total_count']);
+              final int wrongCount = questions
+                  .where((dynamic q) => q['correct'] == false)
+                  .length;
 
-          return RefreshIndicator(
-            onRefresh: _reload,
-            child: CustomScrollView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              slivers: <Widget>[
-                SliverAppBar(
-                  expandedHeight: 240.0,
-                  floating: false,
-                  pinned: true,
-                  backgroundColor: const Color(0xFF0041D8),
-                  actions: <Widget>[
-                    IconButton(
-                      onPressed: _showCreateQuestionDialog,
-                      icon: const Icon(Icons.add),
-                    ),
-                    IconButton(
-                      onPressed: _importQuestionsFromDocument,
-                      icon: const Icon(Icons.upload_file_outlined),
-                    ),
-                    IconButton(
-                      onPressed: _reload,
-                      icon: const Icon(Icons.refresh),
-                    ),
-                    IconButton(
-                      onPressed: _deleteBank,
-                      icon: const Icon(Icons.delete_outline),
-                    ),
-                  ],
-                  flexibleSpace: FlexibleSpaceBar(
-                    background: Container(
-                      decoration: const BoxDecoration(
-                        gradient: LinearGradient(
-                          colors: <Color>[Color(0xFF0041D8), Color(0xFF2D5CF7)],
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
+              return RefreshIndicator(
+                onRefresh: _reload,
+                child: CustomScrollView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  slivers: <Widget>[
+                    SliverAppBar(
+                      expandedHeight: 240.0,
+                      floating: false,
+                      pinned: true,
+                      backgroundColor: const Color(0xFF0041D8),
+                      actions: <Widget>[
+                        IconButton(
+                          onPressed: _showCreateQuestionDialog,
+                          icon: const Icon(Icons.add),
                         ),
-                      ),
-                      child: SafeArea(
-                        child: Padding(
-                          padding: const EdgeInsets.all(24.0),
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.end,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: <Widget>[
-                              Wrap(
-                                spacing: 8,
-                                children: tags.take(3).map((dynamic tag) {
-                                  return Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                      vertical: 4,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: Colors.white.withOpacity(0.2),
-                                      borderRadius: BorderRadius.circular(8),
-                                    ),
-                                    child: Text(
-                                      tag.toString(),
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
-                                  );
-                                }).toList(),
-                              ),
-                              const SizedBox(height: 12),
-                              Text(
-                                (data['name'] ?? '').toString(),
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 24,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                              const SizedBox(height: 16),
-                              Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        IconButton(
+                          onPressed: _importQuestionsFromDocument,
+                          icon: const Icon(Icons.upload_file_outlined),
+                        ),
+                        IconButton(
+                          onPressed: _importQuestionsWithAI,
+                          icon: const Icon(Icons.auto_awesome),
+                          tooltip: 'AI 导入',
+                        ),
+                        IconButton(
+                          onPressed: _reload,
+                          icon: const Icon(Icons.refresh),
+                        ),
+                        IconButton(
+                          onPressed: _deleteBank,
+                          icon: const Icon(Icons.delete_outline),
+                        ),
+                      ],
+                      flexibleSpace: FlexibleSpaceBar(
+                        background: Container(
+                          decoration: const BoxDecoration(
+                            gradient: LinearGradient(
+                              colors: <Color>[
+                                Color(0xFF0041D8),
+                                Color(0xFF2D5CF7),
+                              ],
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                            ),
+                          ),
+                          child: SafeArea(
+                            child: Padding(
+                              padding: const EdgeInsets.all(24.0),
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.end,
+                                crossAxisAlignment: CrossAxisAlignment.start,
                                 children: <Widget>[
-                                  Text(
-                                    '已学 $studied / $total 题',
-                                    style: TextStyle(
-                                      color: Colors.white.withOpacity(0.8),
-                                      fontSize: 12,
-                                    ),
+                                  Wrap(
+                                    spacing: 8,
+                                    children: tags.take(3).map((dynamic tag) {
+                                      return Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 8,
+                                          vertical: 4,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: Colors.white.withOpacity(0.2),
+                                          borderRadius: BorderRadius.circular(
+                                            8,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          tag.toString(),
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                      );
+                                    }).toList(),
                                   ),
+                                  const SizedBox(height: 12),
                                   Text(
-                                    '进度 $progress%',
+                                    (data['name'] ?? '').toString(),
                                     style: const TextStyle(
                                       color: Colors.white,
-                                      fontSize: 14,
+                                      fontSize: 24,
                                       fontWeight: FontWeight.bold,
                                     ),
                                   ),
+                                  const SizedBox(height: 16),
+                                  Row(
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
+                                    children: <Widget>[
+                                      Text(
+                                        '已学 $studied / $total 题',
+                                        style: TextStyle(
+                                          color: Colors.white.withOpacity(0.8),
+                                          fontSize: 12,
+                                        ),
+                                      ),
+                                      Text(
+                                        '进度 $progress%',
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 8),
+                                  LinearProgressIndicator(
+                                    value: progress / 100,
+                                    backgroundColor: Colors.white.withOpacity(
+                                      0.2,
+                                    ),
+                                    valueColor:
+                                        const AlwaysStoppedAnimation<Color>(
+                                          Colors.white,
+                                        ),
+                                    borderRadius: BorderRadius.circular(4),
+                                    minHeight: 6,
+                                  ),
                                 ],
                               ),
-                              const SizedBox(height: 8),
-                              LinearProgressIndicator(
-                                value: progress / 100,
-                                backgroundColor: Colors.white.withOpacity(0.2),
-                                valueColor:
-                                    const AlwaysStoppedAnimation<Color>(Colors.white),
-                                borderRadius: BorderRadius.circular(4),
-                                minHeight: 6,
-                              ),
-                            ],
+                            ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-                ),
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.all(20.0),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Row(
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.all(20.0),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: <Widget>[
-                            Expanded(
-                              child: _buildActionCard(
-                                Icons.fact_check,
-                                '错题本',
-                                '待复习 $wrongCount 题',
-                                const Color(0xFFFFF3E0),
-                                const Color(0xFF7D4600),
-                                onTap: () => context.push('/practice/${widget.id}?mode=wrong'),
+                            Row(
+                              children: <Widget>[
+                                Expanded(
+                                  child: _buildActionCard(
+                                    Icons.fact_check,
+                                    '错题本',
+                                    '待复习 $wrongCount 题',
+                                    const Color(0xFFFFF3E0),
+                                    const Color(0xFF7D4600),
+                                    onTap: () => context.push(
+                                      '/practice/${widget.id}?mode=wrong',
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 16),
+                                Expanded(
+                                  child: _buildActionCard(
+                                    Icons.edit_note,
+                                    '我的笔记',
+                                    '查看刷题时记录的全部笔记',
+                                    const Color(0xFFE8F5E9),
+                                    const Color(0xFF006E28),
+                                    onTap: _showQuestionNotes,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 24),
+                            const Text(
+                              '题目列表',
+                              style: TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.bold,
                               ),
                             ),
-                            const SizedBox(width: 16),
-                            Expanded(
-                              child: _buildActionCard(
-                                Icons.edit_note,
-                                '我的笔记',
-                                (data['description'] ?? '暂无描述').toString(),
-                                const Color(0xFFE8F5E9),
-                                const Color(0xFF006E28),
-                              ),
-                            ),
+                            const SizedBox(height: 16),
+                            if (questions.isEmpty)
+                              const Text('暂无题目，点击右上角 + 新增题目')
+                            else
+                              ...questions.map((dynamic question) {
+                                final Map<String, dynamic> item =
+                                    question as Map<String, dynamic>;
+                                return _buildQuestionItem(
+                                  (item['title'] ??
+                                          item['question_title'] ??
+                                          '')
+                                      .toString(),
+                                  (item['type'] ?? item['question_type'] ?? '')
+                                      .toString(),
+                                  chapter:
+                                      (item['chapter'] ??
+                                              item['question_chapter'] ??
+                                              '')
+                                          .toString(),
+                                  isCompleted: item['completed'] == true,
+                                  isCorrect: item['correct'] as bool?,
+                                );
+                              }),
+                            const SizedBox(height: 80),
                           ],
                         ),
-                        const SizedBox(height: 24),
-                        const Text(
-                          '题目列表',
-                          style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                        ),
-                        const SizedBox(height: 16),
-                        if (questions.isEmpty)
-                          const Text('暂无题目，点击右上角 + 新增题目')
-                        else
-                          ...questions.map((dynamic question) {
-                            final Map<String, dynamic> item =
-                                question as Map<String, dynamic>;
-                            return _buildQuestionItem(
-                              (item['title'] ?? item['question_title'] ?? '').toString(),
-                              (item['type'] ?? item['question_type'] ?? '').toString(),
-                              chapter: (item['chapter'] ?? item['question_chapter'] ?? '')
-                                  .toString(),
-                              isCompleted: item['completed'] == true,
-                              isCorrect: item['correct'] as bool?,
-                            );
-                          }),
-                        const SizedBox(height: 80),
-                      ],
+                      ),
                     ),
-                  ),
+                  ],
                 ),
-              ],
-            ),
-          );
-        },
+              );
+            },
       ),
       bottomSheet: Container(
         padding: const EdgeInsets.all(20),
@@ -966,7 +1423,10 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
   }) {
     final Widget card = Container(
       padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(color: bgColor, borderRadius: BorderRadius.circular(20)),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(20),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
@@ -974,7 +1434,11 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
           const SizedBox(height: 12),
           Text(
             title,
-            style: TextStyle(color: textColor, fontWeight: FontWeight.bold, fontSize: 16),
+            style: TextStyle(
+              color: textColor,
+              fontWeight: FontWeight.bold,
+              fontSize: 16,
+            ),
           ),
           Text(
             subtitle,
@@ -1021,8 +1485,8 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
             decoration: BoxDecoration(
               color: isCompleted
                   ? (isCorrect == true
-                      ? const Color(0xFFE8F5E9)
-                      : const Color(0xFFFFEBEE))
+                        ? const Color(0xFFE8F5E9)
+                        : const Color(0xFFFFEBEE))
                   : const Color(0xFFF3F4F5),
               shape: BoxShape.circle,
             ),
@@ -1033,8 +1497,8 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
               size: 16,
               color: isCompleted
                   ? (isCorrect == true
-                      ? const Color(0xFF006E28)
-                      : const Color(0xFFBA1A1A))
+                        ? const Color(0xFF006E28)
+                        : const Color(0xFFBA1A1A))
                   : const Color(0xFF747687),
             ),
           ),
@@ -1045,12 +1509,18 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
               children: <Widget>[
                 Text(
                   title,
-                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 14,
+                  ),
                 ),
                 const SizedBox(height: 4),
                 Text(
                   type,
-                  style: const TextStyle(color: Color(0xFF747687), fontSize: 12),
+                  style: const TextStyle(
+                    color: Color(0xFF747687),
+                    fontSize: 12,
+                  ),
                 ),
                 if (normalizedChapter.isNotEmpty) ...<Widget>[
                   const SizedBox(height: 2),
@@ -1080,4 +1550,3 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
     return int.tryParse(value?.toString() ?? '') ?? 0;
   }
 }
-
