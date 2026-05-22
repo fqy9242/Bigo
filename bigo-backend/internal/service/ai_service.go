@@ -30,9 +30,10 @@ type AiService struct {
 var DefaultAiService *AiService
 
 const (
-	aiImportQuestionFilesPerBatch = 2
+	aiImportQuestionFilesPerBatch = 4
+	aiImportQuestionBatchOverlap  = 1
 	aiImportMaxConcurrentBatches  = 3
-	aiImportMaxTokens             = 8192
+	aiImportMaxTokens             = 12000
 )
 
 type aiImportFilePart struct {
@@ -297,7 +298,7 @@ func (s *AiService) parseQuestionImportBatches(
 
 	allQuestions := make([]dto.AIQuestionDraftVO, 0)
 	warnings := append([]string{}, fileWarnings...)
-	warnings = append(warnings, "上传材料较多，已按页分批调用 AI 解析；请重点核对答案与题目是否对应。")
+	warnings = append(warnings, "上传材料较多，已按上传顺序分批并带相邻页上下文解析；请重点核对跨页题目、选项和答案是否完整。")
 	rawParts := make([]string, 0, len(batches))
 	batchErrors := make([]string, 0)
 
@@ -410,7 +411,7 @@ func buildAIQuestionParseResult(
 	raw string,
 	warnings []string,
 ) *dto.AIQuestionParseResultVO {
-	questions := normalizeAIQuestionDrafts(drafts)
+	questions := normalizeAIQuestionDrafts(mergeAIQuestionDrafts(drafts))
 	if len(questions) == 0 {
 		warnings = append(warnings, "AI 未识别到可导入题目，请检查题目图片是否清晰或补充答案材料")
 	}
@@ -420,6 +421,95 @@ func buildAIQuestionParseResult(
 		RawText:   raw,
 		Warnings:  uniqueStrings(warnings),
 	}
+}
+
+func mergeAIQuestionDrafts(items []dto.AIQuestionDraftVO) []dto.AIQuestionDraftVO {
+	results := make([]dto.AIQuestionDraftVO, 0, len(items))
+	indexByKey := make(map[string]int)
+
+	for _, item := range items {
+		if strings.TrimSpace(item.Title) == "" {
+			continue
+		}
+
+		key := aiQuestionDraftMergeKey(item)
+		if key == "" {
+			results = append(results, item)
+			continue
+		}
+
+		if existingIndex, ok := indexByKey[key]; ok {
+			results[existingIndex] = mergeAIQuestionDraft(results[existingIndex], item)
+			continue
+		}
+
+		indexByKey[key] = len(results)
+		results = append(results, item)
+	}
+	return results
+}
+
+func mergeAIQuestionDraft(existing dto.AIQuestionDraftVO, incoming dto.AIQuestionDraftVO) dto.AIQuestionDraftVO {
+	if len([]rune(strings.TrimSpace(incoming.Title))) > len([]rune(strings.TrimSpace(existing.Title))) {
+		existing.Title = incoming.Title
+	}
+
+	existingType := normalizeQuestionType(existing.Type)
+	incomingType := normalizeQuestionType(incoming.Type)
+	if strings.TrimSpace(existing.Type) == "" || (existingType == "single" && incomingType != "single") {
+		existing.Type = incoming.Type
+	}
+
+	if strings.TrimSpace(existing.Chapter) == "" {
+		existing.Chapter = incoming.Chapter
+	}
+
+	existingOptions := cleanOptionList(existing.Options)
+	incomingOptions := cleanOptionList(incoming.Options)
+	existingOptionText := strings.Join(existingOptions, "")
+	incomingOptionText := strings.Join(incomingOptions, "")
+	if len(incomingOptions) > len(existingOptions) ||
+		(len(incomingOptions) == len(existingOptions) && incomingOptionText != "" && len(incomingOptionText) > len(existingOptionText)) {
+		existing.Options = incoming.Options
+	}
+
+	if shouldPreferIncomingText(existing.Answer, incoming.Answer) {
+		existing.Answer = incoming.Answer
+	}
+	if shouldPreferIncomingText(existing.Analysis, incoming.Analysis) {
+		existing.Analysis = incoming.Analysis
+	}
+	if len(incoming.SubQuestions) > len(existing.SubQuestions) {
+		existing.SubQuestions = incoming.SubQuestions
+	}
+
+	return existing
+}
+
+func shouldPreferIncomingText(existing string, incoming string) bool {
+	existing = strings.TrimSpace(existing)
+	incoming = strings.TrimSpace(incoming)
+	return incoming != "" && (existing == "" || len([]rune(incoming)) > len([]rune(existing)))
+}
+
+func aiQuestionDraftMergeKey(item dto.AIQuestionDraftVO) string {
+	titleKey := normalizeAIQuestionDraftTextKey(item.Title)
+	if titleKey == "" {
+		return ""
+	}
+
+	key := titleKey
+	if len([]rune(titleKey)) < 8 {
+		key += "|" + normalizeAIQuestionDraftTextKey(item.Answer)
+	}
+	return key
+}
+
+func normalizeAIQuestionDraftTextKey(value string) string {
+	value = strings.ToLower(strings.TrimSpace(value))
+	value = regexp.MustCompile(`(?m)^\s*(第?\s*\d+\s*[题、.．)]?|\d+\s*[、.．)])\s*`).ReplaceAllString(value, "")
+	value = regexp.MustCompile(`\s+`).ReplaceAllString(value, "")
+	return value
 }
 
 func buildQuestionImportBatches(
@@ -437,12 +527,21 @@ func buildQuestionImportBatches(
 	}
 
 	batches := make([]aiQuestionImportBatch, 0, (len(questionParts)+aiImportQuestionFilesPerBatch-1)/aiImportQuestionFilesPerBatch)
-	for start := 0; start < len(questionParts); start += aiImportQuestionFilesPerBatch {
+	for start := 0; start < len(questionParts); {
 		end := minInt(start+aiImportQuestionFilesPerBatch, len(questionParts))
 		batches = append(batches, aiQuestionImportBatch{
 			QuestionParts: questionParts[start:end],
 			AnswerParts:   selectAnswerPartsForBatch(answerParts, len(questionParts), start, end),
 		})
+		if end >= len(questionParts) {
+			break
+		}
+
+		nextStart := end - aiImportQuestionBatchOverlap
+		if nextStart <= start {
+			nextStart = end
+		}
+		start = nextStart
 	}
 	return batches
 }
@@ -516,9 +615,11 @@ func buildQuestionImportPrompt() string {
 4. 不要编造题目；无法确认答案时 answer 可留空，并在 warnings 说明。
 5. 合并题目材料与答案材料，尽量补齐 answer 和 analysis。
 6. 不需要抽取章节；章节使用当前题库所属章节。
-7. 如果题目材料与答案材料按页或按图上传，优先按相同序号匹配。
-8. 当前请求可能是大批量上传的一部分，只解析本次提供的材料。
-9. 问答/开放题如果包含多个小问，主问题放 title，小问按顺序放 subQuestions；没有小问时 subQuestions 返回空数组或省略。
+7. 如果题目材料与答案材料按页或按图上传，优先按上传顺序和相同序号匹配；同一批里的图片/文件是连续页面。
+8. 当前请求可能是大批量上传的一部分，并且可能包含相邻批次的重叠页。跨页题目必须合并：题干在上一页、选项或解析在下一页时，只输出一个完整题目。
+9. 选择题的 A/B/C/D 等选项可能跨到下一张图；必须尽量收齐所有选项后再输出，不要把续页选项当成新题。
+10. 如果因为重叠页看到同一道题，只输出信息更完整的一份。
+11. 问答/开放题如果包含多个小问，主问题放 title，小问按顺序放 subQuestions；没有小问时 subQuestions 返回空数组或省略。
 `)
 }
 

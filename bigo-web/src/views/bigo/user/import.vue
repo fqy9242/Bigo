@@ -39,9 +39,9 @@
                 <ElIcon class="panel-icon"><DocumentChecked /></ElIcon>
                 <div>
                   <strong>题目上传</strong>
-                  <p>可上传或粘贴多个图片/文本文件，题目材料也可以包含解析。</p>
+                  <p>可上传或粘贴多页图片/文本文件，系统会按顺序分批并带相邻页上下文解析。</p>
                 </div>
-                <!-- <ElTag size="small" effect="plain">粘贴多图</ElTag> -->
+                <ElTag size="small" effect="plain">{{ questionFileList.length }}/{{ aiUploadLimit }}</ElTag>
               </div>
 
               <ElUpload
@@ -60,7 +60,7 @@
                 <ElIcon class="el-icon--upload"><UploadFilled /></ElIcon>
                 <div class="el-upload__text">拖拽题目文件/图片到此处，或 <em>点击选择</em></div>
                 <template #tip>
-                  <div class="el-upload__tip">推荐 png/jpg/webp 或 txt/md；PDF/Word 会提示转换为图片或文本</div>
+                  <div class="el-upload__tip">推荐 png/jpg/webp 或 txt/md；请按页码顺序上传，跨页选项会结合相邻页识别</div>
                 </template>
               </ElUpload>
             </div>
@@ -77,9 +77,9 @@
                 <ElIcon class="panel-icon"><Key /></ElIcon>
                 <div>
                   <strong>答案上传（可空）</strong>
-                  <p>可上传或粘贴多个答案、解析或参考资料，AI 会尝试与题目材料对齐。</p>
+                  <p>可上传或粘贴多页答案、解析或参考资料，AI 会按上传顺序尝试与题目材料对齐。</p>
                 </div>
-                <!-- <ElTag size="small" effect="plain">粘贴多图</ElTag> -->
+                <ElTag size="small" effect="plain">{{ answerFileList.length }}/{{ aiUploadLimit }}</ElTag>
               </div>
 
               <ElUpload
@@ -336,7 +336,7 @@
   const uploadRef = ref<UploadInstance>()
 
   const aiAccept = '.txt,.md,.png,.jpg,.jpeg,.webp,.pdf,.doc,.docx'
-  const aiUploadLimit = 20
+  const aiUploadLimit = 80
   const aiParsing = ref(false)
   const aiSaving = ref(false)
   const questionUploadRef = ref<UploadInstance>()
@@ -428,7 +428,7 @@
   }
 
   const onFileExceed = () => {
-    ElMessage.warning(`最多一次上传 ${aiUploadLimit} 个文件`)
+    ElMessage.warning(`最多一次上传 ${aiUploadLimit} 个文件，请按页码顺序保留连续页面`)
   }
 
   const setPasteTarget = (target: PasteUploadTarget) => {
@@ -865,8 +865,13 @@
   }
 
   .panel-title :deep(.el-tag) {
+    flex: 0 0 auto;
     margin-left: auto;
     border-color: rgba(37, 99, 235, 0.18);
+  }
+
+  .panel-title > div {
+    min-width: 0;
   }
 
   .panel-title > span {

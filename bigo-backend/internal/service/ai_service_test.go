@@ -14,19 +14,20 @@ func TestBuildQuestionImportBatchesPairsQuestionAndAnswerParts(t *testing.T) {
 
 	batches := buildQuestionImportBatches(questionParts, answerParts)
 
-	if len(batches) != 5 {
-		t.Fatalf("expected 5 batches, got %d", len(batches))
+	if len(batches) != 3 {
+		t.Fatalf("expected 3 batches, got %d", len(batches))
 	}
 
+	expectedStarts := []int{1, 4, 7}
 	for index, batch := range batches {
-		if len(batch.QuestionParts) != 2 {
-			t.Fatalf("batch %d expected 2 question parts, got %d", index+1, len(batch.QuestionParts))
+		if len(batch.QuestionParts) != 4 {
+			t.Fatalf("batch %d expected 4 question parts, got %d", index+1, len(batch.QuestionParts))
 		}
-		if len(batch.AnswerParts) != 2 {
-			t.Fatalf("batch %d expected 2 answer parts, got %d", index+1, len(batch.AnswerParts))
+		if len(batch.AnswerParts) != 4 {
+			t.Fatalf("batch %d expected 4 answer parts, got %d", index+1, len(batch.AnswerParts))
 		}
 
-		first := index*2 + 1
+		first := expectedStarts[index]
 		if batch.QuestionParts[0].Name != makeImportPartName("q", first) {
 			t.Fatalf("batch %d question start mismatch: %s", index+1, batch.QuestionParts[0].Name)
 		}
@@ -37,19 +38,60 @@ func TestBuildQuestionImportBatchesPairsQuestionAndAnswerParts(t *testing.T) {
 }
 
 func TestBuildQuestionImportBatchesUsesProportionalAnswerRanges(t *testing.T) {
-	questionParts := makeNamedImportParts("q", 4)
-	answerParts := makeNamedImportParts("a", 2)
+	questionParts := makeNamedImportParts("q", 8)
+	answerParts := makeNamedImportParts("a", 4)
 
 	batches := buildQuestionImportBatches(questionParts, answerParts)
 
-	if len(batches) != 2 {
-		t.Fatalf("expected 2 batches, got %d", len(batches))
+	if len(batches) != 3 {
+		t.Fatalf("expected 3 batches, got %d", len(batches))
 	}
 	if got := batches[0].AnswerParts[0].Name; got != "a-1" {
 		t.Fatalf("expected first batch answer a-1, got %s", got)
 	}
+	if got := batches[0].AnswerParts[len(batches[0].AnswerParts)-1].Name; got != "a-2" {
+		t.Fatalf("expected first batch answer end a-2, got %s", got)
+	}
 	if got := batches[1].AnswerParts[0].Name; got != "a-2" {
 		t.Fatalf("expected second batch answer a-2, got %s", got)
+	}
+	if got := batches[1].AnswerParts[len(batches[1].AnswerParts)-1].Name; got != "a-3" {
+		t.Fatalf("expected second batch answer end a-3, got %s", got)
+	}
+	if got := batches[2].AnswerParts[0].Name; got != "a-4" {
+		t.Fatalf("expected third batch answer a-4, got %s", got)
+	}
+}
+
+func TestMergeAIQuestionDraftsPrefersCompleteDuplicate(t *testing.T) {
+	drafts := []dto.AIQuestionDraftVO{
+		{
+			Title:   "1. CPU 的作用是什么？",
+			Type:    "single",
+			Options: []string{"运算", "存储"},
+		},
+		{
+			Title:    "CPU 的作用是什么？",
+			Type:     "single",
+			Options:  []string{"运算", "存储", "控制", "显示"},
+			Answer:   "C",
+			Analysis: "CPU 负责控制和运算。",
+		},
+	}
+
+	merged := mergeAIQuestionDrafts(drafts)
+
+	if len(merged) != 1 {
+		t.Fatalf("expected 1 merged draft, got %d", len(merged))
+	}
+	if len(merged[0].Options) != 4 {
+		t.Fatalf("expected richer options to be kept, got %v", merged[0].Options)
+	}
+	if merged[0].Answer != "C" {
+		t.Fatalf("expected answer C, got %s", merged[0].Answer)
+	}
+	if merged[0].Analysis == "" {
+		t.Fatal("expected analysis to be kept")
 	}
 }
 
