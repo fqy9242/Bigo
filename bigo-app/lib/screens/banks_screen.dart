@@ -17,10 +17,52 @@ class _BanksScreenState extends State<BanksScreen> {
   List<dynamic> _banks = <dynamic>[];
   bool _loading = true;
 
+  // 视图模式：mine = 我的题库（平铺）；subjects = 学科目录（学科 > 章节 > 题库）
+  String _viewMode = 'mine';
+  List<dynamic> _subjects = <dynamic>[];
+  bool _subjectsLoading = false;
+  bool _subjectsLoaded = false;
+
   @override
   void initState() {
     super.initState();
     _loadBanks();
+  }
+
+  Future<void> _loadSubjects() async {
+    setState(() {
+      _subjectsLoading = true;
+    });
+    try {
+      final List<dynamic> subjects = await ApiService.instance.getSubjects();
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _subjects = subjects;
+        _subjectsLoaded = true;
+      });
+    } catch (exception) {
+      _showMessage(exception.toString().replaceFirst('ApiException: ', ''));
+    } finally {
+      if (mounted) {
+        setState(() {
+          _subjectsLoading = false;
+        });
+      }
+    }
+  }
+
+  void _switchView(String mode) {
+    if (_viewMode == mode) {
+      return;
+    }
+    setState(() {
+      _viewMode = mode;
+    });
+    if (mode == 'subjects' && !_subjectsLoaded) {
+      _loadSubjects();
+    }
   }
 
   @override
@@ -188,77 +230,85 @@ class _BanksScreenState extends State<BanksScreen> {
         centerTitle: false,
         actions: <Widget>[
           IconButton(
+            icon: const Icon(Icons.add_circle_outline),
+            onPressed: _showCreateDialog,
+            tooltip: '创建题库',
+          ),
+          IconButton(
             icon: const Icon(Icons.refresh),
             onPressed: _loadBanks,
           ),
         ],
       ),
       body: RefreshIndicator(
-        onRefresh: _loadBanks,
+        onRefresh: _viewMode == 'mine' ? _loadBanks : _loadSubjects,
         child: SingleChildScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.all(20.0),
           child: Column(
             children: <Widget>[
-              TextField(
-                controller: _searchController,
-                onChanged: (_) => setState(() {}),
-                decoration: InputDecoration(
-                  hintText: '搜索我的题库...',
-                  prefixIcon: const Icon(Icons.search, color: Color(0xFF747687)),
-                  filled: true,
-                  fillColor: const Color(0xFFF3F4F5),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(16),
-                    borderSide: BorderSide.none,
+              _buildViewToggle(),
+              const SizedBox(height: 16),
+              if (_viewMode == 'mine') ...<Widget>[
+                TextField(
+                  controller: _searchController,
+                  onChanged: (_) => setState(() {}),
+                  decoration: InputDecoration(
+                    hintText: '搜索我的题库...',
+                    prefixIcon: const Icon(
+                      Icons.search,
+                      color: Color(0xFF747687),
+                    ),
+                    filled: true,
+                    fillColor: const Color(0xFFF3F4F5),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      borderSide: BorderSide.none,
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(height: 16),
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: <Widget>[
-                    _buildFilterChip('全部题库', 'all'),
-                    const SizedBox(width: 12),
-                    _buildFilterChip('进行中', 'in_progress'),
-                    const SizedBox(width: 12),
-                    _buildFilterChip('已收藏', 'favorites'),
-                    const SizedBox(width: 12),
-                    _buildFilterChip('待回顾', 'review'),
-                  ],
+                const SizedBox(height: 16),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: <Widget>[
+                      _buildFilterChip('全部题库', 'all'),
+                      const SizedBox(width: 12),
+                      _buildFilterChip('进行中', 'in_progress'),
+                      const SizedBox(width: 12),
+                      _buildFilterChip('已收藏', 'favorite'),
+                      const SizedBox(width: 12),
+                      _buildFilterChip('待回顾', 'review'),
+                    ],
+                  ),
                 ),
-              ),
-              const SizedBox(height: 24),
-              if (_loading)
-                const Padding(
-                  padding: EdgeInsets.only(top: 40),
-                  child: CircularProgressIndicator(),
-                )
-              else if (displayBanks.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.only(top: 40),
-                  child: Text('暂无题库数据'),
-                )
-              else
-                ...displayBanks.map((dynamic bank) {
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 16),
-                    child: GestureDetector(
-                      onTap: () => context.push('/bank_detail/${bank['id']}'),
-                      child: _buildBankCard(bank as Map<String, dynamic>),
-                    ),
-                  );
-                }),
+                const SizedBox(height: 24),
+                if (_loading)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 40),
+                    child: CircularProgressIndicator(),
+                  )
+                else if (displayBanks.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 40),
+                    child: Text('暂无题库数据'),
+                  )
+                else
+                  ...displayBanks.map((dynamic bank) {
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 16),
+                      child: GestureDetector(
+                        onTap: () => context.push('/bank_detail/${bank['id']}'),
+                        child: _buildBankCard(bank as Map<String, dynamic>),
+                      ),
+                    );
+                  }),
+              ] else
+                _buildSubjectsView(),
               const SizedBox(height: 40),
             ],
           ),
         ),
-      ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: _showCreateDialog,
-        backgroundColor: const Color(0xFF0041D8),
-        child: const Icon(Icons.add, color: Colors.white),
       ),
     );
   }
@@ -293,10 +343,154 @@ class _BanksScreenState extends State<BanksScreen> {
     );
   }
 
+  Widget _buildViewToggle() {
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF3F4F5),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Row(
+        children: <Widget>[
+          _buildToggleSegment('我的题库', 'mine'),
+          _buildToggleSegment('学科目录', 'subjects'),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildToggleSegment(String label, String mode) {
+    final bool selected = _viewMode == mode;
+    return Expanded(
+      child: GestureDetector(
+        onTap: () => _switchView(mode),
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: selected ? Colors.white : Colors.transparent,
+            borderRadius: BorderRadius.circular(10),
+            boxShadow: selected
+                ? <BoxShadow>[
+                    BoxShadow(
+                      color: Colors.black.withOpacity(0.06),
+                      blurRadius: 6,
+                    ),
+                  ]
+                : null,
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontWeight: FontWeight.bold,
+              color: selected
+                  ? const Color(0xFF0041D8)
+                  : const Color(0xFF747687),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSubjectsView() {
+    if (_subjectsLoading) {
+      return const Padding(
+        padding: EdgeInsets.only(top: 40),
+        child: CircularProgressIndicator(),
+      );
+    }
+    if (_subjects.isEmpty) {
+      return const Padding(
+        padding: EdgeInsets.only(top: 40),
+        child: Text('暂无学科目录'),
+      );
+    }
+    return Column(
+      children: _subjects.map((dynamic raw) {
+        final Map<String, dynamic> subject = Map<String, dynamic>.from(
+          raw as Map,
+        );
+        final List<dynamic> categories =
+            subject['categories'] as List<dynamic>? ?? <dynamic>[];
+        return Card(
+          margin: const EdgeInsets.only(bottom: 12),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: ExpansionTile(
+            leading: const Icon(
+              Icons.collections_bookmark,
+              color: Color(0xFF0041D8),
+            ),
+            title: Text(
+              (subject['name'] ?? '').toString(),
+              style: const TextStyle(fontWeight: FontWeight.bold),
+            ),
+            subtitle: Text('${categories.length} 个章节'),
+            childrenPadding: const EdgeInsets.only(
+              left: 8,
+              right: 8,
+              bottom: 8,
+            ),
+            children: categories.map((dynamic c) {
+              final Map<String, dynamic> category = Map<String, dynamic>.from(
+                c as Map,
+              );
+              final List<dynamic> banks =
+                  category['banks'] as List<dynamic>? ?? <dynamic>[];
+              return ExpansionTile(
+                leading: const Icon(
+                  Icons.folder_outlined,
+                  color: Color(0xFF747687),
+                ),
+                title: Text((category['name'] ?? '').toString()),
+                subtitle: Text('${banks.length} 个题库'),
+                children: banks.map((dynamic b) {
+                  final Map<String, dynamic> bank = Map<String, dynamic>.from(
+                    b as Map,
+                  );
+                  final int progress = _asInt(bank['progress']);
+                  return ListTile(
+                    leading: const Icon(
+                      Icons.menu_book,
+                      color: Color(0xFF0041D8),
+                    ),
+                    title: Text((bank['name'] ?? '').toString()),
+                    subtitle: Text(
+                      '已学 ${_asInt(bank['studiedCount'])} / ${_asInt(bank['totalCount'])} · $progress%',
+                    ),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => context.push('/bank_detail/${bank['id']}'),
+                  );
+                }).toList(),
+              );
+            }).toList(),
+          ),
+        );
+      }).toList(),
+    );
+  }
+
+  Future<void> _toggleFavorite(Map<String, dynamic> bank) async {
+    final String bankId = (bank['id'] ?? '').toString();
+    if (bankId.isEmpty) {
+      return;
+    }
+    try {
+      final bool newVal = await ApiService.instance.toggleFavorite(bankId);
+      setState(() {
+        bank['favorite'] = newVal;
+      });
+    } catch (exception) {
+      _showMessage(exception.toString().replaceFirst('ApiException: ', ''));
+    }
+  }
+
   Widget _buildBankCard(Map<String, dynamic> bank) {
     final int progress = _asInt(bank['progress']);
-    final int studied = _asInt(bank['studied_count']);
-    final int total = _asInt(bank['total_count']);
+    final int studied = _asInt(bank['studiedCount']);
+    final int total = _asInt(bank['totalCount']);
     final List<dynamic> tags = (bank['tags'] as List<dynamic>? ?? <dynamic>[]);
 
     return Container(
@@ -317,8 +511,28 @@ class _BanksScreenState extends State<BanksScreen> {
               color: Color(0xFFDDE1FF),
               borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
             ),
-            child: const Center(
-              child: Icon(Icons.menu_book, size: 48, color: Color(0xFF0041D8)),
+            child: Stack(
+              children: <Widget>[
+                const Center(
+                  child: Icon(Icons.menu_book, size: 48, color: Color(0xFF0041D8)),
+                ),
+                Positioned(
+                  top: 8,
+                  right: 8,
+                  child: GestureDetector(
+                    onTap: () => _toggleFavorite(bank),
+                    child: Icon(
+                      bank['favorite'] == true
+                          ? Icons.star_rounded
+                          : Icons.star_border_rounded,
+                      color: bank['favorite'] == true
+                          ? const Color(0xFFF9901F)
+                          : const Color(0xFFBABBBD),
+                      size: 28,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
           Padding(

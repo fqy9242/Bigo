@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../core/api_service.dart';
@@ -59,11 +60,14 @@ class _PracticeScreenState extends State<PracticeScreen> {
   String? _correctTextAnswer;
   String _resultMessage = '';
   String _resultAnalysis = '';
+  int? _aiScore;
+  String _aiFeedback = '';
 
   final Map<String, _AiExplainState> _aiExplainCache =
       <String, _AiExplainState>{};
 
   final TextEditingController _blankAnswerController = TextEditingController();
+  final TextEditingController _openAnswerController = TextEditingController();
 
   @override
   void initState() {
@@ -77,6 +81,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
   @override
   void dispose() {
     _blankAnswerController.dispose();
+    _openAnswerController.dispose();
     super.dispose();
   }
 
@@ -258,9 +263,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
   }
 
   String _normalizeChapter(Map<String, dynamic> item) {
-    final String value = (item['chapter'] ?? item['question_chapter'] ?? '')
-        .toString()
-        .trim();
+    final String value = (item['chapter'] ?? '').toString().trim();
     return value.isEmpty ? '未分章' : value;
   }
 
@@ -371,7 +374,10 @@ class _PracticeScreenState extends State<PracticeScreen> {
     _correctTextAnswer = null;
     _resultMessage = '';
     _resultAnalysis = '';
+    _aiScore = null;
+    _aiFeedback = '';
     _blankAnswerController.clear();
+    _openAnswerController.clear();
   }
 
   String _currentQuestionKey() {
@@ -425,8 +431,8 @@ class _PracticeScreenState extends State<PracticeScreen> {
   }
 
   Future<void> _submitResult({
-    bool? correct,
     String? selectedOption,
+    String? userAnswer,
     bool refreshAfterSubmit = true,
   }) async {
     if (_submitting) {
@@ -444,6 +450,12 @@ class _PracticeScreenState extends State<PracticeScreen> {
       return;
     }
 
+    final bool hasOption = (selectedOption ?? '').trim().isNotEmpty;
+    final bool hasUserAnswer = (userAnswer ?? '').trim().isNotEmpty;
+    if (!hasOption && !hasUserAnswer) {
+      return;
+    }
+
     setState(() {
       _submitting = true;
     });
@@ -453,44 +465,57 @@ class _PracticeScreenState extends State<PracticeScreen> {
           .submitQuestion(
             bankId: widget.bankId,
             questionId: questionId,
-            correct: correct,
             selectedOption: selectedOption,
+            userAnswer: userAnswer,
           );
       if (!mounted) {
         return;
       }
 
       final bool isCorrect = result['correct'] == true;
-      final String correctAnswer = (result['correct_answer'] ?? '')
+      final String correctAnswer = (result['correctAnswer'] ?? '')
           .toString()
           .trim();
       final String questionType = _readQuestionType(current);
-      final String analysis = _readQuestionAnalysis(current);
+      final List<String> options = _extractEffectiveOptions(
+        current,
+        questionType,
+      );
+      final bool isChoice = options.isNotEmpty;
+      final String resultAnalysis = (result['analysis'] ?? '').toString().trim();
+      final String analysis = resultAnalysis.isNotEmpty
+          ? resultAnalysis
+          : _readQuestionAnalysis(current);
+      final int? aiScore = result['aiScore'] is num
+          ? (result['aiScore'] as num).toInt()
+          : null;
+      final String aiFeedback = (result['aiFeedback'] ?? '').toString().trim();
 
-      if ((selectedOption ?? '').isNotEmpty) {
-        setState(() {
-          if (_isFillBlankType(questionType)) {
-            _selectedOptions.clear();
-            _correctOptions.clear();
-          } else {
-            _selectedOptions
-              ..clear()
-              ..addAll(_parseOptionLabels(selectedOption!));
-            _correctOptions
-              ..clear()
-              ..addAll(_parseOptionLabels(correctAnswer));
-          }
-          _correctTextAnswer = _isFillBlankType(questionType)
-              ? correctAnswer
-              : null;
-          _answerCorrect = isCorrect;
-          _currentAnswered = true;
-          _resultMessage = isCorrect ? '回答正确' : '回答错误';
-          _resultAnalysis = analysis;
-          current['completed'] = true;
-          current['correct'] = isCorrect;
-        });
-      }
+      setState(() {
+        if (isChoice) {
+          _selectedOptions
+            ..clear()
+            ..addAll(_parseOptionLabels(selectedOption ?? ''));
+          _correctOptions
+            ..clear()
+            ..addAll(_parseOptionLabels(correctAnswer));
+          _correctTextAnswer = null;
+        } else {
+          // 填空 / 开放题：展示参考答案文本
+          _selectedOptions.clear();
+          _correctOptions.clear();
+          _correctTextAnswer = correctAnswer;
+        }
+        _answerCorrect = isCorrect;
+        _currentAnswered = true;
+        _resultMessage = isCorrect ? '回答正确' : '回答错误';
+        _resultAnalysis = analysis;
+        _aiScore = aiScore;
+        _aiFeedback = aiFeedback;
+        current['completed'] = true;
+        current['correct'] = isCorrect;
+      });
+
       if (_autoNextOnCorrect && isCorrect) {
         await Future<void>.delayed(const Duration(milliseconds: 350));
         if (mounted) {
@@ -506,11 +531,9 @@ class _PracticeScreenState extends State<PracticeScreen> {
       if (!mounted) {
         return;
       }
-      if ((selectedOption ?? '').isNotEmpty) {
-        setState(() {
-          _selectedOptions.clear();
-        });
-      }
+      setState(() {
+        _selectedOptions.clear();
+      });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -579,7 +602,21 @@ class _PracticeScreenState extends State<PracticeScreen> {
       ).showSnackBar(const SnackBar(content: Text('请先填写答案')));
       return;
     }
-    await _submitResult(selectedOption: answer, refreshAfterSubmit: false);
+    await _submitResult(userAnswer: answer, refreshAfterSubmit: false);
+  }
+
+  Future<void> _submitOpenAnswer() async {
+    if (_submitting || _currentAnswered) {
+      return;
+    }
+    final String answer = _openAnswerController.text.trim();
+    if (answer.isEmpty) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('请先填写作答内容')));
+      return;
+    }
+    await _submitResult(userAnswer: answer, refreshAfterSubmit: false);
   }
 
   Future<void> _goNextQuestion() async {
@@ -850,19 +887,97 @@ class _PracticeScreenState extends State<PracticeScreen> {
               }
             }
 
+            Future<void> insertImage() async {
+              try {
+                final FilePickerResult? result =
+                    await FilePicker.platform.pickFiles(
+                  type: FileType.image,
+                  withData: true,
+                );
+                if (result == null || result.files.isEmpty) {
+                  return;
+                }
+                final PlatformFile file = result.files.first;
+                final List<int> bytes = file.bytes ?? <int>[];
+                if (bytes.isEmpty) {
+                  return;
+                }
+                setDialogState(() {
+                  saving = true;
+                });
+                final Map<String, dynamic> uploadResult =
+                    await ApiService.instance.uploadImage(
+                  fileBytes: bytes,
+                  fileName: file.name,
+                );
+                final String url = (uploadResult['url'] ?? '').toString();
+                if (url.isEmpty) {
+                  throw ApiException('上传失败，未返回 URL');
+                }
+                final String markdown = '\n![]($url)\n';
+                final TextEditingValue oldValue = controller.value;
+                final int cursorPos = oldValue.selection.baseOffset;
+                final String oldText = oldValue.text;
+                final String newText = cursorPos < 0
+                    ? oldText + markdown
+                    : oldText.substring(0, cursorPos) +
+                        markdown +
+                        oldText.substring(cursorPos);
+                controller.value = TextEditingValue(
+                  text: newText,
+                  selection: TextSelection.collapsed(
+                    offset: cursorPos < 0
+                        ? newText.length
+                        : cursorPos + markdown.length,
+                  ),
+                );
+                setDialogState(() {
+                  saving = false;
+                });
+              } catch (e) {
+                if (mounted) {
+                  ScaffoldMessenger.of(this.context).showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        e.toString().replaceFirst('ApiException: ', ''),
+                      ),
+                    ),
+                  );
+                }
+                setDialogState(() {
+                  saving = false;
+                });
+              }
+            }
+
             return AlertDialog(
               title: const Text('题目笔记'),
               content: SizedBox(
                 width: 420,
-                child: TextField(
-                  controller: controller,
-                  minLines: 8,
-                  maxLines: 14,
-                  enabled: !saving,
-                  decoration: const InputDecoration(
-                    hintText: '记录这道题的思路、易错点或复盘，支持 Markdown',
-                    border: OutlineInputBorder(),
-                  ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Row(
+                      children: <Widget>[
+                        TextButton.icon(
+                          onPressed: saving ? null : insertImage,
+                          icon: const Icon(Icons.image_outlined, size: 18),
+                          label: const Text('插入图片'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: controller,
+                      minLines: 8,
+                      maxLines: 14,
+                      enabled: !saving,
+                      decoration: const InputDecoration(
+                        hintText: '记录这道题的思路、易错点或复盘，支持 Markdown',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  ],
                 ),
               ),
               actions: <Widget>[
@@ -1456,8 +1571,6 @@ class _PracticeScreenState extends State<PracticeScreen> {
     final List<String> options = current == null
         ? <String>[]
         : _extractEffectiveOptions(current, questionType);
-    final bool isChoiceQuestion = options.isNotEmpty;
-    final bool isFillBlank = _isFillBlankType(questionType);
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8F9FA),
@@ -1525,20 +1638,6 @@ class _PracticeScreenState extends State<PracticeScreen> {
                 ),
               ),
             ),
-      bottomNavigationBar:
-          _loading ||
-              _error != null ||
-              !hasQuestions ||
-              allCompleted ||
-              isChoiceQuestion ||
-              isFillBlank
-          ? null
-          : SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-                child: _buildSelfEvalBar(),
-              ),
-            ),
       floatingActionButton: hasQuestions && current != null
           ? FloatingActionButton(
               onPressed: _openAiWithCurrentQuestion,
@@ -1551,8 +1650,8 @@ class _PracticeScreenState extends State<PracticeScreen> {
 
   Widget _buildSummaryCard() {
     final int progress = _asInt(_bankDetail?['progress']);
-    final int studied = _asInt(_bankDetail?['studied_count']);
-    final int total = _asInt(_bankDetail?['total_count']);
+    final int studied = _asInt(_bankDetail?['studiedCount']);
+    final int total = _asInt(_bankDetail?['totalCount']);
 
     return Container(
       width: double.infinity,
@@ -1825,6 +1924,43 @@ class _PracticeScreenState extends State<PracticeScreen> {
               ),
             ),
           ],
+          if (!isChoiceQuestion && !isFillBlank) ...<Widget>[
+            const SizedBox(height: 20),
+            const Text(
+              '请输入你的作答',
+              style: TextStyle(
+                color: Color(0xFF747687),
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _openAnswerController,
+              enabled: !_currentAnswered && !_submitting,
+              minLines: 4,
+              maxLines: 10,
+              decoration: const InputDecoration(
+                hintText: '在此输入你的解答，提交后由 AI 判分',
+                border: OutlineInputBorder(),
+                alignLabelWithHint: true,
+              ),
+            ),
+            const SizedBox(height: 12),
+            if (!_currentAnswered)
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  onPressed: _submitting ? null : _submitOpenAnswer,
+                  child: _submitting
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Text('提交并 AI 判分'),
+                ),
+              ),
+          ],
           if (_currentAnswered) ...<Widget>[
             const SizedBox(height: 14),
             _buildResultPanel(questionType, options),
@@ -1898,10 +2034,21 @@ class _PracticeScreenState extends State<PracticeScreen> {
               fontSize: 16,
             ),
           ),
+          if (_aiScore != null) ...<Widget>[
+            const SizedBox(height: 6),
+            Text(
+              'AI 评分：$_aiScore 分',
+              style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
+          ],
+          if (_aiFeedback.trim().isNotEmpty) ...<Widget>[
+            const SizedBox(height: 6),
+            Text('AI 点评：${_aiFeedback.trim()}'),
+          ],
           if (answerText.isNotEmpty) ...<Widget>[
             const SizedBox(height: 6),
             Text(
-              '正确答案：$answerText',
+              '参考答案：$answerText',
               style: const TextStyle(fontWeight: FontWeight.w600),
             ),
           ],
@@ -1955,7 +2102,8 @@ class _PracticeScreenState extends State<PracticeScreen> {
   }
 
   String _buildCorrectAnswerText(String questionType, List<String> options) {
-    if (_isFillBlankType(questionType)) {
+    // 填空 / 开放题：直接展示后端返回的参考答案文本
+    if ((_correctTextAnswer ?? '').trim().isNotEmpty) {
       return (_correctTextAnswer ?? '').trim();
     }
     if (_correctOptions.isEmpty) {
@@ -2030,49 +2178,6 @@ class _PracticeScreenState extends State<PracticeScreen> {
       labelTextColor: Color(0xFF747687),
       textColor: Color(0xFF212121),
       fontWeight: FontWeight.normal,
-    );
-  }
-
-  Widget _buildSelfEvalBar() {
-    return Row(
-      children: <Widget>[
-        Expanded(
-          child: OutlinedButton(
-            onPressed: _submitting ? null : () => _submitResult(correct: false),
-            style: OutlinedButton.styleFrom(
-              padding: const EdgeInsets.symmetric(vertical: 14),
-              side: const BorderSide(color: Color(0xFFBA1A1A)),
-            ),
-            child: _submitting
-                ? const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Text('答错了', style: TextStyle(color: Color(0xFFBA1A1A))),
-          ),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: ElevatedButton(
-            onPressed: _submitting ? null : () => _submitResult(correct: true),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF006E28),
-              padding: const EdgeInsets.symmetric(vertical: 14),
-            ),
-            child: _submitting
-                ? const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: Colors.white,
-                    ),
-                  )
-                : const Text('答对了'),
-          ),
-        ),
-      ],
     );
   }
 

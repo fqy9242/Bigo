@@ -33,6 +33,7 @@ func (h *BankHandler) RegisterRoutes(r *gin.RouterGroup) {
 		bankGroup.POST("", h.Create)
 		bankGroup.GET("/:bankId", h.Detail)
 		bankGroup.PUT("/:bankId", h.UpdateBank)
+		bankGroup.PUT("/:bankId/favorite", h.ToggleFavorite)
 		bankGroup.GET("/:bankId/practice", h.Practice)
 		bankGroup.POST("/:bankId/practice/reset", h.ResetPractice)
 		bankGroup.GET("/:bankId/notes", h.ListQuestionNotes)
@@ -180,6 +181,18 @@ func (h *BankHandler) UpdateBank(c *gin.Context) {
 		return
 	}
 	response.Success(c, res)
+}
+
+func (h *BankHandler) ToggleFavorite(c *gin.Context) {
+	userID := c.GetInt64("userID")
+	bankID, _ := strconv.ParseInt(c.Param("bankId"), 10, 64)
+
+	newVal, err := h.bankService.ToggleFavorite(userID, bankID)
+	if err != nil {
+		response.Error(c, 500, err.Error())
+		return
+	}
+	response.Success(c, newVal)
 }
 
 func (h *BankHandler) Practice(c *gin.Context) {

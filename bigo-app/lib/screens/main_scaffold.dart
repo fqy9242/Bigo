@@ -1,13 +1,34 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
-class MainScaffold extends StatelessWidget {
+class MainScaffold extends StatefulWidget {
   final Widget child;
 
   const MainScaffold({super.key, required this.child});
 
-  int _calculateSelectedIndex(BuildContext context) {
+  @override
+  State<MainScaffold> createState() => _MainScaffoldState();
+}
+
+class _MainScaffoldState extends State<MainScaffold> {
+  int _currentIndex = 0;
+  bool _isAiPage = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
     final String location = GoRouterState.of(context).uri.path;
+    final int newIndex = _calculateSelectedIndex(location);
+    final bool newIsAi = location.startsWith('/ai');
+    if (newIndex != _currentIndex || newIsAi != _isAiPage) {
+      setState(() {
+        _currentIndex = newIndex;
+        _isAiPage = newIsAi;
+      });
+    }
+  }
+
+  static int _calculateSelectedIndex(String location) {
     if (location.startsWith('/home')) return 0;
     if (location.startsWith('/banks')) return 1;
     if (location.startsWith('/stats')) return 2;
@@ -15,7 +36,7 @@ class MainScaffold extends StatelessWidget {
     return 0;
   }
 
-  void _onItemTapped(int index, BuildContext context) {
+  void _onItemTapped(int index) {
     switch (index) {
       case 0:
         context.go('/home');
@@ -34,12 +55,9 @@ class MainScaffold extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final currentIndex = _calculateSelectedIndex(context);
-    final String location = GoRouterState.of(context).uri.path;
-
     return Scaffold(
-      body: child,
-      floatingActionButton: location.startsWith('/ai')
+      body: widget.child,
+      floatingActionButton: _isAiPage
           ? null
           : FloatingActionButton(
               onPressed: () => context.go('/ai'),
@@ -61,8 +79,8 @@ class MainScaffold extends StatelessWidget {
         child: ClipRRect(
           borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
           child: BottomNavigationBar(
-            currentIndex: currentIndex,
-            onTap: (index) => _onItemTapped(index, context),
+            currentIndex: _currentIndex,
+            onTap: _onItemTapped,
             type: BottomNavigationBarType.fixed,
             backgroundColor: Colors.transparent,
             elevation: 0,

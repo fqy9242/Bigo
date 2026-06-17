@@ -50,7 +50,6 @@ class ApiService {
       body: <String, dynamic>{
         'account': account,
         'password': password,
-        'login_type': 'password',
       },
       withAuth: false,
     );
@@ -68,7 +67,7 @@ class ApiService {
   Future<Map<String, dynamic>> register({
     required String account,
     required String password,
-    required String code,
+    required String nickname,
   }) async {
     final Map<String, dynamic> data = await _requestMap(
       method: 'POST',
@@ -76,7 +75,7 @@ class ApiService {
       body: <String, dynamic>{
         'account': account,
         'password': password,
-        'code': code,
+        'nickname': nickname,
       },
       withAuth: false,
     );
@@ -285,21 +284,24 @@ class ApiService {
   Future<Map<String, dynamic>> submitQuestion({
     required String bankId,
     required String questionId,
-    bool? correct,
     String? selectedOption,
+    String? userAnswer,
     int durationSeconds = 45,
   }) {
+    // 后端按作答文本判分（忽略客户端 correct 标志），选择/判断题用
+    // selectedOption，填空/开放题用 userAnswer，两者皆空会被后端拒绝。
     final String normalizedOption = (selectedOption ?? '').trim();
-    if (correct == null && normalizedOption.isEmpty) {
-      throw ApiException('请提交作答选项或自评结果');
+    final String normalizedAnswer = (userAnswer ?? '').trim();
+    if (normalizedOption.isEmpty && normalizedAnswer.isEmpty) {
+      throw ApiException('请先填写答案');
     }
     return _requestMap(
       method: 'POST',
       path: '/banks/$bankId/questions/$questionId/submit',
       body: <String, dynamic>{
-        'correct': correct,
-        'selected_option': normalizedOption.isEmpty ? null : normalizedOption,
-        'duration_seconds': durationSeconds,
+        'selectedOption': normalizedOption.isEmpty ? null : normalizedOption,
+        'userAnswer': normalizedAnswer.isEmpty ? null : normalizedAnswer,
+        'durationSeconds': durationSeconds,
       }..removeWhere((String key, dynamic value) => value == null),
     );
   }
@@ -349,18 +351,15 @@ class ApiService {
 
   Future<Map<String, dynamic>> chat({
     required String message,
-    String? imageUrl,
-    int? contextBankId,
     int? sessionId,
   }) {
+    // 后端仅接受 {message, sessionId}（camelCase）；sessionId 用于延续会话。
     return _requestMap(
       method: 'POST',
       path: '/ai/chat',
       body: <String, dynamic>{
         'message': message,
-        'image_url': imageUrl,
-        'context_bank_id': contextBankId,
-        'session_id': sessionId,
+        'sessionId': sessionId,
       }..removeWhere((String key, dynamic value) => value == null),
     );
   }
@@ -370,6 +369,103 @@ class ApiService {
       method: 'GET',
       path: '/ai/chat/history?page=$page&limit=$limit',
     );
+  }
+
+  Future<List<dynamic>> getWrongQuestions(String bankId) async {
+    final dynamic data = await _request(
+      method: 'GET',
+      path: '/banks/$bankId/questions?status=wrong',
+    );
+    if (data is Map<String, dynamic>) {
+      // QuestionPageVO { records, current, size, total }
+      final dynamic records = data['records'];
+      if (records is List<dynamic>) {
+        return records;
+      }
+    }
+    if (data is List<dynamic>) {
+      return data;
+    }
+    return <dynamic>[];
+  }
+
+  Future<bool> toggleFavorite(String bankId) async {
+    final dynamic data = await _request(
+      method: 'PUT',
+      path: '/banks/$bankId/favorite',
+    );
+    return data == true;
+  }
+
+  Future<List<dynamic>> getSubjects() async {
+    final dynamic data = await _request(method: 'GET', path: '/banks/subjects');
+    if (data is List<dynamic>) {
+      return data;
+    }
+    return <dynamic>[];
+  }
+
+  Future<Map<String, dynamic>> uploadImage({
+    required List<int> fileBytes,
+    required String fileName,
+  }) async {
+    if (fileBytes.isEmpty) {
+      throw ApiException('图片为空');
+    }
+    final Uri uri = Uri.parse('$_baseUrl/uploads/images');
+    final http.MultipartRequest request = http.MultipartRequest('POST', uri);
+    _attachAuthHeaders(request.headers);
+    request.files.add(
+      http.MultipartFile.fromBytes('file', fileBytes, filename: fileName),
+    );
+    return _sendMultipartMap(request);
+  }
+
+  /// 组卷导出 PDF：成功时返回二进制（非统一 envelope），失败时后端返回 JSON。
+  Future<List<int>> exportPaperPdf({
+    required String bankId,
+    required List<int> questionIds,
+    bool includeAnswerSheet = false,
+  }) async {
+    final Uri uri = Uri.parse(
+      '$_baseUrl/banks/$bankId/questions/export-paper',
+    );
+    final Map<String, String> headers = <String, String>{
+      'Content-Type': 'application/json',
+    };
+    _attachAuthHeaders(headers);
+
+    http.Response response;
+    try {
+      response = await _client.post(
+        uri,
+        headers: headers,
+        body: jsonEncode(<String, dynamic>{
+          'questionIds': questionIds,
+          'includeAnswerSheet': includeAnswerSheet,
+        }),
+      );
+    } catch (exception) {
+      throw ApiException('网络请求失败: $exception');
+    }
+
+    final String contentType = response.headers['content-type'] ?? '';
+    if (contentType.contains('application/json')) {
+      try {
+        final dynamic decoded = jsonDecode(response.body);
+        if (decoded is Map && _parseInt(decoded['code']) != 200) {
+          throw ApiException((decoded['message'] ?? '导出 PDF 失败').toString());
+        }
+      } on ApiException {
+        rethrow;
+      } catch (_) {
+        // 非 JSON，忽略
+      }
+    }
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw ApiException('导出 PDF 失败');
+    }
+    return response.bodyBytes;
   }
 
   Future<Map<String, dynamic>> _requestMap({

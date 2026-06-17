@@ -59,12 +59,12 @@ class _StatsScreenState extends State<StatsScreen> {
 
           final Map<String, dynamic> data = snapshot.data!;
           final List<dynamic> radarChart =
-              data['radar_chart'] as List<dynamic>? ?? <dynamic>[];
+              data['radarChart'] as List<dynamic>? ?? <dynamic>[];
           final List<dynamic> tags =
-              data['analysis_tags'] as List<dynamic>? ?? <dynamic>[];
+              data['analysisTags'] as List<dynamic>? ?? <dynamic>[];
           final Map<String, dynamic>? recommendation =
-              data['ai_recommendation'] as Map<String, dynamic>?;
-          final double accuracyRate = _asDouble(data['accuracy_rate']);
+              data['aiRecommendation'] as Map<String, dynamic>?;
+          final double accuracyRate = _asDouble(data['accuracyRate']);
 
           return RefreshIndicator(
             onRefresh: _reload,
@@ -111,7 +111,7 @@ class _StatsScreenState extends State<StatsScreen> {
                               ),
                               const SizedBox(height: 8),
                               Text(
-                                '${_asInt(data['total_questions'])}',
+                                '${_asInt(data['totalQuestions'])}',
                                 style: const TextStyle(
                                   fontSize: 48,
                                   fontWeight: FontWeight.w900,
@@ -128,7 +128,7 @@ class _StatsScreenState extends State<StatsScreen> {
                                   ),
                                   const SizedBox(width: 4),
                                   Text(
-                                    '比上周增加 ${_asInt(data['weekly_increase_percent'])}%',
+                                    '比上周增加 ${_asInt(data['weeklyIncreasePercent'])}%',
                                     style: TextStyle(
                                       color: const Color(0xFF006E28)
                                           .withOpacity(0.8),
@@ -227,7 +227,7 @@ class _StatsScreenState extends State<StatsScreen> {
                                 textBaseline: TextBaseline.alphabetic,
                                 children: <Widget>[
                                   Text(
-                                    '${_asInt(data['total_hours'])}',
+                                    '${_asInt(data['totalHours'])}',
                                     style: const TextStyle(
                                       fontSize: 28,
                                       fontWeight: FontWeight.bold,
@@ -246,7 +246,7 @@ class _StatsScreenState extends State<StatsScreen> {
                               ),
                               const SizedBox(height: 12),
                               Text(
-                                '专注等级：${(data['focus_level'] ?? '')}',
+                                '专注等级：${(data['focusLevel'] ?? '')}',
                                 style: TextStyle(
                                   fontSize: 10,
                                   color: const Color(0xFF747687).withOpacity(0.8),

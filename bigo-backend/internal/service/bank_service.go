@@ -1123,6 +1123,18 @@ func (s *BankService) DeleteBank(userID int64, bankID int64) error {
 	return repository.DB.Where("id = ? AND owner_user_id = ?", bankID, userID).Delete(&model.QuestionBank{}).Error
 }
 
+func (s *BankService) ToggleFavorite(userID int64, bankID int64) (bool, error) {
+	var bank model.QuestionBank
+	if err := repository.DB.Where("id = ? AND owner_user_id = ?", bankID, userID).First(&bank).Error; err != nil {
+		return false, errors.New("题库不存在或无权限")
+	}
+	newVal := !bank.Favorite
+	if err := repository.DB.Model(&bank).Update("favorite", newVal).Error; err != nil {
+		return false, err
+	}
+	return newVal, nil
+}
+
 func compareAnswer(correctAnswer string, userAnswer string, questionType string) bool {
 	correct := strings.TrimSpace(correctAnswer)
 	answer := strings.TrimSpace(userAnswer)

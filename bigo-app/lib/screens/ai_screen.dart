@@ -28,12 +28,33 @@ class _AiScreenState extends State<AiScreen> {
   bool _sending = false;
   int? _sessionId;
 
+  List<dynamic> _banks = <dynamic>[];
+  int? _selectedBankId;
+  String _selectedBankName = '';
+
   String get _contextText => (widget.initialContext ?? '').trim();
 
   @override
   void initState() {
     super.initState();
     _loadHistory();
+    if (_contextText.isEmpty) {
+      _loadBanks();
+    }
+  }
+
+  Future<void> _loadBanks() async {
+    try {
+      final List<dynamic> banks = await ApiService.instance.getBanks();
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _banks = banks;
+      });
+    } catch (_) {
+      // 题库加载失败不阻塞聊天
+    }
   }
 
   @override
@@ -49,16 +70,37 @@ class _AiScreenState extends State<AiScreen> {
     });
     try {
       final Map<String, dynamic> data = await ApiService.instance.chatHistory();
-      final List<dynamic> list = data['list'] as List<dynamic>? ?? <dynamic>[];
-      final List<Map<String, dynamic>> converted = list
-          .map((dynamic item) => Map<String, dynamic>.from(item as Map))
-          .toList();
+      final List<dynamic> sessions =
+          data['sessions'] as List<dynamic>? ?? <dynamic>[];
+
+      List<Map<String, dynamic>> messages = <Map<String, dynamic>>[];
+      int? latestSessionId;
+      if (sessions.isNotEmpty) {
+        // 取最近一个会话（sessionId 最大）作为当前会话延续
+        final List<Map<String, dynamic>> sessionList =
+            sessions
+                .map((dynamic s) => Map<String, dynamic>.from(s as Map))
+                .toList()
+              ..sort(
+                (Map<String, dynamic> a, Map<String, dynamic> b) =>
+                    _asInt(a['sessionId']).compareTo(_asInt(b['sessionId'])),
+              );
+        final Map<String, dynamic> latest = sessionList.last;
+        final int sid = _asInt(latest['sessionId']);
+        latestSessionId = sid == 0 ? null : sid;
+        final List<dynamic> rawMessages =
+            latest['messages'] as List<dynamic>? ?? <dynamic>[];
+        messages = rawMessages
+            .map((dynamic m) => Map<String, dynamic>.from(m as Map))
+            .toList();
+      }
 
       if (!mounted) {
         return;
       }
       setState(() {
-        _messages = converted;
+        _messages = messages;
+        _sessionId = latestSessionId;
       });
       _scrollToBottom();
     } catch (exception) {
@@ -88,7 +130,7 @@ class _AiScreenState extends State<AiScreen> {
         <String, dynamic>{
           'role': 'user',
           'content': text,
-          'created_at': DateTime.now().toIso8601String(),
+          'createdAt': DateTime.now().toIso8601String(),
         },
       ];
     });
@@ -96,31 +138,34 @@ class _AiScreenState extends State<AiScreen> {
     _scrollToBottom();
 
     try {
-      final String payloadText = _contextText.isEmpty
-          ? text
-          : '[当前上下文]\n$_contextText\n\n[用户问题]\n$text';
+      String payloadText;
+      if (_contextText.isNotEmpty) {
+        payloadText = '[当前上下文]\n$_contextText\n\n[用户问题]\n$text';
+      } else if (_selectedBankName.isNotEmpty) {
+        payloadText = '[题库：$_selectedBankName]\n$text';
+      } else {
+        payloadText = text;
+      }
       final Map<String, dynamic> data = await ApiService.instance.chat(
         message: payloadText,
         sessionId: _sessionId,
-        contextBankId: widget.contextBankId,
       );
       if (!mounted) {
         return;
       }
 
-      _sessionId = _asInt(data['session_id']);
-
-      final Map<String, dynamic>? insight =
-          data['insight'] as Map<String, dynamic>?;
+      final int sid = _asInt(data['sessionId']);
+      if (sid != 0) {
+        _sessionId = sid;
+      }
 
       setState(() {
         _messages = <Map<String, dynamic>>[
           ..._messages,
           <String, dynamic>{
             'role': 'ai',
-            'content': (data['content'] ?? '').toString(),
-            'insight': insight,
-            'created_at': DateTime.now().toIso8601String(),
+            'content': (data['reply'] ?? '').toString(),
+            'createdAt': DateTime.now().toIso8601String(),
           },
         ];
       });
@@ -247,6 +292,8 @@ class _AiScreenState extends State<AiScreen> {
                     },
                   ),
           ),
+          if (_contextText.isEmpty && _banks.isNotEmpty)
+            _buildBankSelector(),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
             decoration: BoxDecoration(
@@ -318,12 +365,59 @@ class _AiScreenState extends State<AiScreen> {
     );
   }
 
+  Widget _buildBankSelector() {
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF3F4F5),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<int?>(
+          isExpanded: true,
+          value: _selectedBankId,
+          hint: const Text('选择题库作为上下文（可选）'),
+          items: <DropdownMenuItem<int?>>[
+            const DropdownMenuItem<int?>(
+              value: null,
+              child: Text('不指定题库'),
+            ),
+            ..._banks.map((dynamic bank) {
+              final Map<String, dynamic> b = bank as Map<String, dynamic>;
+              return DropdownMenuItem<int?>(
+                value: b['id'] as int?,
+                child: Text((b['name'] ?? '').toString()),
+              );
+            }),
+          ],
+          onChanged: (int? value) {
+            setState(() {
+              _selectedBankId = value;
+              _selectedBankName = value == null
+                  ? ''
+                  : (_banks.firstWhere(
+                          (dynamic b) => (b as Map)['id'] == value,
+                          orElse: () => <String, dynamic>{},
+                        )['name'] ??
+                        '')
+                      .toString();
+            });
+          },
+        ),
+      ),
+    );
+  }
+
   Widget _buildUserMessage(String text, {bool hasImage = false}) {
     return Row(
       mainAxisAlignment: MainAxisAlignment.end,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        Flexible(
+        ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: MediaQuery.of(context).size.width * 0.72,
+          ),
           child: Container(
             padding: const EdgeInsets.all(16),
             decoration: const BoxDecoration(
@@ -331,12 +425,12 @@ class _AiScreenState extends State<AiScreen> {
               borderRadius: BorderRadius.only(
                 topLeft: Radius.circular(20),
                 bottomLeft: Radius.circular(20),
-                bottomRight: Radius.circular(20),
-                topRight: Radius.circular(4),
+                bottomRight: Radius.circular(4),
+                topRight: Radius.circular(20),
               ),
             ),
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.end,
               children: <Widget>[
                 if (hasImage)
                   Container(

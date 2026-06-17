@@ -1,6 +1,10 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:open_filex/open_filex.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../core/api_service.dart';
 import '../widgets/simple_markdown.dart';
@@ -114,11 +118,11 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
         return;
       }
 
-      final int detected = _asInt(result['detected_count']);
-      final int imported = _asInt(result['imported_count']);
-      final int failed = _asInt(result['failed_count']);
+      final int detected = _asInt(result['detectedCount']);
+      final int imported = _asInt(result['importedCount']);
+      final int failed = _asInt(result['failedCount']);
       final List<dynamic> reasons =
-          result['failure_reasons'] as List<dynamic>? ?? <dynamic>[];
+          result['failureReasons'] as List<dynamic>? ?? <dynamic>[];
 
       final String summary = '识别 $detected 题，导入成功 $imported 题，失败 $failed 题';
       ScaffoldMessenger.of(
@@ -303,9 +307,9 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
         return;
       }
 
-      final int detected = _asInt(result['detected_count']);
-      final int imported = _asInt(result['imported_count']);
-      final int failed = _asInt(result['failed_count']);
+      final int detected = _asInt(result['detectedCount']);
+      final int imported = _asInt(result['importedCount']);
+      final int failed = _asInt(result['failedCount']);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('识别 $detected 题，导入成功 $imported 题，失败 $failed 题')),
       );
@@ -331,6 +335,273 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
         ),
       );
     }
+  }
+
+  Future<void> _exportPdf() async {
+    final Map<String, dynamic> detail =
+        await ApiService.instance.getBankDetail(widget.id);
+    final List<dynamic> questions =
+        detail['questions'] as List<dynamic>? ?? <dynamic>[];
+    if (questions.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('题库暂无可导出的题目')),
+      );
+      return;
+    }
+
+    bool includeAnswers = true;
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) {
+        return StatefulBuilder(
+          builder: (BuildContext context, StateSetter setDialogState) {
+            return AlertDialog(
+              title: const Text('导出试卷 PDF'),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Text('共 ${questions.length} 道题，确认导出？'),
+                  const SizedBox(height: 12),
+                  CheckboxListTile(
+                    value: includeAnswers,
+                    onChanged: (bool? v) {
+                      setDialogState(() {
+                        includeAnswers = v ?? true;
+                      });
+                    },
+                    title: const Text('包含答案与解析'),
+                    controlAffinity: ListTileControlAffinity.leading,
+                    contentPadding: EdgeInsets.zero,
+                  ),
+                ],
+              ),
+              actions: <Widget>[
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(false),
+                  child: const Text('取消'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.of(ctx).pop(true),
+                  child: const Text('导出'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+    if (confirmed != true || !mounted) {
+      return;
+    }
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('正在生成 PDF，请稍候...')),
+    );
+
+    try {
+      final List<int> ids = questions
+          .map<int>((dynamic q) => _asInt((q as Map<String, dynamic>)['id']))
+          .where((int id) => id > 0)
+          .toList();
+      final List<int> pdfBytes = await ApiService.instance.exportPaperPdf(
+        bankId: widget.id,
+        questionIds: ids,
+        includeAnswerSheet: includeAnswers,
+      );
+
+      final Directory dir = await getTemporaryDirectory();
+      final String name = (detail['name'] ?? '试卷').toString();
+      final String safeName = name.replaceAll(RegExp(r'[^\w一-龥]'), '_');
+      final String filePath = '${dir.path}/$safeName.pdf';
+      final File file = File(filePath);
+      await file.writeAsBytes(pdfBytes, flush: true);
+
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('PDF 已保存：$filePath')),
+      );
+      await OpenFilex.open(filePath);
+    } catch (exception) {
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '导出失败：${exception.toString().replaceFirst('ApiException: ', '')}',
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _showWrongQuestions() async {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (BuildContext ctx) {
+        return DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.7,
+          maxChildSize: 0.9,
+          minChildSize: 0.3,
+          builder: (BuildContext context, ScrollController scrollController) {
+            return FutureBuilder<List<dynamic>>(
+              future: ApiService.instance.getWrongQuestions(widget.id),
+              builder: (
+                BuildContext context,
+                AsyncSnapshot<List<dynamic>> snapshot,
+              ) {
+                if (snapshot.connectionState == ConnectionState.waiting) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                if (snapshot.hasError) {
+                  return Center(
+                    child: Text(
+                      '加载失败：${snapshot.error.toString().replaceFirst('ApiException: ', '')}',
+                    ),
+                  );
+                }
+                final List<dynamic> wrongQuestions = snapshot.data ?? <dynamic>[];
+                if (wrongQuestions.isEmpty) {
+                  return const Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Icon(Icons.check_circle_outline,
+                            size: 48, color: Color(0xFF006E28)),
+                        SizedBox(height: 12),
+                        Text('暂无错题，继续加油！',
+                            style: TextStyle(fontSize: 16)),
+                      ],
+                    ),
+                  );
+                }
+                return Column(
+                  children: <Widget>[
+                    Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Row(
+                        children: <Widget>[
+                          const Icon(Icons.error_outline,
+                              color: Color(0xFFBA1A1A)),
+                          const SizedBox(width: 8),
+                          Text(
+                            '错题本（${wrongQuestions.length} 题）',
+                            style: const TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          const Spacer(),
+                          TextButton(
+                            onPressed: () => Navigator.of(ctx).pop(),
+                            child: const Text('关闭'),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Divider(height: 1),
+                    Expanded(
+                      child: ListView.separated(
+                        controller: scrollController,
+                        padding: const EdgeInsets.all(16),
+                        itemCount: wrongQuestions.length,
+                        separatorBuilder: (_, __) =>
+                            const SizedBox(height: 8),
+                        itemBuilder: (BuildContext context, int index) {
+                          final Map<String, dynamic> q =
+                              Map<String, dynamic>.from(
+                                  wrongQuestions[index] as Map);
+                          final String title =
+                              (q['title'] ?? '').toString();
+                          final String type =
+                              (q['type'] ?? '').toString();
+                          final String chapter =
+                              (q['chapter'] ?? '').toString();
+                          return Card(
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: ListTile(
+                              leading: CircleAvatar(
+                                backgroundColor:
+                                    const Color(0xFFFFEBEE),
+                                child: Text(
+                                  '${index + 1}',
+                                  style: const TextStyle(
+                                    color: Color(0xFFBA1A1A),
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
+                              title: Text(
+                                title.isEmpty ? '（无标题）' : title,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              subtitle: Row(
+                                children: <Widget>[
+                                  if (type.isNotEmpty)
+                                    Container(
+                                      padding:
+                                          const EdgeInsets.symmetric(
+                                        horizontal: 6,
+                                        vertical: 2,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFE3F2FD),
+                                        borderRadius:
+                                            BorderRadius.circular(4),
+                                      ),
+                                      child: Text(
+                                        type,
+                                        style: const TextStyle(
+                                          fontSize: 11,
+                                          color: Color(0xFF0041D8),
+                                        ),
+                                      ),
+                                    ),
+                                  if (chapter.isNotEmpty) ...<Widget>[
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      chapter,
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        color: Color(0xFF747687),
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                              trailing: const Icon(
+                                Icons.arrow_forward_ios,
+                                size: 16,
+                              ),
+                              onTap: () {
+                                Navigator.of(ctx).pop();
+                                context.push(
+                                  '/practice/${widget.id}?mode=wrong',
+                                );
+                              },
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                );
+              },
+            );
+          },
+        );
+      },
+    );
   }
 
   Future<bool?> _showAiImportPreview({
@@ -905,25 +1176,14 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
     if (question is! Map) {
       return '';
     }
-    const List<String> keys = <String>['type', 'question_type'];
-    for (final String key in keys) {
-      final String value = (question[key] ?? '').toString().trim();
-      if (value.isNotEmpty) {
-        return value;
-      }
-    }
-    return '';
+    return (question['type'] ?? '').toString().trim();
   }
 
   String _readQuestionChapterFromDynamic(dynamic question) {
     if (question is! Map) {
       return '';
     }
-    final String value =
-        (question['chapter'] ?? question['question_chapter'] ?? '')
-            .toString()
-            .trim();
-    return value;
+    return (question['chapter'] ?? '').toString().trim();
   }
 
   List<String> _extractTypeOptions(List<dynamic> questions) {
@@ -1135,8 +1395,8 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
               final List<dynamic> questions =
                   data['questions'] as List<dynamic>? ?? <dynamic>[];
               final int progress = _asInt(data['progress']);
-              final int studied = _asInt(data['studied_count']);
-              final int total = _asInt(data['total_count']);
+              final int studied = _asInt(data['studiedCount']);
+              final int total = _asInt(data['totalCount']);
               final int wrongCount = questions
                   .where((dynamic q) => q['correct'] == false)
                   .length;
@@ -1164,6 +1424,16 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
                           onPressed: _importQuestionsWithAI,
                           icon: const Icon(Icons.auto_awesome),
                           tooltip: 'AI 导入',
+                        ),
+                        IconButton(
+                          onPressed: _exportPdf,
+                          icon: const Icon(Icons.picture_as_pdf_outlined),
+                          tooltip: '导出试卷 PDF',
+                        ),
+                        IconButton(
+                          onPressed: _showWrongQuestions,
+                          icon: const Icon(Icons.error_outline),
+                          tooltip: '错题本',
                         ),
                         IconButton(
                           onPressed: _reload,
@@ -1318,17 +1588,9 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
                                 final Map<String, dynamic> item =
                                     question as Map<String, dynamic>;
                                 return _buildQuestionItem(
-                                  (item['title'] ??
-                                          item['question_title'] ??
-                                          '')
-                                      .toString(),
-                                  (item['type'] ?? item['question_type'] ?? '')
-                                      .toString(),
-                                  chapter:
-                                      (item['chapter'] ??
-                                              item['question_chapter'] ??
-                                              '')
-                                          .toString(),
+                                  (item['title'] ?? '').toString(),
+                                  (item['type'] ?? '').toString(),
+                                  chapter: (item['chapter'] ?? '').toString(),
                                   isCompleted: item['completed'] == true,
                                   isCorrect: item['correct'] as bool?,
                                 );

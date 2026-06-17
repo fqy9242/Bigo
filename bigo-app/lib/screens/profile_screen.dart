@@ -104,21 +104,27 @@ class _ProfileScreenState extends State<ProfileScreen> {
                               ),
                               child: ClipRRect(
                                 borderRadius: BorderRadius.circular(24),
-                                child: Image.network(
-                                  (profile['avatar_url'] ?? '').toString(),
-                                  fit: BoxFit.cover,
-                                  errorBuilder: (
-                                    BuildContext context,
-                                    Object error,
-                                    StackTrace? stackTrace,
-                                  ) {
-                                    return const Icon(
-                                      Icons.person,
-                                      color: Colors.white,
-                                      size: 40,
-                                    );
-                                  },
-                                ),
+                                child: _hasValidAvatar(profile)
+                                    ? Image.network(
+                                        profile['avatarUrl'].toString(),
+                                        fit: BoxFit.cover,
+                                        errorBuilder: (
+                                          BuildContext context,
+                                          Object error,
+                                          StackTrace? stackTrace,
+                                        ) {
+                                          return const Icon(
+                                            Icons.person,
+                                            color: Colors.white,
+                                            size: 40,
+                                          );
+                                        },
+                                      )
+                                    : const Icon(
+                                        Icons.person,
+                                        color: Colors.white,
+                                        size: 40,
+                                      ),
                               ),
                             ),
                             const SizedBox(width: 20),
@@ -164,7 +170,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                   ),
                                   const SizedBox(height: 4),
                                   Text(
-                                    '坚持学习的第 ${_asInt(profile['study_days'])} 天',
+                                    '坚持学习的第 ${_asInt(profile['studyDays'])} 天',
                                     style: TextStyle(
                                       color: Colors.white.withOpacity(0.8),
                                       fontSize: 14,
@@ -238,7 +244,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                               ),
                               const SizedBox(height: 4),
                               Text(
-                                '${_asInt(profile['total_questions'])}',
+                                '${_asInt(profile['totalQuestions'])}',
                                 style: const TextStyle(
                                   color: Color(0xFF0041D8),
                                   fontSize: 28,
@@ -255,7 +261,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                   ),
                                   const SizedBox(width: 4),
                                   Text(
-                                    '比上周提升 ${_asInt(profile['weekly_growth'])}%',
+                                    '比上周提升 ${_asInt(profile['weeklyGrowth'])}%',
                                     style: TextStyle(
                                       color: const Color(0xFF006E28)
                                           .withOpacity(0.8),
@@ -299,7 +305,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                 textBaseline: TextBaseline.alphabetic,
                                 children: <Widget>[
                                   Text(
-                                    _asDouble(profile['accuracy_rate'])
+                                    _asDouble(profile['accuracyRate'])
                                         .toStringAsFixed(1),
                                     style: const TextStyle(
                                       color: Color(0xFF0041D8),
@@ -550,6 +556,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
         ),
       ),
     );
+  }
+
+  bool _hasValidAvatar(Map<String, dynamic> profile) {
+    final String url = (profile['avatarUrl'] ?? '').toString().trim();
+    return url.isNotEmpty && (url.startsWith('http://') || url.startsWith('https://'));
   }
 
   int _asInt(dynamic value) {

@@ -247,32 +247,47 @@
 
 <style scoped>
   .login-page {
+    /* 所有强调色统一跟随系统主题色，不再硬编码蓝色 */
+    --accent: var(--el-color-primary);
+    --accent-soft: color-mix(in srgb, var(--accent) 10%, var(--default-box-color));
+    --accent-border: color-mix(in srgb, var(--accent) 22%, var(--default-box-color));
+    --surface: var(--default-box-color);
+    --line: var(--default-border);
+    --text-strong: var(--art-gray-900);
+    --text-muted: var(--art-gray-600);
+
     position: relative;
     min-height: 100vh;
-    padding: 64px 28px 28px;
+    /* 左右留白放在 shell 宽度上，page 不设横向 padding，
+       否则绝对定位、width:100% 的 AuthTopBar 会被顶出右侧并被裁掉 */
+    padding: 64px 0 28px;
     overflow-x: hidden;
-    color: #111827;
+    color: var(--text-strong);
     background:
-      linear-gradient(180deg, rgba(239, 246, 255, 0.72) 0%, rgba(246, 248, 251, 0) 42%),
-      #f6f8fb;
+      radial-gradient(
+        1200px 620px at 14% -10%,
+        color-mix(in srgb, var(--accent) 16%, transparent) 0%,
+        transparent 58%
+      ),
+      var(--default-bg-color);
   }
 
   .login-shell {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(360px, 430px);
-    gap: 18px;
+    grid-template-columns: minmax(0, 1fr) minmax(360px, 420px);
+    gap: 20px;
     align-items: stretch;
-    width: min(1120px, 100%);
+    width: min(1120px, calc(100% - 56px));
     min-height: min(660px, calc(100vh - 92px));
     margin: 0 auto;
   }
 
   .login-context,
   .login-panel {
-    background: #fff;
-    border: 1px solid #e5e7eb;
-    border-radius: 8px;
-    box-shadow: 0 14px 34px rgba(15, 23, 42, 0.06);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    box-shadow: 0 18px 44px color-mix(in srgb, var(--accent) 10%, transparent);
   }
 
   .login-context {
@@ -280,7 +295,7 @@
     flex-direction: column;
     justify-content: space-between;
     min-width: 0;
-    padding: 28px;
+    padding: 32px;
     overflow: hidden;
   }
 
@@ -294,28 +309,27 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 44px;
-    height: 44px;
+    width: 46px;
+    height: 46px;
     font-size: 22px;
-    color: #1d4ed8;
-    background: #eff6ff;
-    border: 1px solid #dbeafe;
-    border-radius: 8px;
+    color: var(--accent);
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-border);
+    border-radius: 12px;
   }
 
   .brand-name {
     font-size: 18px;
-    font-weight: 800;
+    font-weight: 700;
     line-height: 1.2;
-    color: #111827;
+    color: var(--text-strong);
   }
 
   .brand-meta {
     margin-top: 4px;
     font-size: 12px;
-    font-weight: 700;
-    color: #64748b;
-    letter-spacing: 0;
+    font-weight: 600;
+    color: var(--text-muted);
   }
 
   .context-copy {
@@ -328,22 +342,21 @@
     display: inline-flex;
     align-items: center;
     height: 28px;
-    padding: 0 10px;
+    padding: 0 12px;
     font-size: 12px;
-    font-weight: 700;
-    color: #1d4ed8;
-    background: #eff6ff;
-    border: 1px solid #dbeafe;
+    font-weight: 600;
+    color: var(--accent);
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-border);
     border-radius: 999px;
   }
 
   .context-copy h1 {
-    margin: 16px 0 10px;
-    font-size: clamp(32px, 4vw, 48px);
-    font-weight: 850;
-    line-height: 1.12;
-    letter-spacing: 0;
-    color: #0f172a;
+    margin: 16px 0 12px;
+    font-size: clamp(30px, 3.6vw, 44px);
+    font-weight: 700;
+    line-height: 1.15;
+    color: var(--text-strong);
   }
 
   .context-copy p {
@@ -351,7 +364,7 @@
     margin: 0;
     font-size: 15px;
     line-height: 1.8;
-    color: #64748b;
+    color: var(--text-muted);
   }
 
   .workflow-panel {
@@ -367,48 +380,41 @@
     align-items: center;
     min-width: 0;
     min-height: 82px;
-    padding: 14px;
-    background: #f9fafb;
-    border: 1px solid #edf0f3;
-    border-radius: 8px;
+    padding: 16px;
+    background: var(--art-gray-100);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    transition:
+      border-color 0.2s ease,
+      transform 0.2s ease,
+      box-shadow 0.2s ease;
   }
 
+  .workflow-card:hover {
+    border-color: var(--accent-border);
+    box-shadow: 0 10px 24px color-mix(in srgb, var(--accent) 12%, transparent);
+    transform: translateY(-2px);
+  }
+
+  /* 统一为主题色调，去掉原先蓝/绿/紫/橙的拼色 */
   .workflow-icon {
     flex: 0 0 auto;
-    width: 34px;
-    height: 34px;
+    width: 36px;
+    height: 36px;
     font-size: 18px;
-    color: #2563eb;
-    background: #eff6ff;
-    border: 1px solid #dbeafe;
-    border-radius: 8px;
-  }
-
-  .workflow-card:nth-child(2) .workflow-icon {
-    color: #0f766e;
-    background: #ecfdf5;
-    border-color: #ccfbf1;
-  }
-
-  .workflow-card:nth-child(3) .workflow-icon {
-    color: #7c3aed;
-    background: #f5f3ff;
-    border-color: #ede9fe;
-  }
-
-  .workflow-card:nth-child(4) .workflow-icon {
-    color: #b45309;
-    background: #fffbeb;
-    border-color: #fde68a;
+    color: var(--accent);
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-border);
+    border-radius: 10px;
   }
 
   .workflow-card strong {
     display: block;
     overflow: hidden;
     font-size: 14px;
-    font-weight: 800;
+    font-weight: 600;
     line-height: 1.25;
-    color: #111827;
+    color: var(--text-strong);
     text-overflow: ellipsis;
     white-space: nowrap;
   }
@@ -419,7 +425,7 @@
     overflow: hidden;
     font-size: 12px;
     line-height: 1.45;
-    color: #64748b;
+    color: var(--text-muted);
     text-overflow: ellipsis;
     white-space: nowrap;
   }
@@ -428,9 +434,9 @@
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 10px;
-    padding-top: 18px;
-    margin-top: 18px;
-    border-top: 1px solid #eef2f7;
+    padding-top: 20px;
+    margin-top: 20px;
+    border-top: 1px solid var(--line);
   }
 
   .system-stat {
@@ -440,17 +446,17 @@
   .system-stat span {
     display: block;
     font-size: 12px;
-    color: #64748b;
+    color: var(--text-muted);
   }
 
   .system-stat strong {
     display: block;
-    margin-top: 7px;
+    margin-top: 8px;
     overflow: hidden;
     font-size: 20px;
-    font-weight: 850;
+    font-weight: 700;
     line-height: 1.1;
-    color: #111827;
+    color: var(--text-strong);
     text-overflow: ellipsis;
     white-space: nowrap;
   }
@@ -460,7 +466,7 @@
     flex-direction: column;
     justify-content: center;
     min-width: 0;
-    padding: 34px;
+    padding: 36px;
   }
 
   .panel-heading {
@@ -473,38 +479,65 @@
 
   .panel-heading h2 {
     margin: 14px 0 0;
-    font-size: 30px;
-    font-weight: 850;
+    font-size: 28px;
+    font-weight: 700;
     line-height: 1.2;
-    letter-spacing: 0;
-    color: #111827;
+    color: var(--text-strong);
   }
 
   .panel-subtitle {
     margin: 10px 0 0;
     font-size: 14px;
     line-height: 1.7;
-    color: #64748b;
+    color: var(--text-muted);
   }
 
+  /* 用户端 / 管理端切换：自定义分段胶囊控件，替代默认的方框单选按钮 */
   .portal-tabs {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px;
     width: 100%;
-    margin-top: 22px;
+    padding: 4px;
+    margin-top: 24px;
+    background: var(--art-gray-200);
+    border-radius: 12px;
   }
 
   .portal-tabs :deep(.el-radio-button) {
-    flex: 1;
+    width: 100%;
   }
 
   .portal-tabs :deep(.el-radio-button__inner) {
+    display: flex;
+    align-items: center;
+    justify-content: center;
     width: 100%;
     height: 40px;
+    margin: 0 !important;
     padding: 0 12px;
-    font-weight: 700;
-    line-height: 38px;
-    text-align: center;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1;
+    color: var(--text-muted);
+    background: transparent;
+    border: none;
+    border-radius: 9px !important;
+    box-shadow: none !important;
+    transition:
+      color 0.2s ease,
+      background-color 0.2s ease,
+      box-shadow 0.2s ease;
+  }
+
+  .portal-tabs :deep(.el-radio-button__inner:hover) {
+    color: var(--text-strong);
+  }
+
+  .portal-tabs :deep(.el-radio-button__original-radio:checked + .el-radio-button__inner) {
+    color: var(--text-strong);
+    background: var(--surface);
+    box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 16%, transparent) !important;
   }
 
   .admin-note {
@@ -512,15 +545,15 @@
     gap: 8px;
     align-items: center;
     min-height: 40px;
-    padding: 9px 12px;
+    padding: 10px 12px;
     margin-top: 12px;
     font-size: 13px;
-    font-weight: 600;
+    font-weight: 500;
     line-height: 1.45;
-    color: #92400e;
-    background: #fffbeb;
-    border: 1px solid #fde68a;
-    border-radius: 8px;
+    color: var(--el-color-warning);
+    background: color-mix(in srgb, var(--el-color-warning) 12%, var(--surface));
+    border: 1px solid color-mix(in srgb, var(--el-color-warning) 26%, var(--surface));
+    border-radius: 12px;
   }
 
   .admin-note .el-icon {
@@ -528,29 +561,60 @@
   }
 
   .login-form {
-    margin-top: 18px;
+    margin-top: 22px;
   }
 
   .login-form :deep(.el-form-item) {
-    margin-bottom: 18px;
+    margin-bottom: 16px;
   }
 
+  /* 填充式输入框：默认柔和底色，聚焦时收起底色、描出主题色边框 */
   .login-input :deep(.el-input__wrapper) {
-    min-height: 44px;
-    border-radius: 8px;
-    box-shadow: 0 0 0 1px #e5e7eb inset;
+    min-height: 48px;
+    padding: 0 14px;
+    background: var(--art-gray-100);
+    border-radius: 12px;
+    box-shadow: 0 0 0 1px transparent inset;
+    transition:
+      box-shadow 0.2s ease,
+      background-color 0.2s ease;
+  }
+
+  .login-input :deep(.el-input__wrapper:hover) {
+    background: var(--art-gray-200);
+    box-shadow: 0 0 0 1px var(--accent-border) inset;
   }
 
   .login-input :deep(.el-input__wrapper.is-focus) {
-    box-shadow: 0 0 0 1px var(--el-color-primary) inset;
+    background: var(--surface);
+    box-shadow: 0 0 0 1px var(--accent) inset;
+  }
+
+  .login-input :deep(.el-input__prefix),
+  .login-input :deep(.el-input__suffix) {
+    color: var(--text-muted);
   }
 
   .login-submit {
     width: 100%;
-    height: 44px;
-    margin-top: 4px;
-    font-weight: 800;
-    border-radius: 8px;
+    height: 48px;
+    margin-top: 8px;
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: 1px;
+    border-radius: 12px;
+    box-shadow: 0 10px 24px color-mix(in srgb, var(--accent) 26%, transparent);
+    transition:
+      box-shadow 0.2s ease,
+      transform 0.1s ease;
+  }
+
+  .login-submit:hover {
+    box-shadow: 0 12px 28px color-mix(in srgb, var(--accent) 34%, transparent);
+  }
+
+  .login-submit:active {
+    transform: translateY(1px);
   }
 
   .register-row {
@@ -558,57 +622,37 @@
     gap: 6px;
     align-items: center;
     justify-content: center;
-    margin-top: 18px;
+    margin-top: 20px;
     font-size: 14px;
-    color: #64748b;
+    color: var(--text-muted);
   }
 
   .register-link {
-    font-weight: 800;
-    color: var(--el-color-primary);
+    font-weight: 600;
+    color: var(--accent);
   }
 
-  .dark .login-page {
-    color: var(--art-gray-900);
-    background:
-      linear-gradient(180deg, rgba(37, 99, 235, 0.12) 0%, rgba(7, 7, 7, 0) 44%),
-      var(--default-box-color);
-  }
-
+  /* 暗色模式下灰阶变量自动适配，仅需弱化阴影 */
   .dark .login-context,
   .dark .login-panel {
-    background: var(--default-box-color);
-    border-color: var(--art-border-color);
     box-shadow: none;
-  }
-
-  .dark .workflow-card {
-    background: var(--art-gray-100);
-    border-color: var(--art-border-color);
-  }
-
-  .dark .context-copy h1,
-  .dark .panel-heading h2,
-  .dark .brand-name,
-  .dark .workflow-card strong,
-  .dark .system-stat strong {
-    color: var(--art-gray-900);
   }
 
   @media (max-width: 980px) {
     .login-page {
-      padding: 74px 18px 22px;
+      padding: 74px 0 22px;
     }
 
     .login-shell {
       grid-template-columns: 1fr;
+      width: min(1120px, calc(100% - 36px));
       min-height: 0;
     }
 
     .login-context {
       order: 2;
       gap: 22px;
-      padding: 22px;
+      padding: 24px;
     }
 
     .context-copy {
@@ -616,18 +660,22 @@
     }
 
     .context-copy h1 {
-      font-size: 32px;
+      font-size: 30px;
     }
 
     .login-panel {
       order: 1;
-      padding: 26px 22px;
+      padding: 28px 24px;
     }
   }
 
   @media (max-width: 640px) {
     .login-page {
-      padding: 68px 12px 16px;
+      padding: 68px 0 16px;
+    }
+
+    .login-shell {
+      width: min(1120px, calc(100% - 24px));
     }
 
     .workflow-panel,
@@ -644,7 +692,7 @@
     }
 
     .panel-heading h2 {
-      font-size: 26px;
+      font-size: 24px;
     }
 
     .register-row {
@@ -652,4 +700,3 @@
     }
   }
 </style>
-

@@ -67,7 +67,9 @@ class _HomeScreenState extends State<HomeScreen> {
           }
 
           final Map<String, dynamic> data = snapshot.data!;
-          final dynamic recentBankRaw = data['recent_bank'] ?? data['recentBank'];
+          // DEBUG: 临时显示 API 原始返回，确认数据来源
+          debugPrint('[HOME_STATS] raw=$data');
+          final dynamic recentBankRaw = data['recentBank'];
           final Map<String, dynamic>? recentBank = recentBankRaw is Map
               ? Map<String, dynamic>.from(recentBankRaw)
               : null;
@@ -111,7 +113,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           textBaseline: TextBaseline.alphabetic,
                           children: <Widget>[
                             Text(
-                              _formatDouble(data['defeat_rate']),
+                              _formatDouble(data['defeatRate']),
                               style: const TextStyle(
                                 fontSize: 48,
                                 fontWeight: FontWeight.w900,
@@ -153,7 +155,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                     children: <TextSpan>[
                                       TextSpan(
                                         text:
-                                            '${_asInt(data['questions_today'])} ',
+                                            '${_asInt(data['questionsToday'])} ',
                                       ),
                                       const TextSpan(
                                         text: '道',
@@ -187,7 +189,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                     children: <TextSpan>[
                                       TextSpan(
                                         text:
-                                            '${_formatDouble(data['study_hours_today'])} ',
+                                            '${_formatDouble(data['studyHoursToday'])} ',
                                       ),
                                       const TextSpan(
                                         text: 'h',
@@ -285,7 +287,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               ),
                             ),
                             Text(
-                              '已学 ${_asInt(recentBank?['correct_count'])} / ${_asInt(recentBank?['total_count'])}',
+                              '已学 ${_asInt(recentBank?['correctCount'])} / ${_asInt(recentBank?['totalCount'])}',
                               style: const TextStyle(
                                 color: Colors.white,
                                 fontSize: 12,

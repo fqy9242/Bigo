@@ -13,25 +13,23 @@ class RegisterScreen extends StatefulWidget {
 class _RegisterScreenState extends State<RegisterScreen> {
   final TextEditingController _accountController = TextEditingController();
   final TextEditingController _passwordController = TextEditingController();
-  final TextEditingController _codeController = TextEditingController(
-    text: '666666',
-  );
+  final TextEditingController _nicknameController = TextEditingController();
   bool _loading = false;
 
   @override
   void dispose() {
     _accountController.dispose();
     _passwordController.dispose();
-    _codeController.dispose();
+    _nicknameController.dispose();
     super.dispose();
   }
 
   Future<void> _register() async {
     final String account = _accountController.text.trim();
     final String password = _passwordController.text.trim();
-    final String code = _codeController.text.trim();
-    if (account.isEmpty || password.isEmpty || code.isEmpty) {
-      _showMessage('账号、密码、验证码不能为空');
+    final String nickname = _nicknameController.text.trim();
+    if (account.isEmpty || password.isEmpty || nickname.isEmpty) {
+      _showMessage('账号、密码、昵称不能为空');
       return;
     }
 
@@ -42,7 +40,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
       await ApiService.instance.register(
         account: account,
         password: password,
-        code: code,
+        nickname: nickname,
       );
       if (!mounted) {
         return;
@@ -93,8 +91,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
             ),
             const SizedBox(height: 12),
             TextField(
-              controller: _codeController,
-              decoration: const InputDecoration(labelText: '验证码'),
+              controller: _nicknameController,
+              decoration: const InputDecoration(labelText: '昵称'),
             ),
             const SizedBox(height: 24),
             SizedBox(
