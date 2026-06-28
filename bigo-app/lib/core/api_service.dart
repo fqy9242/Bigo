@@ -29,6 +29,9 @@ class ApiService {
     if (envUrl.isNotEmpty) {
       return envUrl;
     }
+    if (kReleaseMode) {
+      return 'http://8.138.92.137:18080/api/v1';
+    }
     if (kIsWeb) {
       return 'http://127.0.0.1:8080/api/v1';
     }
@@ -47,16 +50,13 @@ class ApiService {
     final Map<String, dynamic> data = await _requestMap(
       method: 'POST',
       path: '/auth/login',
-      body: <String, dynamic>{
-        'account': account,
-        'password': password,
-      },
+      body: <String, dynamic>{'account': account, 'password': password},
       withAuth: false,
     );
 
     final dynamic user = data['user'];
     if (user is Map<String, dynamic>) {
-      SessionStore.instance.updateSession(
+      await SessionStore.instance.updateSession(
         token: (data['token'] ?? '').toString(),
         userId: _parseInt(user['id']),
       );
@@ -82,7 +82,7 @@ class ApiService {
 
     final dynamic user = data['user'];
     if (user is Map<String, dynamic>) {
-      SessionStore.instance.updateSession(
+      await SessionStore.instance.updateSession(
         token: (data['token'] ?? '').toString(),
         userId: _parseInt(user['id']),
       );
@@ -96,6 +96,20 @@ class ApiService {
 
   Future<Map<String, dynamic>> getProfile() {
     return _requestMap(method: 'GET', path: '/user/profile');
+  }
+
+  Future<Map<String, dynamic>> updateProfile({
+    String? name,
+    String? avatarUrl,
+  }) {
+    final Map<String, dynamic> body = <String, dynamic>{};
+    if (name != null) {
+      body['name'] = name;
+    }
+    if (avatarUrl != null) {
+      body['avatarUrl'] = avatarUrl;
+    }
+    return _requestMap(method: 'PUT', path: '/user/profile', body: body);
   }
 
   Future<Map<String, dynamic>> getStatsAnalysis() {
@@ -117,6 +131,7 @@ class ApiService {
     required String name,
     required String description,
     required List<String> tags,
+    bool isPublic = false,
   }) {
     return _requestMap(
       method: 'POST',
@@ -125,6 +140,7 @@ class ApiService {
         'name': name,
         'description': description,
         'tags': tags,
+        'isPublic': isPublic,
       },
     );
   }
@@ -349,18 +365,13 @@ class ApiService {
     return <dynamic>[];
   }
 
-  Future<Map<String, dynamic>> chat({
-    required String message,
-    int? sessionId,
-  }) {
+  Future<Map<String, dynamic>> chat({required String message, int? sessionId}) {
     // 后端仅接受 {message, sessionId}（camelCase）；sessionId 用于延续会话。
     return _requestMap(
       method: 'POST',
       path: '/ai/chat',
-      body: <String, dynamic>{
-        'message': message,
-        'sessionId': sessionId,
-      }..removeWhere((String key, dynamic value) => value == null),
+      body: <String, dynamic>{'message': message, 'sessionId': sessionId}
+        ..removeWhere((String key, dynamic value) => value == null),
     );
   }
 
@@ -426,10 +437,9 @@ class ApiService {
     required String bankId,
     required List<int> questionIds,
     bool includeAnswerSheet = false,
+    bool includeInlineAnswers = false,
   }) async {
-    final Uri uri = Uri.parse(
-      '$_baseUrl/banks/$bankId/questions/export-paper',
-    );
+    final Uri uri = Uri.parse('$_baseUrl/banks/$bankId/questions/export-paper');
     final Map<String, String> headers = <String, String>{
       'Content-Type': 'application/json',
     };
@@ -443,6 +453,7 @@ class ApiService {
         body: jsonEncode(<String, dynamic>{
           'questionIds': questionIds,
           'includeAnswerSheet': includeAnswerSheet,
+          'includeInlineAnswers': includeInlineAnswers,
         }),
       );
     } catch (exception) {

@@ -4,7 +4,9 @@ import 'package:go_router/go_router.dart';
 import '../core/api_service.dart';
 
 class BanksScreen extends StatefulWidget {
-  const BanksScreen({super.key});
+  const BanksScreen({super.key, this.initialFilter = 'all'});
+
+  final String initialFilter;
 
   @override
   State<BanksScreen> createState() => _BanksScreenState();
@@ -13,7 +15,7 @@ class BanksScreen extends StatefulWidget {
 class _BanksScreenState extends State<BanksScreen> {
   final TextEditingController _searchController = TextEditingController();
 
-  String _filter = 'all';
+  late String _filter;
   List<dynamic> _banks = <dynamic>[];
   bool _loading = true;
 
@@ -26,6 +28,21 @@ class _BanksScreenState extends State<BanksScreen> {
   @override
   void initState() {
     super.initState();
+    _filter = _normalizeFilter(widget.initialFilter);
+    _loadBanks();
+  }
+
+  @override
+  void didUpdateWidget(covariant BanksScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final String nextFilter = _normalizeFilter(widget.initialFilter);
+    if (nextFilter == _filter) {
+      return;
+    }
+    setState(() {
+      _filter = nextFilter;
+      _viewMode = 'mine';
+    });
     _loadBanks();
   }
 
@@ -54,6 +71,10 @@ class _BanksScreenState extends State<BanksScreen> {
   }
 
   void _switchView(String mode) {
+    if (_filter == 'public' && mode == 'subjects') {
+      _showMessage('公开题库暂不按个人学科目录展示');
+      return;
+    }
     if (_viewMode == mode) {
       return;
     }
@@ -76,7 +97,9 @@ class _BanksScreenState extends State<BanksScreen> {
       _loading = true;
     });
     try {
-      final List<dynamic> banks = await ApiService.instance.getBanks(filter: _filter);
+      final List<dynamic> banks = await ApiService.instance.getBanks(
+        filter: _filter,
+      );
       if (!mounted) {
         return;
       }
@@ -99,6 +122,7 @@ class _BanksScreenState extends State<BanksScreen> {
     final TextEditingController nameController = TextEditingController();
     final TextEditingController descriptionController = TextEditingController();
     final TextEditingController tagsController = TextEditingController();
+    bool isPublic = false;
 
     final bool? created = await showDialog<bool>(
       context: parentContext,
@@ -124,9 +148,19 @@ class _BanksScreenState extends State<BanksScreen> {
                     const SizedBox(height: 12),
                     TextField(
                       controller: tagsController,
-                      decoration: const InputDecoration(
-                        labelText: '标签（逗号分隔）',
-                      ),
+                      decoration: const InputDecoration(labelText: '标签（逗号分隔）'),
+                    ),
+                    const SizedBox(height: 8),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('公开题库'),
+                      subtitle: const Text('所有登录用户都可以练习这个题库'),
+                      value: isPublic,
+                      onChanged: (bool value) {
+                        setDialogState(() {
+                          isPublic = value;
+                        });
+                      },
                     ),
                   ],
                 ),
@@ -162,6 +196,7 @@ class _BanksScreenState extends State<BanksScreen> {
                                   .map((String e) => e.trim())
                                   .where((String e) => e.isNotEmpty)
                                   .toList(),
+                              isPublic: isPublic,
                             );
                             shouldCloseDialog = true;
                             if (dialogContext.mounted) {
@@ -170,7 +205,10 @@ class _BanksScreenState extends State<BanksScreen> {
                           } catch (exception) {
                             if (parentContext.mounted) {
                               _showMessage(
-                                exception.toString().replaceFirst('ApiException: ', ''),
+                                exception.toString().replaceFirst(
+                                  'ApiException: ',
+                                  '',
+                                ),
                               );
                             }
                           } finally {
@@ -209,9 +247,9 @@ class _BanksScreenState extends State<BanksScreen> {
     if (!mounted) {
       return;
     }
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message)),
-    );
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
   }
 
   @override
@@ -226,7 +264,10 @@ class _BanksScreenState extends State<BanksScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('我的题库', style: TextStyle(fontWeight: FontWeight.bold)),
+        title: Text(
+          _filter == 'public' ? '公开题库' : '我的题库',
+          style: const TextStyle(fontWeight: FontWeight.bold),
+        ),
         centerTitle: false,
         actions: <Widget>[
           IconButton(
@@ -234,10 +275,7 @@ class _BanksScreenState extends State<BanksScreen> {
             onPressed: _showCreateDialog,
             tooltip: '创建题库',
           ),
-          IconButton(
-            icon: const Icon(Icons.refresh),
-            onPressed: _loadBanks,
-          ),
+          IconButton(icon: const Icon(Icons.refresh), onPressed: _loadBanks),
         ],
       ),
       body: RefreshIndicator(
@@ -254,7 +292,7 @@ class _BanksScreenState extends State<BanksScreen> {
                   controller: _searchController,
                   onChanged: (_) => setState(() {}),
                   decoration: InputDecoration(
-                    hintText: '搜索我的题库...',
+                    hintText: _filter == 'public' ? '搜索公开题库...' : '搜索我的题库...',
                     prefixIcon: const Icon(
                       Icons.search,
                       color: Color(0xFF747687),
@@ -273,6 +311,8 @@ class _BanksScreenState extends State<BanksScreen> {
                   child: Row(
                     children: <Widget>[
                       _buildFilterChip('全部题库', 'all'),
+                      const SizedBox(width: 12),
+                      _buildFilterChip('公开题库', 'public'),
                       const SizedBox(width: 12),
                       _buildFilterChip('进行中', 'in_progress'),
                       const SizedBox(width: 12),
@@ -322,6 +362,7 @@ class _BanksScreenState extends State<BanksScreen> {
         }
         setState(() {
           _filter = filter;
+          _viewMode = 'mine';
         });
         _loadBanks();
       },
@@ -341,6 +382,19 @@ class _BanksScreenState extends State<BanksScreen> {
         ),
       ),
     );
+  }
+
+  String _normalizeFilter(String value) {
+    switch (value) {
+      case 'favorite':
+      case 'in_progress':
+      case 'review':
+      case 'public':
+      case 'all':
+        return value;
+      default:
+        return 'all';
+    }
   }
 
   Widget _buildViewToggle() {
@@ -514,24 +568,29 @@ class _BanksScreenState extends State<BanksScreen> {
             child: Stack(
               children: <Widget>[
                 const Center(
-                  child: Icon(Icons.menu_book, size: 48, color: Color(0xFF0041D8)),
-                ),
-                Positioned(
-                  top: 8,
-                  right: 8,
-                  child: GestureDetector(
-                    onTap: () => _toggleFavorite(bank),
-                    child: Icon(
-                      bank['favorite'] == true
-                          ? Icons.star_rounded
-                          : Icons.star_border_rounded,
-                      color: bank['favorite'] == true
-                          ? const Color(0xFFF9901F)
-                          : const Color(0xFFBABBBD),
-                      size: 28,
-                    ),
+                  child: Icon(
+                    Icons.menu_book,
+                    size: 48,
+                    color: Color(0xFF0041D8),
                   ),
                 ),
+                if (bank['isOwner'] != false)
+                  Positioned(
+                    top: 8,
+                    right: 8,
+                    child: GestureDetector(
+                      onTap: () => _toggleFavorite(bank),
+                      child: Icon(
+                        bank['favorite'] == true
+                            ? Icons.star_rounded
+                            : Icons.star_border_rounded,
+                        color: bank['favorite'] == true
+                            ? const Color(0xFFF9901F)
+                            : const Color(0xFFBABBBD),
+                        size: 28,
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),
@@ -542,6 +601,27 @@ class _BanksScreenState extends State<BanksScreen> {
               children: <Widget>[
                 Row(
                   children: <Widget>[
+                    if (bank['isPublic'] == true) ...<Widget>[
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFE9F8EE),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: const Text(
+                          '公开',
+                          style: TextStyle(
+                            fontSize: 10,
+                            color: Color(0xFF0A7A35),
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                    ],
                     if (tags.isNotEmpty)
                       Container(
                         padding: const EdgeInsets.symmetric(
@@ -564,20 +644,28 @@ class _BanksScreenState extends State<BanksScreen> {
                     const Spacer(),
                     Text(
                       '已学 $studied / $total',
-                      style:
-                          const TextStyle(fontSize: 12, color: Color(0xFF747687)),
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: Color(0xFF747687),
+                      ),
                     ),
                   ],
                 ),
                 const SizedBox(height: 12),
                 Text(
                   (bank['name'] ?? '').toString(),
-                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
                 const SizedBox(height: 4),
                 Text(
                   (bank['description'] ?? '').toString(),
-                  style: const TextStyle(fontSize: 14, color: Color(0xFF434655)),
+                  style: const TextStyle(
+                    fontSize: 14,
+                    color: Color(0xFF434655),
+                  ),
                 ),
                 const SizedBox(height: 20),
                 Row(
@@ -603,7 +691,11 @@ class _BanksScreenState extends State<BanksScreen> {
                             color: Color(0xFF0041D8),
                           ),
                         ),
-                        Icon(Icons.arrow_forward, size: 16, color: Color(0xFF0041D8)),
+                        Icon(
+                          Icons.arrow_forward,
+                          size: 16,
+                          color: Color(0xFF0041D8),
+                        ),
                       ],
                     ),
                   ],
@@ -612,7 +704,9 @@ class _BanksScreenState extends State<BanksScreen> {
                 LinearProgressIndicator(
                   value: progress / 100,
                   backgroundColor: const Color(0xFFE1E3E4),
-                  valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFF0041D8)),
+                  valueColor: const AlwaysStoppedAnimation<Color>(
+                    Color(0xFF0041D8),
+                  ),
                   borderRadius: BorderRadius.circular(4),
                   minHeight: 8,
                 ),
@@ -634,4 +728,3 @@ class _BanksScreenState extends State<BanksScreen> {
     return int.tryParse(value?.toString() ?? '') ?? 0;
   }
 }
-

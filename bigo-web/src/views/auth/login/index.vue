@@ -6,7 +6,7 @@
       <section class="login-context" aria-label="Bigo 学习系统概览">
         <div class="brand-row">
           <div class="brand-mark">
-            <ElIcon><Collection /></ElIcon>
+            <img src="@imgs/common/logo.png" alt="Bigo logo" />
           </div>
           <div>
             <div class="brand-name">Bigo 学习系统</div>
@@ -114,7 +114,6 @@
   import { HttpError } from '@/utils/http/error'
   import { ElMessage, ElNotification, type FormInstance, type FormRules } from 'element-plus'
   import {
-    Collection,
     DataAnalysis,
     DocumentChecked,
     Files,
@@ -311,11 +310,18 @@
     justify-content: center;
     width: 46px;
     height: 46px;
-    font-size: 22px;
-    color: var(--accent);
-    background: var(--accent-soft);
+    overflow: hidden;
+    background: #fff;
     border: 1px solid var(--accent-border);
     border-radius: 12px;
+    box-shadow: 0 10px 24px color-mix(in srgb, var(--accent) 14%, transparent);
+  }
+
+  .brand-mark img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
   }
 
   .brand-name {

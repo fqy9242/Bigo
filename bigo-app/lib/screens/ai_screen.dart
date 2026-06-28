@@ -91,7 +91,10 @@ class _AiScreenState extends State<AiScreen> {
         final List<dynamic> rawMessages =
             latest['messages'] as List<dynamic>? ?? <dynamic>[];
         messages = rawMessages
-            .map((dynamic m) => Map<String, dynamic>.from(m as Map))
+            .map(
+              (dynamic m) =>
+                  _normalizeMessage(Map<String, dynamic>.from(m as Map)),
+            )
             .toList();
       }
 
@@ -163,7 +166,7 @@ class _AiScreenState extends State<AiScreen> {
         _messages = <Map<String, dynamic>>[
           ..._messages,
           <String, dynamic>{
-            'role': 'ai',
+            'role': 'assistant',
             'content': (data['reply'] ?? '').toString(),
             'createdAt': DateTime.now().toIso8601String(),
           },
@@ -269,7 +272,7 @@ class _AiScreenState extends State<AiScreen> {
                         return _buildAiMessage('正在思考中...');
                       }
                       final Map<String, dynamic> item = _messages[index];
-                      final bool isUser = (item['role'] ?? '') == 'user';
+                      final bool isUser = _isUserMessage(item);
                       if (isUser) {
                         return Padding(
                           padding: const EdgeInsets.only(bottom: 24),
@@ -280,7 +283,7 @@ class _AiScreenState extends State<AiScreen> {
                       }
 
                       final Map<String, dynamic>? insight =
-                          item['insight'] as Map<String, dynamic>?;
+                          _asStringMap(item['insight']);
                       return Padding(
                         padding: const EdgeInsets.only(bottom: 24),
                         child: _buildAiMessage(
@@ -292,8 +295,7 @@ class _AiScreenState extends State<AiScreen> {
                     },
                   ),
           ),
-          if (_contextText.isEmpty && _banks.isNotEmpty)
-            _buildBankSelector(),
+          if (_contextText.isEmpty && _banks.isNotEmpty) _buildBankSelector(),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
             decoration: BoxDecoration(
@@ -314,7 +316,10 @@ class _AiScreenState extends State<AiScreen> {
                       Icons.add_photo_alternate_outlined,
                       color: Color(0xFF747687),
                     ),
-                    onPressed: () {},
+                    tooltip: '图片问答',
+                    onPressed: () {
+                      _showMessage('当前 AI 聊天暂不支持图片，请先用文字描述图片内容');
+                    },
                   ),
                   Expanded(
                     child: Container(
@@ -379,10 +384,7 @@ class _AiScreenState extends State<AiScreen> {
           value: _selectedBankId,
           hint: const Text('选择题库作为上下文（可选）'),
           items: <DropdownMenuItem<int?>>[
-            const DropdownMenuItem<int?>(
-              value: null,
-              child: Text('不指定题库'),
-            ),
+            const DropdownMenuItem<int?>(value: null, child: Text('不指定题库')),
             ..._banks.map((dynamic bank) {
               final Map<String, dynamic> b = bank as Map<String, dynamic>;
               return DropdownMenuItem<int?>(
@@ -397,11 +399,11 @@ class _AiScreenState extends State<AiScreen> {
               _selectedBankName = value == null
                   ? ''
                   : (_banks.firstWhere(
-                          (dynamic b) => (b as Map)['id'] == value,
-                          orElse: () => <String, dynamic>{},
-                        )['name'] ??
-                        '')
-                      .toString();
+                              (dynamic b) => (b as Map)['id'] == value,
+                              orElse: () => <String, dynamic>{},
+                            )['name'] ??
+                            '')
+                        .toString();
             });
           },
         ),
@@ -561,6 +563,57 @@ class _AiScreenState extends State<AiScreen> {
         ),
       ],
     );
+  }
+
+  Map<String, dynamic> _normalizeMessage(Map<String, dynamic> message) {
+    return <String, dynamic>{
+      ...message,
+      'role': _normalizeRole(message['role'] ?? message['roleType']),
+    };
+  }
+
+  bool _isUserMessage(Map<String, dynamic> message) {
+    return _normalizeRole(message['role'] ?? message['roleType']) == 'user';
+  }
+
+  String _normalizeRole(dynamic value) {
+    final String role = (value ?? '').toString().trim().toLowerCase();
+    final String compact = role.replaceAll(
+      RegExp(r'[^a-z0-9\u4e00-\u9fa5]'),
+      '',
+    );
+
+    if (role == 'user' ||
+        role == 'human' ||
+        role == 'me' ||
+        role == '我' ||
+        compact == 'roleuser' ||
+        compact.endsWith('user')) {
+      return 'user';
+    }
+    if (role == 'assistant' ||
+        role == 'ai' ||
+        role == 'bot' ||
+        role == 'model' ||
+        role == '助手' ||
+        compact == 'roleassistant' ||
+        compact.endsWith('assistant')) {
+      return 'assistant';
+    }
+    if (role == 'system' || compact.endsWith('system')) {
+      return 'system';
+    }
+    return role;
+  }
+
+  Map<String, dynamic>? _asStringMap(dynamic value) {
+    if (value is Map<String, dynamic>) {
+      return value;
+    }
+    if (value is Map) {
+      return Map<String, dynamic>.from(value);
+    }
+    return null;
   }
 
   int _asInt(dynamic value) {

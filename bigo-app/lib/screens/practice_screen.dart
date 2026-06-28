@@ -4,6 +4,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../core/api_service.dart';
+import '../core/app_settings_store.dart';
 import '../widgets/simple_markdown.dart';
 import 'ai_screen.dart';
 
@@ -65,6 +66,9 @@ class _PracticeScreenState extends State<PracticeScreen> {
 
   final Map<String, _AiExplainState> _aiExplainCache =
       <String, _AiExplainState>{};
+  final Map<String, _PracticeAnswerState> _answerStateCache =
+      <String, _PracticeAnswerState>{};
+  final Set<String> _userRequestedAiExplainKeys = <String>{};
 
   final TextEditingController _blankAnswerController = TextEditingController();
   final TextEditingController _openAnswerController = TextEditingController();
@@ -75,6 +79,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
     _practiceMode = _normalizePracticeMode(widget.mode);
     _typeFilter = _trimToNull(widget.type);
     _chapterFilter = _trimToNull(widget.chapter);
+    _loadPracticeSettings();
     _loadBankDetail();
   }
 
@@ -85,7 +90,18 @@ class _PracticeScreenState extends State<PracticeScreen> {
     super.dispose();
   }
 
+  Future<void> _loadPracticeSettings() async {
+    await AppSettingsStore.instance.restore();
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _autoNextOnCorrect = AppSettingsStore.instance.autoNextOnCorrect;
+    });
+  }
+
   Future<void> _loadBankDetail() async {
+    _saveCurrentAnswerState();
     setState(() {
       _loading = true;
       _error = null;
@@ -111,12 +127,13 @@ class _PracticeScreenState extends State<PracticeScreen> {
         _practiceQuestions
           ..clear()
           ..addAll(selection.questions);
+        _prunePracticeState(selection.questions);
         _allowCompletedPractice = selection.allowCompletedPractice;
         _currentIndex = _resolveNextIndex(
           selection.questions,
           selection.allowCompletedPractice,
         );
-        _resetAnswerState();
+        _restoreAnswerStateForCurrentQuestion();
         _syncAiExplainState();
       });
     } catch (exception) {
@@ -380,11 +397,112 @@ class _PracticeScreenState extends State<PracticeScreen> {
     _openAnswerController.clear();
   }
 
+  void _prunePracticeState(List<Map<String, dynamic>> questions) {
+    final Set<String> validKeys = questions
+        .map(_questionKey)
+        .where((String key) => key.isNotEmpty)
+        .toSet();
+    _answerStateCache.removeWhere(
+      (String key, _PracticeAnswerState value) => !validKeys.contains(key),
+    );
+    _aiExplainCache.removeWhere(
+      (String key, _AiExplainState value) => !validKeys.contains(key),
+    );
+    _userRequestedAiExplainKeys.removeWhere(
+      (String key) => !validKeys.contains(key),
+    );
+  }
+
+  void _saveCurrentAnswerState() {
+    final String questionKey = _currentQuestionKey();
+    if (questionKey.isEmpty) {
+      return;
+    }
+
+    final List<String> selectedOptions = _selectedOptions.toList()..sort();
+    final List<String> correctOptions = _correctOptions.toList()..sort();
+    _answerStateCache[questionKey] = _PracticeAnswerState(
+      selectedOptions: selectedOptions,
+      correctOptions: correctOptions,
+      answerCorrect: _answerCorrect,
+      currentAnswered: _currentAnswered,
+      correctTextAnswer: _correctTextAnswer,
+      resultMessage: _resultMessage,
+      resultAnalysis: _resultAnalysis,
+      aiScore: _aiScore,
+      aiFeedback: _aiFeedback,
+      blankAnswer: _blankAnswerController.text,
+      openAnswer: _openAnswerController.text,
+    );
+  }
+
+  void _restoreAnswerStateForCurrentQuestion() {
+    _resetAnswerState();
+    final String questionKey = _currentQuestionKey();
+    if (questionKey.isEmpty) {
+      return;
+    }
+
+    final _PracticeAnswerState? saved = _answerStateCache[questionKey];
+    if (saved == null) {
+      return;
+    }
+
+    _selectedOptions.addAll(saved.selectedOptions);
+    _correctOptions.addAll(saved.correctOptions);
+    _answerCorrect = saved.answerCorrect;
+    _currentAnswered = saved.currentAnswered;
+    _correctTextAnswer = saved.correctTextAnswer;
+    _resultMessage = saved.resultMessage;
+    _resultAnalysis = saved.resultAnalysis;
+    _aiScore = saved.aiScore;
+    _aiFeedback = saved.aiFeedback;
+    _setControllerText(_blankAnswerController, saved.blankAnswer);
+    _setControllerText(_openAnswerController, saved.openAnswer);
+  }
+
+  void _setControllerText(TextEditingController controller, String text) {
+    controller.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+  }
+
+  void _switchToQuestion(int targetIndex) {
+    if (targetIndex < 0 ||
+        targetIndex >= _practiceQuestions.length ||
+        targetIndex == _currentIndex) {
+      return;
+    }
+
+    _saveCurrentAnswerState();
+    _currentIndex = targetIndex;
+    _restoreAnswerStateForCurrentQuestion();
+    _syncAiExplainState();
+  }
+
   String _currentQuestionKey() {
     if (_currentIndex < 0 || _currentIndex >= _practiceQuestions.length) {
       return '';
     }
     return _questionKey(_practiceQuestions[_currentIndex]);
+  }
+
+  bool _shouldExposeStoredAiExplanation(String questionKey) {
+    return _currentAnswered ||
+        _userRequestedAiExplainKeys.contains(questionKey);
+  }
+
+  bool _shouldShowAiExplainSection(Map<String, dynamic> question) {
+    final String questionKey = _questionKey(question);
+    if (questionKey.isEmpty) {
+      return false;
+    }
+    final _AiExplainState? state = _aiExplainCache[questionKey];
+    return _currentAnswered ||
+        _userRequestedAiExplainKeys.contains(questionKey) ||
+        state?.loading == true ||
+        state?.error?.isNotEmpty == true;
   }
 
   void _syncAiExplainState() {
@@ -397,6 +515,9 @@ class _PracticeScreenState extends State<PracticeScreen> {
     if (currentKey.isEmpty ||
         _currentIndex < 0 ||
         _currentIndex >= _practiceQuestions.length) {
+      return;
+    }
+    if (!_shouldExposeStoredAiExplanation(currentKey)) {
       return;
     }
     final String cachedContent =
@@ -482,7 +603,9 @@ class _PracticeScreenState extends State<PracticeScreen> {
         questionType,
       );
       final bool isChoice = options.isNotEmpty;
-      final String resultAnalysis = (result['analysis'] ?? '').toString().trim();
+      final String resultAnalysis = (result['analysis'] ?? '')
+          .toString()
+          .trim();
       final String analysis = resultAnalysis.isNotEmpty
           ? resultAnalysis
           : _readQuestionAnalysis(current);
@@ -514,6 +637,8 @@ class _PracticeScreenState extends State<PracticeScreen> {
         _aiFeedback = aiFeedback;
         current['completed'] = true;
         current['correct'] = isCorrect;
+        _saveCurrentAnswerState();
+        _syncAiExplainState();
       });
 
       if (_autoNextOnCorrect && isCorrect) {
@@ -533,6 +658,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
       }
       setState(() {
         _selectedOptions.clear();
+        _saveCurrentAnswerState();
       });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -558,6 +684,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
       _selectedOptions
         ..clear()
         ..add(optionLabel);
+      _saveCurrentAnswerState();
     });
     await _submitResult(selectedOption: optionLabel, refreshAfterSubmit: false);
   }
@@ -572,6 +699,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
       } else {
         _selectedOptions.add(optionLabel);
       }
+      _saveCurrentAnswerState();
     });
   }
 
@@ -635,9 +763,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
 
     if (targetIndex >= 0 && targetIndex != _currentIndex) {
       setState(() {
-        _currentIndex = targetIndex;
-        _resetAnswerState();
-        _syncAiExplainState();
+        _switchToQuestion(targetIndex);
       });
       return;
     }
@@ -650,9 +776,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
       return;
     }
     setState(() {
-      _currentIndex -= 1;
-      _resetAnswerState();
-      _syncAiExplainState();
+      _switchToQuestion(_currentIndex - 1);
     });
   }
 
@@ -889,11 +1013,8 @@ class _PracticeScreenState extends State<PracticeScreen> {
 
             Future<void> insertImage() async {
               try {
-                final FilePickerResult? result =
-                    await FilePicker.platform.pickFiles(
-                  type: FileType.image,
-                  withData: true,
-                );
+                final FilePickerResult? result = await FilePicker.platform
+                    .pickFiles(type: FileType.image, withData: true);
                 if (result == null || result.files.isEmpty) {
                   return;
                 }
@@ -905,11 +1026,9 @@ class _PracticeScreenState extends State<PracticeScreen> {
                 setDialogState(() {
                   saving = true;
                 });
-                final Map<String, dynamic> uploadResult =
-                    await ApiService.instance.uploadImage(
-                  fileBytes: bytes,
-                  fileName: file.name,
-                );
+                final Map<String, dynamic> uploadResult = await ApiService
+                    .instance
+                    .uploadImage(fileBytes: bytes, fileName: file.name);
                 final String url = (uploadResult['url'] ?? '').toString();
                 if (url.isEmpty) {
                   throw ApiException('上传失败，未返回 URL');
@@ -921,8 +1040,8 @@ class _PracticeScreenState extends State<PracticeScreen> {
                 final String newText = cursorPos < 0
                     ? oldText + markdown
                     : oldText.substring(0, cursorPos) +
-                        markdown +
-                        oldText.substring(cursorPos);
+                          markdown +
+                          oldText.substring(cursorPos);
                 controller.value = TextEditingValue(
                   text: newText,
                   selection: TextSelection.collapsed(
@@ -1086,8 +1205,9 @@ class _PracticeScreenState extends State<PracticeScreen> {
                                       notes[index];
                                   return InkWell(
                                     onTap: () {
-                                      final String questionId =
-                                          (note['questionId'] ?? '').toString();
+                                      final String questionId = _noteQuestionId(
+                                        note,
+                                      );
                                       final int targetIndex = _practiceQuestions
                                           .indexWhere((
                                             Map<String, dynamic> item,
@@ -1098,9 +1218,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
                                       Navigator.of(sheetContext).pop();
                                       if (targetIndex >= 0) {
                                         setState(() {
-                                          _currentIndex = targetIndex;
-                                          _resetAnswerState();
-                                          _syncAiExplainState();
+                                          _switchToQuestion(targetIndex);
                                         });
                                       }
                                     },
@@ -1131,8 +1249,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
                                             [
                                                   (note['chapter'] ?? '未分章')
                                                       .toString(),
-                                                  (note['updatedAt'] ?? '')
-                                                      .toString(),
+                                                  _noteUpdatedAt(note),
                                                 ]
                                                 .where(
                                                   (String item) =>
@@ -1178,6 +1295,14 @@ class _PracticeScreenState extends State<PracticeScreen> {
     return title.length > 48 ? '${title.substring(0, 48)}...' : title;
   }
 
+  String _noteQuestionId(Map<String, dynamic> note) {
+    return (note['questionId'] ?? note['question_id'] ?? '').toString();
+  }
+
+  String _noteUpdatedAt(Map<String, dynamic> note) {
+    return (note['updatedAt'] ?? note['updated_at'] ?? '').toString();
+  }
+
   void _openAiWithCurrentQuestion() {
     if (_practiceQuestions.isEmpty ||
         _currentIndex >= _practiceQuestions.length) {
@@ -1221,7 +1346,21 @@ class _PracticeScreenState extends State<PracticeScreen> {
       return;
     }
 
+    final String storedContent =
+        (previous.content ?? question['aiExplanation'] ?? '').toString().trim();
+    if (storedContent.isNotEmpty) {
+      setState(() {
+        _userRequestedAiExplainKeys.add(questionKey);
+        _aiExplainCache[questionKey] = _AiExplainState(
+          loading: false,
+          content: storedContent,
+        );
+      });
+      return;
+    }
+
     setState(() {
+      _userRequestedAiExplainKeys.add(questionKey);
       _aiExplainCache[questionKey] = _AiExplainState(
         loading: true,
         content: previous.content,
@@ -1262,6 +1401,36 @@ class _PracticeScreenState extends State<PracticeScreen> {
         );
       });
     }
+  }
+
+  Widget _buildAiExplainPromptButton(
+    Map<String, dynamic> question,
+    String questionType,
+    List<String> options,
+  ) {
+    final String questionKey = _questionKey(question);
+    final _AiExplainState state =
+        _aiExplainCache[questionKey] ?? const _AiExplainState(loading: false);
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Align(
+        alignment: Alignment.centerRight,
+        child: TextButton.icon(
+          onPressed: state.loading
+              ? null
+              : () => _requestAiExplanation(question, questionType, options),
+          icon: state.loading
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Icon(Icons.auto_awesome, size: 18),
+          label: Text(state.loading ? '生成中...' : '生成AI解析'),
+        ),
+      ),
+    );
   }
 
   Widget _buildAiExplainSection(
@@ -1404,9 +1573,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
                         borderRadius: BorderRadius.circular(10),
                         onTap: () {
                           setState(() {
-                            _currentIndex = index;
-                            _resetAnswerState();
-                            _syncAiExplainState();
+                            _switchToQuestion(index);
                           });
                           Navigator.of(context).pop();
                         },
@@ -1509,6 +1676,14 @@ class _PracticeScreenState extends State<PracticeScreen> {
       if (!mounted) {
         return;
       }
+      setState(() {
+        _answerStateCache.clear();
+        _aiExplainCache.clear();
+        _userRequestedAiExplainKeys.clear();
+        _practiceQuestions.clear();
+        _currentIndex = 0;
+        _resetAnswerState();
+      });
       await _loadBankDetail();
     } catch (exception) {
       if (!mounted) {
@@ -1966,16 +2141,21 @@ class _PracticeScreenState extends State<PracticeScreen> {
             _buildResultPanel(questionType, options),
           ],
           _buildNoteSection(question),
-          _buildAiExplainSection(question, questionType, options),
+          if (_shouldShowAiExplainSection(question))
+            _buildAiExplainSection(question, questionType, options)
+          else
+            _buildAiExplainPromptButton(question, questionType, options),
           const SizedBox(height: 12),
           Row(
             children: <Widget>[
               Checkbox(
                 value: _autoNextOnCorrect,
                 onChanged: (bool? value) {
+                  final bool nextValue = value ?? false;
                   setState(() {
-                    _autoNextOnCorrect = value ?? false;
+                    _autoNextOnCorrect = nextValue;
                   });
+                  AppSettingsStore.instance.updateAutoNextOnCorrect(nextValue);
                 },
               ),
               const Text('答对后自动下一题'),
@@ -2396,6 +2576,34 @@ class _AiExplainState {
   final bool loading;
   final String? content;
   final String? error;
+}
+
+class _PracticeAnswerState {
+  const _PracticeAnswerState({
+    required this.selectedOptions,
+    required this.correctOptions,
+    required this.currentAnswered,
+    this.answerCorrect,
+    this.correctTextAnswer,
+    this.resultMessage = '',
+    this.resultAnalysis = '',
+    this.aiScore,
+    this.aiFeedback = '',
+    this.blankAnswer = '',
+    this.openAnswer = '',
+  });
+
+  final List<String> selectedOptions;
+  final List<String> correctOptions;
+  final bool currentAnswered;
+  final bool? answerCorrect;
+  final String? correctTextAnswer;
+  final String resultMessage;
+  final String resultAnalysis;
+  final int? aiScore;
+  final String aiFeedback;
+  final String blankAnswer;
+  final String openAnswer;
 }
 
 class _OptionStyle {

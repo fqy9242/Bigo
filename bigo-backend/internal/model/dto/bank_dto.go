@@ -7,6 +7,7 @@ type CreateBankRequest struct {
 	Description string   `json:"description"`
 	CoverURL    string   `json:"coverUrl"`
 	Tags        []string `json:"tags"`
+	IsPublic    bool     `json:"isPublic"`
 }
 
 type UpdateBankRequest struct {
@@ -16,6 +17,7 @@ type UpdateBankRequest struct {
 	Description string   `json:"description"`
 	CoverURL    string   `json:"coverUrl"`
 	Tags        []string `json:"tags"`
+	IsPublic    *bool    `json:"isPublic"`
 }
 
 type SubjectVO struct {
@@ -63,6 +65,8 @@ type BankVO struct {
 	TotalCount   int      `json:"totalCount"`
 	Favorite     bool     `json:"favorite"`
 	NeedReview   bool     `json:"needReview"`
+	IsPublic     bool     `json:"isPublic"`
+	IsOwner      bool     `json:"isOwner"`
 	Tags         []string `json:"tags"`
 	UpdatedAt    string   `json:"updatedAt"`
 }
@@ -177,8 +181,9 @@ type ConfirmAIQuestionImportRequest struct {
 }
 
 type ExportPaperPDFRequest struct {
-	QuestionIDs        []int64 `json:"questionIds" binding:"required"`
-	IncludeAnswerSheet bool    `json:"includeAnswerSheet"`
+	QuestionIDs          []int64 `json:"questionIds" binding:"required"`
+	IncludeAnswerSheet   bool    `json:"includeAnswerSheet"`
+	IncludeInlineAnswers bool    `json:"includeInlineAnswers"`
 }
 
 type QuestionAIExplanationVO struct {

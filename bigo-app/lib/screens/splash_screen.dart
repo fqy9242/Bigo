@@ -1,8 +1,38 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
-class SplashScreen extends StatelessWidget {
+import '../core/session_store.dart';
+import '../widgets/app_logo.dart';
+
+class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
+
+  @override
+  State<SplashScreen> createState() => _SplashScreenState();
+}
+
+class _SplashScreenState extends State<SplashScreen> {
+  bool _checkingSession = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _restoreSession();
+  }
+
+  Future<void> _restoreSession() async {
+    await SessionStore.instance.restore();
+    if (!mounted) {
+      return;
+    }
+    if (SessionStore.instance.hasSession) {
+      context.go('/home');
+      return;
+    }
+    setState(() {
+      _checkingSession = false;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -16,27 +46,7 @@ class SplashScreen extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             const Spacer(),
-            // Logo
-            Container(
-              width: 96,
-              height: 96,
-              decoration: BoxDecoration(
-                color: const Color(0xFF2D5CF7),
-                borderRadius: BorderRadius.circular(24),
-                boxShadow: [
-                  BoxShadow(
-                    color: const Color(0xFF0041D8).withOpacity(0.2),
-                    blurRadius: 20,
-                    offset: const Offset(0, 10),
-                  ),
-                ],
-              ),
-              child: const Icon(
-                Icons.psychology,
-                color: Colors.white,
-                size: 48,
-              ),
-            ),
+            const AppLogo(size: 96, borderRadius: 24),
             const SizedBox(height: 32),
             // Title
             RichText(
@@ -81,7 +91,7 @@ class SplashScreen extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 32),
               child: ElevatedButton(
-                onPressed: () => context.go('/login'),
+                onPressed: _checkingSession ? null : () => context.go('/login'),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: const Color(0xFF0041D8),
                   foregroundColor: Colors.white,
@@ -92,17 +102,29 @@ class SplashScreen extends StatelessWidget {
                   elevation: 8,
                   shadowColor: const Color(0xFF0041D8).withOpacity(0.3),
                 ),
-                child: const Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Text(
-                      '开启学习之旅',
-                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                    ),
-                    SizedBox(width: 8),
-                    Icon(Icons.arrow_forward),
-                  ],
-                ),
+                child: _checkingSession
+                    ? const SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.5,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Text(
+                            '开启学习之旅',
+                            style: TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          SizedBox(width: 8),
+                          Icon(Icons.arrow_forward),
+                        ],
+                      ),
               ),
             ),
             const SizedBox(height: 24),
@@ -110,7 +132,7 @@ class SplashScreen extends StatelessWidget {
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 TextButton(
-                  onPressed: () => context.go('/login'),
+                  onPressed: _checkingSession ? null : () => context.go('/login'),
                   child: const Text(
                     '登录账号',
                     style: TextStyle(color: Color(0xFF747687)),
@@ -118,7 +140,9 @@ class SplashScreen extends StatelessWidget {
                 ),
                 const Text('|', style: TextStyle(color: Color(0xFFC4C5D8))),
                 TextButton(
-                  onPressed: () => context.go('/register'),
+                  onPressed: _checkingSession
+                      ? null
+                      : () => context.go('/register'),
                   child: const Text(
                     '注册新用户',
                     style: TextStyle(color: Color(0xFF747687)),

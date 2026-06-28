@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"bigo-backend-go/internal/model"
 	"bigo-backend-go/internal/model/dto"
 )
 
@@ -60,6 +61,20 @@ func TestBuildQuestionImportBatchesUsesProportionalAnswerRanges(t *testing.T) {
 	}
 	if got := batches[2].AnswerParts[0].Name; got != "a-4" {
 		t.Fatalf("expected third batch answer a-4, got %s", got)
+	}
+}
+
+func TestClientChatRoleUsesClientFriendlyValues(t *testing.T) {
+	tests := map[model.ChatRoleEnum]string{
+		model.RoleUser:      "user",
+		model.RoleAssistant: "assistant",
+		model.RoleSystem:    "system",
+	}
+
+	for role, expected := range tests {
+		if got := clientChatRole(role); got != expected {
+			t.Fatalf("expected %s to normalize to %q, got %q", role, expected, got)
+		}
 	}
 }
 

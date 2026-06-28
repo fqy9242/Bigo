@@ -280,7 +280,7 @@
         type="info"
         show-icon
         :closable="false"
-        title="支持导入从题目管理导出的 JSON 或 Markdown 文件。"
+        title="支持考试宝格式 docx/pdf/txt：编号题干、A/B/C/D 选项、答案：X；也兼容题目管理导出的 JSON 或 Markdown。"
       />
 
       <ElUpload
@@ -288,7 +288,7 @@
         drag
         :auto-upload="false"
         :limit="1"
-        accept=".json,.md,.markdown"
+        accept=".docx,.pdf,.txt,.json,.md,.markdown"
         :file-list="importFileList"
         @change="handleImportFileChange"
         @remove="handleImportFileRemove"
@@ -327,7 +327,8 @@
           </ElRadioGroup>
         </ElFormItem>
         <ElFormItem v-if="exportFormat === 'paper'" label="试卷内容">
-          <ElCheckbox v-model="includeAnswerSheet">附答案与解析</ElCheckbox>
+          <ElCheckbox v-model="includeAnswerSheet">附答案与解析页</ElCheckbox>
+          <ElCheckbox v-model="includeInlineAnswers">题目中显示答案</ElCheckbox>
         </ElFormItem>
         <template v-if="exportFormat === 'paper'">
           <ElFormItem label="组卷方式">
@@ -446,6 +447,7 @@
   const exportFormat = ref<'paper' | 'json' | 'markdown'>('paper')
   const exportScope = ref<'selected' | 'page' | 'all'>('selected')
   const includeAnswerSheet = ref(false)
+  const includeInlineAnswers = ref(false)
   const exporting = ref(false)
   const paperComposeMode = ref<'range' | 'random'>('range')
   const shufflePaperQuestions = ref(true)
@@ -1148,7 +1150,8 @@
     try {
       const blob = await fetchExportPaperPdf(currentBankId.value, {
         questionIds: source.map((question) => question.id),
-        includeAnswerSheet: includeAnswerSheet.value
+        includeAnswerSheet: includeAnswerSheet.value,
+        includeInlineAnswers: includeInlineAnswers.value
       })
       downloadBlobFile(`${sanitizeFilename(currentBankName.value || '试卷')}-${Date.now()}.pdf`, blob)
     } finally {

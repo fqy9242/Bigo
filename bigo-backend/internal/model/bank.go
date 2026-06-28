@@ -50,6 +50,7 @@ type QuestionBank struct {
 	TotalCount   int            `gorm:"column:total_count;not null;default:0" json:"totalCount"`
 	Favorite     bool           `gorm:"column:favorite;not null;default:false" json:"favorite"`
 	NeedReview   bool           `gorm:"column:need_review;not null;default:false" json:"needReview"`
+	IsPublic     bool           `gorm:"column:is_public;not null;default:false;index" json:"isPublic"`
 	Status       BankStatusEnum `gorm:"column:status;type:varchar(32);not null" json:"status"`
 }
 
@@ -89,6 +90,22 @@ type QuestionItem struct {
 
 func (QuestionItem) TableName() string {
 	return "question_item"
+}
+
+// UserQuestionProgress stores per-user answer state for shared and private banks.
+type UserQuestionProgress struct {
+	BaseEntity
+	ID             int64  `gorm:"primaryKey;autoIncrement" json:"id"`
+	UserID         int64  `gorm:"column:user_id;not null;uniqueIndex:idx_user_question_progress;index" json:"userId"`
+	BankID         int64  `gorm:"column:bank_id;not null;index" json:"bankId"`
+	QuestionID     int64  `gorm:"column:question_id;not null;uniqueIndex:idx_user_question_progress;index" json:"questionId"`
+	Completed      bool   `gorm:"column:completed;not null;default:false" json:"completed"`
+	CorrectFlag    *bool  `gorm:"column:correct_flag" json:"correctFlag"`
+	SelectedAnswer string `gorm:"column:selected_answer;type:longtext" json:"selectedAnswer"`
+}
+
+func (UserQuestionProgress) TableName() string {
+	return "user_question_progress"
 }
 
 // QuestionNote 对应 question_note 表

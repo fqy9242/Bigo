@@ -28,8 +28,8 @@ func main() {
 
 	r := gin.Default()
 
-	// 注册跨域等基础中间件 (可选)
-	// r.Use(middleware.Cors())
+	// 注册跨域等基础中间件
+	r.Use(middleware.Cors())
 
 	// API 路由组
 	apiV1 := r.Group("/api/v1")

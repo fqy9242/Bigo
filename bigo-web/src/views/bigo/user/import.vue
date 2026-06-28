@@ -18,7 +18,12 @@
 
       <ElForm label-width="84px" class="bank-selector">
         <ElFormItem label="题库">
-          <ElSelect v-model="selectedBankId" class="bank-select" placeholder="请选择题库" filterable>
+          <ElSelect
+            v-model="selectedBankId"
+            class="bank-select"
+            placeholder="请选择题库"
+            filterable
+          >
             <ElOption v-for="item in banks" :key="item.id" :label="item.name" :value="item.id" />
           </ElSelect>
         </ElFormItem>
@@ -41,7 +46,9 @@
                   <strong>题目上传</strong>
                   <p>可上传或粘贴多页图片/文本文件，系统会按顺序分批并带相邻页上下文解析。</p>
                 </div>
-                <ElTag size="small" effect="plain">{{ questionFileList.length }}/{{ aiUploadLimit }}</ElTag>
+                <ElTag size="small" effect="plain"
+                  >{{ questionFileList.length }}/{{ aiUploadLimit }}</ElTag
+                >
               </div>
 
               <ElUpload
@@ -60,7 +67,9 @@
                 <ElIcon class="el-icon--upload"><UploadFilled /></ElIcon>
                 <div class="el-upload__text">拖拽题目文件/图片到此处，或 <em>点击选择</em></div>
                 <template #tip>
-                  <div class="el-upload__tip">推荐 png/jpg/webp 或 txt/md；请按页码顺序上传，跨页选项会结合相邻页识别</div>
+                  <div class="el-upload__tip"
+                    >推荐 png/jpg/webp 或 txt/md；请按页码顺序上传，跨页选项会结合相邻页识别</div
+                  >
                 </template>
               </ElUpload>
             </div>
@@ -79,7 +88,9 @@
                   <strong>答案上传（可空）</strong>
                   <p>可上传或粘贴多页答案、解析或参考资料，AI 会按上传顺序尝试与题目材料对齐。</p>
                 </div>
-                <ElTag size="small" effect="plain">{{ answerFileList.length }}/{{ aiUploadLimit }}</ElTag>
+                <ElTag size="small" effect="plain"
+                  >{{ answerFileList.length }}/{{ aiUploadLimit }}</ElTag
+                >
               </div>
 
               <ElUpload
@@ -118,25 +129,33 @@
             <div class="panel-title">
               <ElIcon class="panel-icon"><Files /></ElIcon>
               <div>
-                <strong>文件导入</strong>
-                <p>保留原有导入入口，适合使用固定模板的题库文件。</p>
+                <strong>从文档导入</strong>
+                <p
+                  >默认解析考试宝模板：编号题干、A/B/C/D 选项、答案：X。也兼容题目管理导出的
+                  JSON/Markdown。</p
+                >
               </div>
             </div>
 
             <ElUpload
               ref="uploadRef"
               drag
+              multiple
               :auto-upload="false"
               :show-file-list="true"
-              :limit="1"
+              :file-list="normalFileList"
+              :limit="normalUploadLimit"
               :on-change="onFileChange"
               :on-remove="onFileRemove"
-              accept=".doc,.docx,.pdf,.txt"
+              :on-exceed="onNormalFileExceed"
+              accept=".docx,.pdf,.txt,.json,.md,.markdown"
             >
               <ElIcon class="el-icon--upload"><UploadFilled /></ElIcon>
-              <div class="el-upload__text">拖拽文件到此处，或 <em>点击上传</em></div>
+              <div class="el-upload__text">拖拽文件到此处，或 <em>点击选择</em></div>
               <template #tip>
-                <div class="el-upload__tip">支持 doc/docx/pdf/txt，建议使用考试宝模板</div>
+                <div class="el-upload__tip">
+                  支持 docx/pdf/txt/json/md，可一次选择多个文件；扫描版 PDF 建议转图片后使用 AI 导入
+                </div>
               </template>
             </ElUpload>
 
@@ -156,7 +175,7 @@
         :closable="false"
         show-icon
         class="mt-4"
-        :title="`识别 ${importResult.detectedCount} 条，成功 ${importResult.importedCount} 条，失败 ${importResult.failedCount} 条`"
+        :title="importResultTitle"
       />
 
       <ElCard v-if="importResult?.failureReasons?.length" class="mt-4" shadow="never">
@@ -226,11 +245,21 @@
           :title="aiWarnings.join('；')"
         />
 
-        <ElTable :data="filteredReviewQuestions" border height="calc(100vh - 260px)" class="review-table">
+        <ElTable
+          :data="filteredReviewQuestions"
+          border
+          height="calc(100vh - 260px)"
+          class="review-table"
+        >
           <ElTableColumn type="index" width="54" label="#" />
           <ElTableColumn label="题干" min-width="320">
             <template #default="scope">
-              <ElInput v-model.trim="scope.row.title" type="textarea" autosize placeholder="请输入题干" />
+              <ElInput
+                v-model.trim="scope.row.title"
+                type="textarea"
+                autosize
+                placeholder="请输入题干"
+              />
             </template>
           </ElTableColumn>
           <ElTableColumn label="题型" width="130">
@@ -251,13 +280,20 @@
                 type="textarea"
                 :autosize="{ minRows: 2, maxRows: 6 }"
                 :disabled="isTextAnswerType(scope.row.type)"
-                :placeholder="isTextAnswerType(scope.row.type) ? '该题型无需选项' : '每行一个选项，不需要 A/B 前缀'"
+                :placeholder="
+                  isTextAnswerType(scope.row.type)
+                    ? '该题型无需选项'
+                    : '每行一个选项，不需要 A/B 前缀'
+                "
               />
             </template>
           </ElTableColumn>
           <ElTableColumn label="答案" width="170">
             <template #default="scope">
-              <ElInput v-model.trim="scope.row.answer" :placeholder="answerPlaceholder(scope.row.type)" />
+              <ElInput
+                v-model.trim="scope.row.answer"
+                :placeholder="answerPlaceholder(scope.row.type)"
+              />
             </template>
           </ElTableColumn>
           <ElTableColumn label="解析" min-width="260">
@@ -326,13 +362,20 @@
     optionsText: string
   }
 
+  interface NormalImportSummary {
+    totalFiles: number
+    failedFiles: number
+  }
+
   const route = useRoute()
   const activeMode = ref<ImportMode>('ai')
   const banks = ref<Api.Bigo.BankItem[]>([])
   const selectedBankId = ref<number | undefined>()
   const uploading = ref(false)
-  const fileRef = ref<File | null>(null)
   const importResult = ref<Api.Bigo.ImportResult>()
+  const normalImportSummary = ref<NormalImportSummary | null>(null)
+  const normalUploadLimit = 30
+  const normalFileList = ref<UploadUserFile[]>([])
   const uploadRef = ref<UploadInstance>()
 
   const aiAccept = '.txt,.md,.png,.jpg,.jpeg,.webp,.pdf,.doc,.docx'
@@ -369,11 +412,33 @@
     const keyword = reviewKeyword.value.trim().toLowerCase()
     if (keyword) {
       list = list.filter((item) => {
-        return [item.title, item.answer, item.analysis]
-          .some((value) => String(value || '').toLowerCase().includes(keyword))
+        return [item.title, item.answer, item.analysis].some((value) =>
+          String(value || '')
+            .toLowerCase()
+            .includes(keyword)
+        )
       })
     }
     return list
+  })
+
+  const importResultTitle = computed(() => {
+    if (!importResult.value) return ''
+
+    const base =
+      `识别 ${importResult.value.detectedCount} 条，` +
+      `成功 ${importResult.value.importedCount} 条，` +
+      `失败 ${importResult.value.failedCount} 条`
+
+    if (!normalImportSummary.value) {
+      return base
+    }
+
+    const failedFileText =
+      normalImportSummary.value.failedFiles > 0
+        ? `，失败文件 ${normalImportSummary.value.failedFiles} 个`
+        : ''
+    return `处理 ${normalImportSummary.value.totalFiles} 个文件，${base}${failedFileText}`
   })
 
   const loadBanks = async () => {
@@ -383,12 +448,16 @@
     }
   }
 
-  const onFileChange = (file: UploadFile, _files: UploadFiles) => {
-    fileRef.value = file.raw || null
+  const onFileChange = (_file: UploadFile, files: UploadFiles) => {
+    normalFileList.value = files
   }
 
-  const onFileRemove = () => {
-    fileRef.value = null
+  const onFileRemove = (_file: UploadFile, files: UploadFiles) => {
+    normalFileList.value = files
+  }
+
+  const onNormalFileExceed = () => {
+    ElMessage.warning(`普通导入最多一次选择 ${normalUploadLimit} 个文件`)
   }
 
   const submitImport = async () => {
@@ -396,16 +465,65 @@
       ElMessage.warning('请先选择题库')
       return
     }
-    if (!fileRef.value) {
+    const files = getRawFiles(normalFileList.value)
+    if (files.length === 0) {
       ElMessage.warning('请先选择文件')
       return
     }
 
     uploading.value = true
     try {
-      importResult.value = await fetchImportQuestions(selectedBankId.value, fileRef.value)
-      uploadRef.value?.clearFiles()
-      fileRef.value = null
+      let detectedCount = 0
+      let importedCount = 0
+      let failedCount = 0
+      let failedFiles = 0
+      const failureReasons: string[] = []
+
+      importResult.value = undefined
+      normalImportSummary.value = {
+        totalFiles: files.length,
+        failedFiles: 0
+      }
+
+      for (const file of files) {
+        try {
+          const result = await fetchImportQuestions(selectedBankId.value, file, false)
+          detectedCount += result.detectedCount || 0
+          importedCount += result.importedCount || 0
+          failedCount += result.failedCount || 0
+          const resultReasons = result.failureReasons || []
+          resultReasons.forEach((reason) => {
+            if (reason?.trim()) {
+              failureReasons.push(`${file.name}: ${reason}`)
+            }
+          })
+        } catch (error) {
+          failedFiles += 1
+          failureReasons.push(`${file.name}: ${getErrorMessage(error)}`)
+        }
+      }
+
+      normalImportSummary.value = {
+        totalFiles: files.length,
+        failedFiles
+      }
+      importResult.value = {
+        detectedCount,
+        importedCount,
+        failedCount,
+        failureReasons
+      }
+
+      if (importedCount > 0) {
+        uploadRef.value?.clearFiles()
+        normalFileList.value = []
+      }
+
+      if (failedCount > 0 || failedFiles > 0) {
+        ElMessage.warning('导入完成，但存在失败项，请查看失败明细')
+      } else {
+        ElMessage.success('导入完成')
+      }
     } finally {
       uploading.value = false
     }
@@ -511,7 +629,9 @@
     })
 
     fileList.value = [...fileList.value, ...uploadFiles]
-    ElMessage.success(`${target === 'question' ? '题目' : '答案'}已粘贴 ${acceptedFiles.length} 张图片`)
+    ElMessage.success(
+      `${target === 'question' ? '题目' : '答案'}已粘贴 ${acceptedFiles.length} 张图片`
+    )
 
     if (files.length > acceptedFiles.length) {
       onFileExceed()
@@ -544,7 +664,9 @@
     if (!(target instanceof HTMLElement)) {
       return false
     }
-    return Boolean(target.closest('input, textarea, [contenteditable="true"], .el-input, .el-textarea'))
+    return Boolean(
+      target.closest('input, textarea, [contenteditable="true"], .el-input, .el-textarea')
+    )
   }
 
   const clearAiFiles = () => {
@@ -571,7 +693,9 @@
     try {
       const result = await fetchAiParseQuestions(selectedBankId.value, questionFiles, answerFiles)
       aiWarnings.value = result.warnings || []
-      reviewQuestions.value = (result.questions || []).map((item, index) => toReviewQuestion(item, index))
+      reviewQuestions.value = (result.questions || []).map((item, index) =>
+        toReviewQuestion(item, index)
+      )
 
       if (reviewQuestions.value.length === 0) {
         ElMessage.warning('AI 未识别到可核对题目')
@@ -606,6 +730,7 @@
     aiSaving.value = true
     try {
       importResult.value = await fetchConfirmAiImportQuestions(selectedBankId.value, questions)
+      normalImportSummary.value = null
       reviewVisible.value = false
       clearAiFiles()
       await loadBanks()
@@ -621,7 +746,17 @@
       .map((file) => file as File)
   }
 
-  const toReviewQuestion = (item: Api.Bigo.AIImportQuestionDraft, index: number): ReviewQuestion => {
+  const getErrorMessage = (error: unknown) => {
+    if (error instanceof Error) {
+      return error.message
+    }
+    return String(error || '导入失败')
+  }
+
+  const toReviewQuestion = (
+    item: Api.Bigo.AIImportQuestionDraft,
+    index: number
+  ): ReviewQuestion => {
     const type = normalizeType(item.type)
     const options = isTextAnswerType(type) ? [] : item.options || []
     return {
@@ -699,8 +834,12 @@
   }
 
   const normalizeType = (type: string | undefined): ReviewTypeFilter => {
-    const value = String(type || '').trim().toLowerCase()
-    if (['multi', 'multiple', 'multiple_choice', 'multiple-choice', '多选', '多选题'].includes(value)) {
+    const value = String(type || '')
+      .trim()
+      .toLowerCase()
+    if (
+      ['multi', 'multiple', 'multiple_choice', 'multiple-choice', '多选', '多选题'].includes(value)
+    ) {
       return 'multi'
     }
     if (['judge', 'boolean', 'true_false', 'judgement', '判断', '判断题'].includes(value)) {
@@ -709,7 +848,20 @@
     if (['blank', 'fill', 'fill_blank', 'fill-in-the-blank', '填空', '填空题'].includes(value)) {
       return 'blank'
     }
-    if (['open', 'qa', 'essay', 'short_answer', 'short-answer', '问答', '问答题', '开放题', '简答', '简答题'].includes(value)) {
+    if (
+      [
+        'open',
+        'qa',
+        'essay',
+        'short_answer',
+        'short-answer',
+        '问答',
+        '问答题',
+        '开放题',
+        '简答',
+        '简答题'
+      ].includes(value)
+    ) {
       return 'open'
     }
     return 'single'
@@ -723,7 +875,12 @@
   const splitOptions = (value: string) => {
     return value
       .split(/\r?\n/)
-      .map((item) => item.trim().replace(/^[A-Ha-h][\.、:：\s]+/, '').trim())
+      .map((item) =>
+        item
+          .trim()
+          .replace(/^[A-Ha-h][\.、:：\s]+/, '')
+          .trim()
+      )
       .filter(Boolean)
   }
 

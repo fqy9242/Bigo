@@ -3,21 +3,27 @@ package service
 import (
 	"archive/zip"
 	"bytes"
+	"compress/flate"
+	"compress/zlib"
 	"context"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
 	"io"
+	"math"
 	"mime"
 	"mime/multipart"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	"bigo-backend-go/internal/model"
 	"bigo-backend-go/internal/model/dto"
@@ -37,33 +43,55 @@ type bigoQuestionExportPayload struct {
 	Questions []dto.AIQuestionDraftVO `json:"questions"`
 }
 
+type paperQuestionSection struct {
+	Type      string
+	Label     string
+	Questions []dto.BankQuestionVO
+}
+
+type bankProgressAggregate struct {
+	BankID    int64
+	Completed int64
+	Correct   int64
+}
+
 func (s *BankService) ListBanks(userID int64, filter string) ([]dto.BankVO, error) {
 	var banks []model.QuestionBank
-	query := repository.DB.Where("owner_user_id = ?", userID)
+	filter = strings.ToLower(strings.TrimSpace(filter))
+	query := repository.DB.Model(&model.QuestionBank{})
+
+	if filter == "public" {
+		query = query.Where("is_public = ?", true)
+	} else {
+		query = query.Where("owner_user_id = ?", userID)
+	}
 
 	if filter == "favorite" {
 		query = query.Where("favorite = ?", true)
 	}
 
-	if err := query.Find(&banks).Error; err != nil {
+	if err := query.Order("updated_at desc").Find(&banks).Error; err != nil {
 		return nil, err
 	}
 
 	var results []dto.BankVO
 
 	// Get all subjects and categories for this user to map names
+	ownerIDs := uniqueBankOwnerIDs(banks)
 	var subjects []model.CourseSubject
 	var categories []model.CourseCategory
-	repository.DB.Where("owner_user_id = ?", userID).Find(&subjects)
-	repository.DB.Where("owner_user_id = ?", userID).Find(&categories)
+	if len(ownerIDs) > 0 {
+		repository.DB.Where("owner_user_id IN ?", ownerIDs).Find(&subjects)
+		repository.DB.Where("owner_user_id IN ?", ownerIDs).Find(&categories)
+	}
 
 	subMap := make(map[int64]string)
-	for _, s := range subjects {
-		subMap[s.ID] = s.Name
+	for _, subject := range subjects {
+		subMap[subject.ID] = subject.Name
 	}
-	catMap := make(map[int64]string)
+	catMap := make(map[int64]model.CourseCategory)
 	for _, c := range categories {
-		catMap[c.ID] = c.Name
+		catMap[c.ID] = c
 	}
 
 	bankIDs := make([]int64, 0, len(banks))
@@ -71,22 +99,27 @@ func (s *BankService) ListBanks(userID int64, filter string) ([]dto.BankVO, erro
 		bankIDs = append(bankIDs, b.ID)
 	}
 	tagMap := s.listTagsByBankIDs(bankIDs)
+	progressMap := s.listUserBankProgressStats(userID, bankIDs)
 
 	for _, b := range banks {
+		category := catMap[b.CategoryID]
+		studiedCount, progress := bankProgressForUser(userID, b, progressMap[b.ID])
 		results = append(results, dto.BankVO{
 			ID:           b.ID,
 			Name:         b.Name,
 			SubjectID:    b.SubjectID,
 			SubjectName:  subMap[b.SubjectID],
 			CategoryID:   b.CategoryID,
-			CategoryName: catMap[b.CategoryID],
+			CategoryName: strings.TrimSpace(category.Name),
 			Description:  b.Description,
 			CoverURL:     b.CoverURL,
-			Progress:     b.Progress,
-			StudiedCount: b.StudiedCount,
+			Progress:     progress,
+			StudiedCount: studiedCount,
 			TotalCount:   b.TotalCount,
 			Favorite:     b.Favorite,
 			NeedReview:   b.NeedReview,
+			IsPublic:     b.IsPublic,
+			IsOwner:      b.OwnerUserID == userID,
 			Tags:         tagMap[b.ID],
 			UpdatedAt:    b.UpdatedAt.Format("2006-01-02 15:04:05"),
 		})
@@ -115,18 +148,22 @@ func (s *BankService) ListSubjects(userID int64) ([]dto.SubjectVO, error) {
 		bankIDs = append(bankIDs, b.ID)
 	}
 	tagMap := s.listTagsByBankIDs(bankIDs)
+	progressMap := s.listUserBankProgressStats(userID, bankIDs)
 
 	catMap := make(map[int64][]dto.BankVO)
 	for _, b := range banks {
+		studiedCount, progress := bankProgressForUser(userID, b, progressMap[b.ID])
 		catMap[b.CategoryID] = append(catMap[b.CategoryID], dto.BankVO{
 			ID:           b.ID,
 			Name:         b.Name,
 			SubjectID:    b.SubjectID,
 			CategoryID:   b.CategoryID,
 			Description:  b.Description,
-			Progress:     b.Progress,
-			StudiedCount: b.StudiedCount,
+			Progress:     progress,
+			StudiedCount: studiedCount,
 			TotalCount:   b.TotalCount,
+			IsPublic:     b.IsPublic,
+			IsOwner:      true,
 			Tags:         tagMap[b.ID],
 		})
 	}
@@ -251,9 +288,29 @@ func (s *BankService) DeleteCategory(userID int64, categoryID int64) error {
 			return err
 		}
 
-		if err := tx.Where("category_id = ? AND owner_user_id = ?", categoryID, userID).
-			Delete(&model.QuestionBank{}).Error; err != nil {
+		var bankIDs []int64
+		if err := tx.Model(&model.QuestionBank{}).
+			Where("category_id = ? AND owner_user_id = ?", categoryID, userID).
+			Pluck("id", &bankIDs).Error; err != nil {
 			return err
+		}
+		if len(bankIDs) > 0 {
+			if err := tx.Unscoped().Where("bank_id IN ?", bankIDs).Delete(&model.UserQuestionProgress{}).Error; err != nil {
+				return err
+			}
+			if err := tx.Unscoped().Where("bank_id IN ?", bankIDs).Delete(&model.QuestionNote{}).Error; err != nil {
+				return err
+			}
+			if err := tx.Where("bank_id IN ?", bankIDs).Delete(&model.QuestionBankTag{}).Error; err != nil {
+				return err
+			}
+			if err := tx.Where("bank_id IN ?", bankIDs).Delete(&model.QuestionItem{}).Error; err != nil {
+				return err
+			}
+			if err := tx.Where("id IN ? AND owner_user_id = ?", bankIDs, userID).
+				Delete(&model.QuestionBank{}).Error; err != nil {
+				return err
+			}
 		}
 
 		return tx.Delete(&cat).Error
@@ -268,6 +325,7 @@ func (s *BankService) CreateBank(userID int64, req dto.CreateBankRequest) (*dto.
 		CategoryID:  req.CategoryID,
 		Description: req.Description,
 		CoverURL:    req.CoverURL,
+		IsPublic:    req.IsPublic,
 		Status:      model.BankStatusDraft,
 	}
 
@@ -289,6 +347,8 @@ func (s *BankService) CreateBank(userID int64, req dto.CreateBankRequest) (*dto.
 		CategoryID:  bank.CategoryID,
 		Description: bank.Description,
 		CoverURL:    bank.CoverURL,
+		IsPublic:    bank.IsPublic,
+		IsOwner:     true,
 		Tags:        req.Tags,
 	}, nil
 }
@@ -334,15 +394,19 @@ func (s *BankService) UpdateBank(userID int64, bankID int64, req dto.UpdateBankR
 
 	tags := cleanTagList(req.Tags)
 	err = repository.DB.Transaction(func(tx *gorm.DB) error {
+		updates := map[string]interface{}{
+			"name":        name,
+			"subject_id":  subjectID,
+			"category_id": categoryID,
+			"description": strings.TrimSpace(req.Description),
+			"cover_url":   strings.TrimSpace(req.CoverURL),
+		}
+		if req.IsPublic != nil {
+			updates["is_public"] = *req.IsPublic
+		}
 		if err := tx.Model(&model.QuestionBank{}).
 			Where("id = ? AND owner_user_id = ?", bankID, userID).
-			Updates(map[string]interface{}{
-				"name":        name,
-				"subject_id":  subjectID,
-				"category_id": categoryID,
-				"description": strings.TrimSpace(req.Description),
-				"cover_url":   strings.TrimSpace(req.CoverURL),
-			}).Error; err != nil {
+			Updates(updates).Error; err != nil {
 			return err
 		}
 
@@ -379,18 +443,20 @@ func (s *BankService) UpdateBank(userID int64, bankID int64, req dto.UpdateBankR
 		TotalCount:   bank.TotalCount,
 		Favorite:     bank.Favorite,
 		NeedReview:   bank.NeedReview,
+		IsPublic:     bank.IsPublic,
+		IsOwner:      true,
 		Tags:         tags,
 		UpdatedAt:    bank.UpdatedAt.Format("2006-01-02 15:04:05"),
 	}, nil
 }
 
 func (s *BankService) GetBankDetail(userID int64, bankID int64) (*dto.BankDetailVO, error) {
-	var bank model.QuestionBank
-	if err := repository.DB.Where("id = ? AND owner_user_id = ?", bankID, userID).First(&bank).Error; err != nil {
-		return nil, errors.New("题库不存在或无权限")
+	bank, err := s.ensureBankReadable(userID, bankID)
+	if err != nil {
+		return nil, err
 	}
 
-	chapterName := s.resolveBankChapterName(userID, &bank)
+	chapterName := s.resolveBankChapterName(bank.OwnerUserID, bank)
 
 	var tags []model.QuestionBankTag
 	repository.DB.Where("bank_id = ?", bankID).Find(&tags)
@@ -406,13 +472,16 @@ func (s *BankService) GetBankDetail(userID int64, bankID int64) (*dto.BankDetail
 		questionIDs = append(questionIDs, item.ID)
 	}
 	noteMap := s.listQuestionNoteMap(userID, bankID, questionIDs)
+	progressMap := s.listUserQuestionProgressMap(userID, bankID, questionIDs)
 
 	qVOs := make([]dto.BankQuestionVO, 0, len(items))
 	for _, item := range items {
 		qVO := toBankQuestionVO(item, chapterName)
+		applyQuestionProgress(&qVO, item, progressMap[item.ID])
 		qVO.Note = noteMap[item.ID]
 		qVOs = append(qVOs, qVO)
 	}
+	studiedCount, progress := bankProgressForUser(userID, *bank, s.getUserBankProgressStats(userID, bankID))
 
 	return &dto.BankDetailVO{
 		BankVO: dto.BankVO{
@@ -423,11 +492,13 @@ func (s *BankService) GetBankDetail(userID int64, bankID int64) (*dto.BankDetail
 			CategoryName: chapterName,
 			Description:  bank.Description,
 			CoverURL:     bank.CoverURL,
-			Progress:     bank.Progress,
-			StudiedCount: bank.StudiedCount,
+			Progress:     progress,
+			StudiedCount: studiedCount,
 			TotalCount:   bank.TotalCount,
 			Favorite:     bank.Favorite,
 			NeedReview:   bank.NeedReview,
+			IsPublic:     bank.IsPublic,
+			IsOwner:      bank.OwnerUserID == userID,
 			Tags:         tagStrings,
 			UpdatedAt:    bank.UpdatedAt.Format("2006-01-02 15:04:05"),
 		},
@@ -445,7 +516,7 @@ func (s *BankService) ListQuestions(
 	status string,
 	sort string,
 ) (*dto.QuestionPageVO, error) {
-	bank, err := s.ensureBankAccess(userID, bankID)
+	bank, err := s.ensureBankReadable(userID, bankID)
 	if err != nil {
 		return nil, err
 	}
@@ -478,11 +549,22 @@ func (s *BankService) ListQuestions(
 
 	switch strings.ToLower(strings.TrimSpace(status)) {
 	case "unanswered":
-		query = query.Where("correct_flag IS NULL")
+		completedSubQuery := repository.DB.Model(&model.UserQuestionProgress{}).
+			Select("question_id").
+			Where("user_id = ? AND bank_id = ? AND completed = ?", userID, bankID, true)
+		query = query.Where("id NOT IN (?)", completedSubQuery)
 	case "correct":
-		query = query.Where("correct_flag = ?", true)
+		query = query.Joins(
+			"JOIN user_question_progress uq_status ON uq_status.question_id = question_item.id AND uq_status.user_id = ? AND uq_status.bank_id = ?",
+			userID,
+			bankID,
+		).Where("uq_status.completed = ? AND uq_status.correct_flag = ?", true, true)
 	case "wrong":
-		query = query.Where("correct_flag = ?", false)
+		query = query.Joins(
+			"JOIN user_question_progress uq_status ON uq_status.question_id = question_item.id AND uq_status.user_id = ? AND uq_status.bank_id = ?",
+			userID,
+			bankID,
+		).Where("uq_status.completed = ? AND uq_status.correct_flag = ?", true, false)
 	}
 
 	var total int64
@@ -495,9 +577,19 @@ func (s *BankService) ListQuestions(
 	case "id_asc":
 		order = "id asc"
 	case "wrong_first":
-		order = "CASE WHEN correct_flag = 0 THEN 0 WHEN correct_flag = 1 THEN 1 ELSE 2 END asc, id asc"
+		query = query.Joins(
+			"LEFT JOIN user_question_progress uq_sort ON uq_sort.question_id = question_item.id AND uq_sort.user_id = ? AND uq_sort.bank_id = ?",
+			userID,
+			bankID,
+		)
+		order = "CASE WHEN uq_sort.correct_flag = 0 THEN 0 WHEN uq_sort.correct_flag = 1 THEN 1 ELSE 2 END asc, question_item.id asc"
 	case "unanswered_first":
-		order = "CASE WHEN correct_flag IS NULL THEN 0 WHEN correct_flag = 0 THEN 1 ELSE 2 END asc, id asc"
+		query = query.Joins(
+			"LEFT JOIN user_question_progress uq_sort ON uq_sort.question_id = question_item.id AND uq_sort.user_id = ? AND uq_sort.bank_id = ?",
+			userID,
+			bankID,
+		)
+		order = "CASE WHEN uq_sort.completed IS NULL OR uq_sort.completed = 0 THEN 0 WHEN uq_sort.correct_flag = 0 THEN 1 ELSE 2 END asc, question_item.id asc"
 	}
 
 	var items []model.QuestionItem
@@ -509,10 +601,17 @@ func (s *BankService) ListQuestions(
 		return nil, err
 	}
 
-	chapterName := s.resolveBankChapterName(userID, bank)
+	chapterName := s.resolveBankChapterName(bank.OwnerUserID, bank)
+	questionIDs := make([]int64, 0, len(items))
+	for _, item := range items {
+		questionIDs = append(questionIDs, item.ID)
+	}
+	progressMap := s.listUserQuestionProgressMap(userID, bankID, questionIDs)
 	records := make([]dto.BankQuestionVO, 0, len(items))
 	for _, item := range items {
-		records = append(records, toBankQuestionVO(item, chapterName))
+		qVO := toBankQuestionVO(item, chapterName)
+		applyQuestionProgress(&qVO, item, progressMap[item.ID])
+		records = append(records, qVO)
 	}
 
 	return &dto.QuestionPageVO{
@@ -524,16 +623,42 @@ func (s *BankService) ListQuestions(
 }
 
 func (s *BankService) GetPracticeOverview(userID int64, bankID int64) (*dto.PracticeOverviewVO, error) {
-	// 简单实现
-	return &dto.PracticeOverviewVO{}, nil
+	if _, err := s.ensureBankReadable(userID, bankID); err != nil {
+		return nil, err
+	}
+	var total int64
+	if err := repository.DB.Model(&model.QuestionItem{}).Where("bank_id = ?", bankID).Count(&total).Error; err != nil {
+		return nil, err
+	}
+	stats := s.getUserBankProgressStats(userID, bankID)
+	return &dto.PracticeOverviewVO{
+		TotalQuestions: int(total),
+		StudiedCount:   int(stats.Completed),
+		CorrectCount:   int(stats.Correct),
+		WrongCount:     int(stats.Completed - stats.Correct),
+		AccuracyRate:   percentage(stats.Correct, stats.Completed),
+	}, nil
 }
 
 func (s *BankService) ResetPractice(userID int64, bankID int64) error {
-	repository.DB.Model(&model.QuestionItem{}).Where("bank_id = ?", bankID).Updates(map[string]interface{}{
-		"completed":    false,
-		"correct_flag": nil,
+	bank, err := s.ensureBankReadable(userID, bankID)
+	if err != nil {
+		return err
+	}
+	return repository.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Unscoped().
+			Where("user_id = ? AND bank_id = ?", userID, bankID).
+			Delete(&model.UserQuestionProgress{}).Error; err != nil {
+			return err
+		}
+		if bank.OwnerUserID == userID {
+			return tx.Model(&model.QuestionItem{}).Where("bank_id = ?", bankID).Updates(map[string]interface{}{
+				"completed":    false,
+				"correct_flag": nil,
+			}).Error
+		}
+		return nil
 	})
-	return nil
 }
 
 func (s *BankService) CreateQuestion(userID int64, bankID int64, req dto.CreateQuestionRequest) (*dto.BankQuestionVO, error) {
@@ -674,6 +799,12 @@ func (s *BankService) DeleteQuestion(userID int64, bankID int64, questionID int6
 	}
 
 	return repository.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Unscoped().
+			Where("bank_id = ? AND question_id = ?", bankID, questionID).
+			Delete(&model.UserQuestionProgress{}).Error; err != nil {
+			return err
+		}
+
 		if err := tx.Delete(&item).Error; err != nil {
 			return err
 		}
@@ -706,7 +837,7 @@ func (s *BankService) ImportQuestions(userID int64, bankID int64, file *multipar
 }
 
 func (s *BankService) ExportPaperPDF(userID int64, bankID int64, req dto.ExportPaperPDFRequest) ([]byte, string, error) {
-	bank, err := s.ensureBankAccess(userID, bankID)
+	bank, err := s.ensureBankReadable(userID, bankID)
 	if err != nil {
 		return nil, "", err
 	}
@@ -728,7 +859,7 @@ func (s *BankService) ExportPaperPDF(userID int64, bankID int64, req dto.ExportP
 		itemMap[item.ID] = item
 	}
 
-	chapterName := s.resolveBankChapterName(userID, bank)
+	chapterName := s.resolveBankChapterName(bank.OwnerUserID, bank)
 	questions := make([]dto.BankQuestionVO, 0, len(orderedIDs))
 	for _, id := range orderedIDs {
 		item, ok := itemMap[id]
@@ -741,7 +872,7 @@ func (s *BankService) ExportPaperPDF(userID int64, bankID int64, req dto.ExportP
 		return nil, "", errors.New("没有可导出的题目")
 	}
 
-	data, err := buildPaperPDF(bank.Name, chapterName, questions, req.IncludeAnswerSheet)
+	data, err := buildPaperPDF(bank.Name, chapterName, questions, req.IncludeAnswerSheet, req.IncludeInlineAnswers)
 	if err != nil {
 		return nil, "", err
 	}
@@ -818,7 +949,7 @@ func (s *BankService) SubmitQuestion(
 	questionID int64,
 	req dto.SubmitQuestionRequest,
 ) (*dto.SubmitQuestionResultVO, error) {
-	if _, err := s.ensureBankAccess(userID, bankID); err != nil {
+	if _, err := s.ensureBankReadable(userID, bankID); err != nil {
 		return nil, err
 	}
 
@@ -826,6 +957,13 @@ func (s *BankService) SubmitQuestion(
 	if err := repository.DB.Where("id = ? AND bank_id = ?", questionID, bankID).First(&item).Error; err != nil {
 		return nil, errors.New("题目不存在")
 	}
+	var existingProgress model.UserQuestionProgress
+	progressErr := repository.DB.Where("user_id = ? AND bank_id = ? AND question_id = ?", userID, bankID, questionID).
+		First(&existingProgress).Error
+	if progressErr != nil && !errors.Is(progressErr, gorm.ErrRecordNotFound) {
+		return nil, progressErr
+	}
+	wasCompleted := progressErr == nil && existingProgress.Completed
 
 	userAnswer := strings.TrimSpace(req.UserAnswer)
 	if userAnswer == "" {
@@ -860,16 +998,33 @@ func (s *BankService) SubmitQuestion(
 	} else {
 		correct = compareAnswer(item.CorrectAnswer, userAnswer, item.QuestionType)
 	}
-	item.Completed = true
-	item.CorrectFlag = &correct
-
-	if err := repository.DB.Save(&item).Error; err != nil {
+	if errors.Is(progressErr, gorm.ErrRecordNotFound) {
+		existingProgress = model.UserQuestionProgress{
+			UserID:         userID,
+			BankID:         bankID,
+			QuestionID:     questionID,
+			Completed:      true,
+			CorrectFlag:    &correct,
+			SelectedAnswer: userAnswer,
+		}
+		if err := repository.DB.Create(&existingProgress).Error; err != nil {
+			return nil, err
+		}
+	} else {
+		existingProgress.Completed = true
+		existingProgress.CorrectFlag = &correct
+		existingProgress.SelectedAnswer = userAnswer
+		if err := repository.DB.Save(&existingProgress).Error; err != nil {
+			return nil, err
+		}
+	}
+	if err := s.refreshUserPracticeStats(userID, req.DurationSeconds, !wasCompleted); err != nil {
 		return nil, err
 	}
 
 	return &dto.SubmitQuestionResultVO{
 		QuestionID:     item.ID,
-		Completed:      item.Completed,
+		Completed:      true,
 		Correct:        correct,
 		SelectedOption: userAnswer,
 		CorrectAnswer:  correctAnswer,
@@ -879,13 +1034,145 @@ func (s *BankService) SubmitQuestion(
 	}, nil
 }
 
+func (s *BankService) refreshBankPracticeStats(bankID int64) error {
+	var total int64
+	if err := repository.DB.Model(&model.QuestionItem{}).
+		Where("bank_id = ?", bankID).
+		Count(&total).Error; err != nil {
+		return err
+	}
+
+	var studied int64
+	if err := repository.DB.Model(&model.QuestionItem{}).
+		Where("bank_id = ? AND completed = ?", bankID, true).
+		Count(&studied).Error; err != nil {
+		return err
+	}
+
+	progress := 0
+	if total > 0 {
+		progress = int(studied * 100 / total)
+	}
+
+	return repository.DB.Model(&model.QuestionBank{}).
+		Where("id = ?", bankID).
+		Updates(map[string]interface{}{
+			"studied_count": int(studied),
+			"total_count":   int(total),
+			"progress":      progress,
+		}).Error
+}
+
+func (s *BankService) refreshUserPracticeStats(userID int64, durationSeconds int, countQuestion bool) error {
+	today := time.Now()
+	studyDate := time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, today.Location())
+
+	var daily model.UserStudyDaily
+	err := repository.DB.Where("user_id = ? AND study_date = ?", userID, studyDate).First(&daily).Error
+	if err != nil {
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		daily = model.UserStudyDaily{
+			UserID:    userID,
+			StudyDate: studyDate,
+		}
+		if err := repository.DB.Create(&daily).Error; err != nil {
+			return err
+		}
+	}
+
+	durationSeconds = clampStudyDuration(durationSeconds)
+	updates := map[string]interface{}{}
+	if countQuestion {
+		updates["questions_count"] = gorm.Expr("questions_count + ?", 1)
+	}
+	if durationSeconds > 0 {
+		updates["study_hours"] = gorm.Expr("study_hours + ?", float64(durationSeconds)/3600)
+	}
+	if len(updates) > 0 {
+		if err := repository.DB.Model(&model.UserStudyDaily{}).
+			Where("id = ?", daily.ID).
+			Updates(updates).Error; err != nil {
+			return err
+		}
+	}
+
+	return s.recalculateUserPracticeSummary(userID, studyDate)
+}
+
+func (s *BankService) recalculateUserPracticeSummary(userID int64, studyDate time.Time) error {
+	totalCompleted, totalCorrect, err := DefaultUserService.questionStats(userID, time.Time{}, time.Time{})
+	if err != nil {
+		return err
+	}
+	accuracyRate := percentage(totalCorrect, totalCompleted)
+
+	now := time.Now()
+	currentWeekCompleted, _, err := DefaultUserService.questionStats(userID, now.AddDate(0, 0, -7), time.Time{})
+	if err != nil {
+		return err
+	}
+	previousWeekCompleted, _, err := DefaultUserService.questionStats(userID, now.AddDate(0, 0, -14), now.AddDate(0, 0, -7))
+	if err != nil {
+		return err
+	}
+
+	var studyDays int64
+	if err := repository.DB.Model(&model.UserStudyDaily{}).
+		Where("user_id = ? AND questions_count > ?", userID, 0).
+		Count(&studyDays).Error; err != nil {
+		return err
+	}
+
+	var todayDaily model.UserStudyDaily
+	if err := repository.DB.Where("user_id = ? AND study_date = ?", userID, studyDate).First(&todayDaily).Error; err != nil {
+		return err
+	}
+	defeatRate := estimateDefeatRate(todayDaily.QuestionsCount, accuracyRate)
+
+	if err := repository.DB.Model(&model.UserStudyDaily{}).
+		Where("id = ?", todayDaily.ID).
+		Update("defeat_rate", defeatRate).Error; err != nil {
+		return err
+	}
+
+	return repository.DB.Model(&model.UserAccount{}).
+		Where("id = ?", userID).
+		Updates(map[string]interface{}{
+			"total_questions": int(totalCompleted),
+			"accuracy_rate":   accuracyRate,
+			"weekly_growth":   growthPercent(currentWeekCompleted, previousWeekCompleted),
+			"study_days":      int(studyDays),
+		}).Error
+}
+
+func clampStudyDuration(seconds int) int {
+	if seconds < 0 {
+		return 0
+	}
+	if seconds > 2*60*60 {
+		return 2 * 60 * 60
+	}
+	return seconds
+}
+
+func estimateDefeatRate(todayQuestions int, accuracyRate float64) float64 {
+	if todayQuestions <= 0 {
+		return 0
+	}
+	volumeScore := math.Min(float64(todayQuestions)*2.5, 35)
+	accuracyScore := accuracyRate * 0.65
+	return math.Min(99.9, math.Round((volumeScore+accuracyScore)*10)/10)
+}
+
 func (s *BankService) GenerateQuestionAIExplanation(
 	ctx context.Context,
 	userID int64,
 	bankID int64,
 	questionID int64,
 ) (*dto.QuestionAIExplanationVO, error) {
-	if _, err := s.ensureBankAccess(userID, bankID); err != nil {
+	if _, err := s.ensureBankReadable(userID, bankID); err != nil {
 		return nil, err
 	}
 
@@ -925,7 +1212,7 @@ func (s *BankService) GenerateQuestionAIExplanation(
 }
 
 func (s *BankService) GetQuestionNote(userID int64, bankID int64, questionID int64) (*dto.QuestionNoteVO, error) {
-	if _, err := s.ensureBankAccess(userID, bankID); err != nil {
+	if _, err := s.ensureBankReadable(userID, bankID); err != nil {
 		return nil, err
 	}
 
@@ -952,7 +1239,7 @@ func (s *BankService) GetQuestionNote(userID int64, bankID int64, questionID int
 }
 
 func (s *BankService) SaveQuestionNote(userID int64, bankID int64, questionID int64, req dto.SaveQuestionNoteRequest) (*dto.QuestionNoteVO, error) {
-	if _, err := s.ensureBankAccess(userID, bankID); err != nil {
+	if _, err := s.ensureBankReadable(userID, bankID); err != nil {
 		return nil, err
 	}
 
@@ -1003,7 +1290,7 @@ func (s *BankService) SaveQuestionNote(userID int64, bankID int64, questionID in
 }
 
 func (s *BankService) ListQuestionNotes(userID int64, bankID int64) ([]dto.QuestionNoteVO, error) {
-	if _, err := s.ensureBankAccess(userID, bankID); err != nil {
+	if _, err := s.ensureBankReadable(userID, bankID); err != nil {
 		return nil, err
 	}
 
@@ -1120,7 +1407,25 @@ func (s *BankService) importQuestionDrafts(
 }
 
 func (s *BankService) DeleteBank(userID int64, bankID int64) error {
-	return repository.DB.Where("id = ? AND owner_user_id = ?", bankID, userID).Delete(&model.QuestionBank{}).Error
+	return repository.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("id = ? AND owner_user_id = ?", bankID, userID).
+			First(&model.QuestionBank{}).Error; err != nil {
+			return errors.New("题库不存在或无权限")
+		}
+		if err := tx.Unscoped().Where("bank_id = ?", bankID).Delete(&model.UserQuestionProgress{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Unscoped().Where("bank_id = ?", bankID).Delete(&model.QuestionNote{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("bank_id = ?", bankID).Delete(&model.QuestionBankTag{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("bank_id = ?", bankID).Delete(&model.QuestionItem{}).Error; err != nil {
+			return err
+		}
+		return tx.Where("id = ? AND owner_user_id = ?", bankID, userID).Delete(&model.QuestionBank{}).Error
+	})
 }
 
 func (s *BankService) ToggleFavorite(userID int64, bankID int64) (bool, error) {
@@ -1376,6 +1681,16 @@ func (s *BankService) ensureBankAccess(userID int64, bankID int64) (*model.Quest
 	return &bank, nil
 }
 
+func (s *BankService) ensureBankReadable(userID int64, bankID int64) (*model.QuestionBank, error) {
+	var bank model.QuestionBank
+	if err := repository.DB.
+		Where("id = ? AND (owner_user_id = ? OR is_public = ?)", bankID, userID, true).
+		First(&bank).Error; err != nil {
+		return nil, errors.New("题库不存在或无权限")
+	}
+	return &bank, nil
+}
+
 func (s *BankService) resolveBankChapterName(userID int64, bank *model.QuestionBank) string {
 	if bank == nil || bank.CategoryID == 0 {
 		return ""
@@ -1386,6 +1701,93 @@ func (s *BankService) resolveBankChapterName(userID int64, bank *model.QuestionB
 		return ""
 	}
 	return strings.TrimSpace(category.Name)
+}
+
+func (s *BankService) listUserBankProgressStats(userID int64, bankIDs []int64) map[int64]bankProgressAggregate {
+	result := make(map[int64]bankProgressAggregate)
+	if len(bankIDs) == 0 {
+		return result
+	}
+
+	var rows []bankProgressAggregate
+	if err := repository.DB.Model(&model.UserQuestionProgress{}).
+		Select("bank_id, COUNT(*) AS completed, COALESCE(SUM(CASE WHEN correct_flag = ? THEN 1 ELSE 0 END), 0) AS correct", true).
+		Where("user_id = ? AND bank_id IN ? AND completed = ?", userID, bankIDs, true).
+		Group("bank_id").
+		Scan(&rows).Error; err != nil {
+		return result
+	}
+	for _, row := range rows {
+		result[row.BankID] = row
+	}
+	return result
+}
+
+func (s *BankService) getUserBankProgressStats(userID int64, bankID int64) bankProgressAggregate {
+	stats := s.listUserBankProgressStats(userID, []int64{bankID})
+	return stats[bankID]
+}
+
+func (s *BankService) listUserQuestionProgressMap(userID int64, bankID int64, questionIDs []int64) map[int64]model.UserQuestionProgress {
+	result := make(map[int64]model.UserQuestionProgress)
+	if len(questionIDs) == 0 {
+		return result
+	}
+
+	var progresses []model.UserQuestionProgress
+	if err := repository.DB.
+		Where("user_id = ? AND bank_id = ? AND question_id IN ?", userID, bankID, questionIDs).
+		Find(&progresses).Error; err != nil {
+		return result
+	}
+	for _, progress := range progresses {
+		result[progress.QuestionID] = progress
+	}
+	return result
+}
+
+func bankProgressForUser(userID int64, bank model.QuestionBank, stats bankProgressAggregate) (int, int) {
+	if stats.Completed == 0 {
+		if bank.OwnerUserID != userID {
+			return 0, 0
+		}
+		return bank.StudiedCount, bank.Progress
+	}
+	total := bank.TotalCount
+	if total <= 0 {
+		return int(stats.Completed), 0
+	}
+	progress := int(stats.Completed * 100 / int64(total))
+	if progress > 100 {
+		progress = 100
+	}
+	return int(stats.Completed), progress
+}
+
+func applyQuestionProgress(vo *dto.BankQuestionVO, item model.QuestionItem, progress model.UserQuestionProgress) {
+	if progress.ID == 0 {
+		vo.Completed = item.Completed
+		vo.Correct = item.CorrectFlag
+		return
+	}
+	vo.Completed = progress.Completed
+	vo.Correct = progress.CorrectFlag
+}
+
+func uniqueBankOwnerIDs(banks []model.QuestionBank) []int64 {
+	seen := make(map[int64]struct{}, len(banks))
+	result := make([]int64, 0, len(banks))
+	for _, bank := range banks {
+		if bank.OwnerUserID == 0 {
+			continue
+		}
+		if _, ok := seen[bank.OwnerUserID]; ok {
+			continue
+		}
+		seen[bank.OwnerUserID] = struct{}{}
+		result = append(result, bank.OwnerUserID)
+	}
+	return result
 }
 
 func (s *BankService) listTagsByBankIDs(bankIDs []int64) map[int64][]string {
@@ -1470,6 +1872,26 @@ func readAIImportFiles(headers []*multipart.FileHeader, kind string) ([]aiImport
 			continue
 		}
 
+		if ext == ".doc" {
+			warnings = append(warnings, fmt.Sprintf("%s 是旧版 Word .doc 文件，暂不支持直接解析，请另存为 .docx 或转为清晰图片", header.Filename))
+			continue
+		}
+
+		if ext == ".pdf" || contentType == "application/pdf" {
+			text, err := extractPDFText(data)
+			if err != nil {
+				warnings = append(warnings, fmt.Sprintf("%s PDF 文本抽取失败，请导出为图片逐页上传或转换为 docx/txt: %s", header.Filename, err.Error()))
+				continue
+			}
+			parts = append(parts, aiImportFilePart{
+				Name: header.Filename,
+				Kind: kind,
+				MIME: contentType,
+				Text: text,
+			})
+			continue
+		}
+
 		if isTextImportFile(contentType, ext) {
 			parts = append(parts, aiImportFilePart{
 				Name: header.Filename,
@@ -1505,19 +1927,221 @@ func parseQuestionImportFile(header *multipart.FileHeader) ([]dto.AIQuestionDraf
 	}
 
 	ext := strings.ToLower(filepath.Ext(header.Filename))
-	content := strings.TrimSpace(string(data))
-	if content == "" {
-		return nil, errors.New("导入文件为空")
-	}
-
 	switch ext {
 	case ".json":
+		content := strings.TrimSpace(string(data))
+		if content == "" {
+			return nil, errors.New("导入文件为空")
+		}
 		return parseQuestionExportJSON(content)
 	case ".md", ".markdown":
-		return parseQuestionExportMarkdown(content)
+		content := strings.TrimSpace(string(data))
+		if content == "" {
+			return nil, errors.New("导入文件为空")
+		}
+		if questions, err := parseQuestionExportMarkdown(content); err == nil {
+			return questions, nil
+		}
+		return parseExamBaoQuestionText(content)
+	case ".txt":
+		return parseExamBaoQuestionText(string(data))
+	case ".docx":
+		text, err := extractDocxText(data)
+		if err != nil {
+			return nil, fmt.Errorf("docx 文本抽取失败: %w", err)
+		}
+		return parseExamBaoQuestionText(text)
+	case ".pdf":
+		text, err := extractPDFText(data)
+		if err != nil {
+			return nil, fmt.Errorf("PDF 文本抽取失败，请转为清晰图片或 docx 后使用 AI 导入: %w", err)
+		}
+		return parseExamBaoQuestionText(text)
 	default:
-		return nil, errors.New("当前普通导入仅支持从题目管理导出的 JSON 或 Markdown 文件")
+		return nil, errors.New("当前普通导入支持题目管理导出的 JSON/Markdown，以及考试宝格式的 docx/pdf/txt 文件")
 	}
+}
+
+func parseExamBaoQuestionText(content string) ([]dto.AIQuestionDraftVO, error) {
+	lines := normalizeImportTextLines(content)
+	questions := make([]dto.AIQuestionDraftVO, 0)
+	var current *dto.AIQuestionDraftVO
+	lastOptionIndex := -1
+	inAnalysis := false
+
+	flush := func() {
+		if current == nil {
+			return
+		}
+		current.Title = strings.TrimSpace(current.Title)
+		current.Analysis = strings.TrimSpace(current.Analysis)
+		current.Options = cleanOptionList(current.Options)
+		current.Type = inferExamBaoQuestionType(current.Options, current.Answer)
+		current.Answer = normalizeExamBaoAnswer(current.Answer, current.Options)
+		if current.Title != "" {
+			current.TempID = fmt.Sprintf("doc-%d", len(questions)+1)
+			questions = append(questions, *current)
+		}
+	}
+
+	questionPattern := regexp.MustCompile(`^\s*(\d+)[.．、]\s*(.+)$`)
+	optionPattern := regexp.MustCompile(`^\s*([A-Ha-hＡ-Ｈａ-ｈ])[.．、]\s*(.+)$`)
+	answerPattern := regexp.MustCompile(`^\s*(?:答案|参考答案|正确答案)\s*[:：]\s*(.+)$`)
+	analysisPattern := regexp.MustCompile(`^\s*(?:解析|答案解析|题目解析)\s*[:：]\s*(.*)$`)
+
+	for _, line := range lines {
+		if match := questionPattern.FindStringSubmatch(line); len(match) == 3 {
+			flush()
+			current = &dto.AIQuestionDraftVO{
+				Title: strings.TrimSpace(match[2]),
+			}
+			lastOptionIndex = -1
+			inAnalysis = false
+			continue
+		}
+		if current == nil {
+			continue
+		}
+
+		if match := answerPattern.FindStringSubmatch(line); len(match) == 2 {
+			current.Answer = strings.TrimSpace(match[1])
+			inAnalysis = false
+			continue
+		}
+		if match := analysisPattern.FindStringSubmatch(line); len(match) == 2 {
+			current.Analysis = appendTextLine(current.Analysis, match[1])
+			inAnalysis = true
+			continue
+		}
+		if match := optionPattern.FindStringSubmatch(line); len(match) == 3 && !inAnalysis {
+			current.Options = append(current.Options, strings.TrimSpace(match[2]))
+			lastOptionIndex = len(current.Options) - 1
+			continue
+		}
+
+		if inAnalysis {
+			current.Analysis = appendTextLine(current.Analysis, line)
+			continue
+		}
+		if current.Answer == "" && lastOptionIndex >= 0 && lastOptionIndex < len(current.Options) {
+			current.Options[lastOptionIndex] = appendTextLine(current.Options[lastOptionIndex], line)
+			continue
+		}
+		current.Title = appendTextLine(current.Title, line)
+	}
+	flush()
+
+	if len(questions) == 0 {
+		return nil, errors.New("未识别到考试宝格式题目，请确认文件包含“1. 题干 / A. 选项 / 答案：X”结构")
+	}
+	return questions, nil
+}
+
+func normalizeImportTextLines(content string) []string {
+	content = strings.ReplaceAll(content, "\u00a0", " ")
+	content = strings.ReplaceAll(content, "\r\n", "\n")
+	content = strings.ReplaceAll(content, "\r", "\n")
+	rawLines := strings.Split(content, "\n")
+	lines := make([]string, 0, len(rawLines))
+	for _, line := range rawLines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed != "" {
+			lines = append(lines, trimmed)
+		}
+	}
+	return lines
+}
+
+func appendTextLine(base string, line string) string {
+	line = strings.TrimSpace(line)
+	if line == "" {
+		return strings.TrimSpace(base)
+	}
+	if strings.TrimSpace(base) == "" {
+		return line
+	}
+	return strings.TrimSpace(base) + "\n" + line
+}
+
+func inferExamBaoQuestionType(options []string, answer string) string {
+	if len(options) == 0 {
+		return "blank"
+	}
+	if len(options) == 2 && isJudgeOptionPair(options[0], options[1]) {
+		return "judge"
+	}
+	if len(extractExamBaoAnswerLabels(answer)) > 1 {
+		return "multi"
+	}
+	return "single"
+}
+
+func isJudgeOptionPair(first string, second string) bool {
+	left := normalizeJudgeOptionText(first)
+	right := normalizeJudgeOptionText(second)
+	return (left == "true" && right == "false") || (left == "false" && right == "true")
+}
+
+func normalizeJudgeOptionText(value string) string {
+	text := strings.TrimSpace(value)
+	text = strings.Trim(text, "。．. ")
+	switch text {
+	case "对", "正确", "是", "√", "T", "True", "true", "TRUE":
+		return "true"
+	case "错", "错误", "否", "×", "X", "False", "false", "FALSE":
+		return "false"
+	default:
+		return strings.ToLower(text)
+	}
+}
+
+func normalizeExamBaoAnswer(answer string, options []string) string {
+	value := strings.TrimSpace(answer)
+	value = strings.Trim(value, "。．.：: ")
+	if labels := extractExamBaoAnswerLabels(value); len(labels) > 0 {
+		return strings.Join(labels, ",")
+	}
+	if len(options) == 2 && isJudgeOptionPair(options[0], options[1]) {
+		normalizedAnswer := normalizeJudgeOptionText(value)
+		if normalizedAnswer != "" {
+			if normalizedAnswer == normalizeJudgeOptionText(options[0]) {
+				return "A"
+			}
+			if normalizedAnswer == normalizeJudgeOptionText(options[1]) {
+				return "B"
+			}
+		}
+	}
+	return value
+}
+
+func extractExamBaoAnswerLabels(answer string) []string {
+	labelOnlyPattern := regexp.MustCompile(`(?i)^[\s,，、;；/\\|（）()\[\]【】.．:：\-]*[A-HＡ-Ｈａ-ｈ](?:[\s,，、;；/\\|（）()\[\]【】.．:：\-]*[A-HＡ-Ｈａ-ｈ])*[\s,，、;；/\\|（）()\[\]【】.．:：\-]*$`)
+	if !labelOnlyPattern.MatchString(strings.TrimSpace(answer)) {
+		return nil
+	}
+	normalized := strings.ToUpper(strings.Map(func(r rune) rune {
+		if r >= 'Ａ' && r <= 'Ｚ' {
+			return r - 'Ａ' + 'A'
+		}
+		if r >= 'ａ' && r <= 'ｚ' {
+			return r - 'ａ' + 'A'
+		}
+		return r
+	}, answer))
+	labels := make([]string, 0)
+	seen := make(map[rune]struct{})
+	for _, r := range normalized {
+		if r < 'A' || r > 'H' {
+			continue
+		}
+		if _, ok := seen[r]; ok {
+			continue
+		}
+		seen[r] = struct{}{}
+		labels = append(labels, string(r))
+	}
+	return labels
 }
 
 func parseQuestionExportMarkdown(content string) ([]dto.AIQuestionDraftVO, error) {
@@ -1592,11 +2216,12 @@ func parseOptionsFromDB(raw string) []string {
 	return cleanOptionList(lines)
 }
 
-func buildPaperPDF(bankName string, chapterName string, questions []dto.BankQuestionVO, includeAnswerSheet bool) ([]byte, error) {
+func buildPaperPDF(bankName string, chapterName string, questions []dto.BankQuestionVO, includeAnswerSheet bool, includeInlineAnswers bool) ([]byte, error) {
 	fontPath, err := resolvePDFFontPath()
 	if err != nil {
 		return nil, err
 	}
+	sections := buildPaperQuestionSections(questions)
 
 	pdf := gofpdf.New("P", "mm", "A4", "")
 	pdf.SetMargins(16, 18, 16)
@@ -1627,8 +2252,13 @@ func buildPaperPDF(bankName string, chapterName string, questions []dto.BankQues
 	pdf.CellFormat(55, 8, "得分：", "B", 1, "", false, 0, "")
 	pdf.Ln(8)
 
-	for index, question := range questions {
-		writeQuestionPDF(pdf, index+1, question)
+	questionIndex := 1
+	for sectionIndex, section := range sections {
+		writePaperSectionHeader(pdf, sectionIndex+1, section)
+		for _, question := range section.Questions {
+			writeQuestionPDF(pdf, questionIndex, question, includeInlineAnswers)
+			questionIndex++
+		}
 	}
 
 	if includeAnswerSheet {
@@ -1636,8 +2266,13 @@ func buildPaperPDF(bankName string, chapterName string, questions []dto.BankQues
 		pdf.SetFont("cn", "", 16)
 		pdf.CellFormat(0, 10, "参考答案与解析", "", 1, "C", false, 0, "")
 		pdf.Ln(4)
-		for index, question := range questions {
-			writeAnswerPDF(pdf, index+1, question)
+		answerIndex := 1
+		for sectionIndex, section := range sections {
+			writePaperSectionHeader(pdf, sectionIndex+1, section)
+			for _, question := range section.Questions {
+				writeAnswerPDF(pdf, answerIndex, question)
+				answerIndex++
+			}
 		}
 	}
 
@@ -1648,9 +2283,70 @@ func buildPaperPDF(bankName string, chapterName string, questions []dto.BankQues
 	return buf.Bytes(), nil
 }
 
-func writeQuestionPDF(pdf *gofpdf.Fpdf, index int, question dto.BankQuestionVO) {
+func buildPaperQuestionSections(questions []dto.BankQuestionVO) []paperQuestionSection {
+	typeRank := map[string]int{
+		"single": 0,
+		"multi":  1,
+		"judge":  2,
+		"blank":  3,
+		"open":   4,
+	}
+
+	sections := make(map[string]*paperQuestionSection, len(typeRank))
+	sectionOrder := make([]string, 0, len(typeRank))
+	for _, question := range questions {
+		questionType := normalizeQuestionType(question.Type)
+		section, ok := sections[questionType]
+		if !ok {
+			section = &paperQuestionSection{
+				Type:  questionType,
+				Label: questionTypeLabel(questionType),
+			}
+			sections[questionType] = section
+			sectionOrder = append(sectionOrder, questionType)
+		}
+		section.Questions = append(section.Questions, question)
+	}
+
+	sort.SliceStable(sectionOrder, func(i, j int) bool {
+		leftRank, leftKnown := typeRank[sectionOrder[i]]
+		rightRank, rightKnown := typeRank[sectionOrder[j]]
+		if leftKnown && rightKnown {
+			return leftRank < rightRank
+		}
+		if leftKnown != rightKnown {
+			return leftKnown
+		}
+		return sectionOrder[i] < sectionOrder[j]
+	})
+
+	result := make([]paperQuestionSection, 0, len(sectionOrder))
+	for _, questionType := range sectionOrder {
+		result = append(result, *sections[questionType])
+	}
+	return result
+}
+
+func writePaperSectionHeader(pdf *gofpdf.Fpdf, sectionIndex int, section paperQuestionSection) {
+	if len(section.Questions) == 0 {
+		return
+	}
+	pdf.SetFont("cn", "", 13)
+	pdf.CellFormat(0, 8, fmt.Sprintf("%s、%s（共 %d 题）", chineseSectionNumber(sectionIndex), section.Label, len(section.Questions)), "", 1, "L", false, 0, "")
+	pdf.Ln(2)
+}
+
+func chineseSectionNumber(index int) string {
+	numbers := []string{"一", "二", "三", "四", "五", "六", "七", "八", "九", "十"}
+	if index >= 1 && index <= len(numbers) {
+		return numbers[index-1]
+	}
+	return fmt.Sprintf("%d", index)
+}
+
+func writeQuestionPDF(pdf *gofpdf.Fpdf, index int, question dto.BankQuestionVO, includeInlineAnswer bool) {
 	pdf.SetFont("cn", "", 11)
-	title := fmt.Sprintf("%d. 【%s】%s", index, questionTypeLabel(question.Type), stripPaperText(question.Title))
+	title, wroteInlineAnswerInTitle := formatPaperQuestionTitle(index, question, includeInlineAnswer)
 	pdf.MultiCell(0, 7, title, "", "L", false)
 
 	options := cleanOptionList(question.Options)
@@ -1666,13 +2362,44 @@ func writeQuestionPDF(pdf *gofpdf.Fpdf, index int, question dto.BankQuestionVO) 
 		for subIndex, sub := range question.SubQuestions {
 			pdf.SetX(24)
 			pdf.MultiCell(0, 6, fmt.Sprintf("小问 %d：%s", subIndex+1, stripPaperText(sub.Title)), "", "L", false)
+			if includeInlineAnswer && strings.TrimSpace(sub.Answer) != "" {
+				pdf.SetX(28)
+				pdf.MultiCell(0, 6, "参考答案："+stripPaperText(sub.Answer), "", "L", false)
+			}
 			pdf.Ln(10)
+		}
+	}
+	if includeInlineAnswer && !wroteInlineAnswerInTitle {
+		answer := stripPaperText(question.Answer)
+		if answer != "" {
+			pdf.SetX(24)
+			pdf.MultiCell(0, 6, "参考答案："+answer, "", "L", false)
 		}
 	}
 	if normalizeQuestionType(question.Type) == "blank" || normalizeQuestionType(question.Type) == "open" {
 		pdf.Ln(10)
 	}
 	pdf.Ln(3)
+}
+
+func formatPaperQuestionTitle(index int, question dto.BankQuestionVO, includeInlineAnswer bool) (string, bool) {
+	title := fmt.Sprintf("%d. %s", index, stripPaperText(question.Title))
+	if !includeInlineAnswer {
+		return title, false
+	}
+
+	answer := stripPaperText(question.Answer)
+	if answer == "" {
+		return title, false
+	}
+	if countRunes(answer) > 40 || strings.Contains(answer, "\n") {
+		return title, false
+	}
+	return fmt.Sprintf("%s（%s）", title, answer), true
+}
+
+func countRunes(value string) int {
+	return len([]rune(value))
 }
 
 func writeAnswerPDF(pdf *gofpdf.Fpdf, index int, question dto.BankQuestionVO) {
@@ -1773,6 +2500,268 @@ func sanitizeASCIIFilename(value string) string {
 	return normalized
 }
 
+type pdfStreamPayload struct {
+	Dict []byte
+	Data []byte
+}
+
+func extractPDFText(data []byte) (string, error) {
+	if len(data) == 0 {
+		return "", errors.New("PDF 文件为空")
+	}
+
+	streams := extractPDFStreams(data)
+	segments := make([]string, 0, len(streams)*4)
+	for _, stream := range streams {
+		for _, content := range decodePDFStreamCandidates(stream) {
+			segments = append(segments, extractPDFTextSegments(content)...)
+		}
+	}
+
+	if len(segments) == 0 {
+		segments = append(segments, extractPDFTextSegments(data)...)
+	}
+
+	text := cleanPDFTextSegments(segments)
+	if text == "" {
+		return "", errors.New("未抽取到可用文本，可能是扫描版 PDF")
+	}
+	return text, nil
+}
+
+func extractPDFStreams(data []byte) []pdfStreamPayload {
+	streams := make([]pdfStreamPayload, 0)
+	offset := 0
+	for offset < len(data) {
+		relativeStart := bytes.Index(data[offset:], []byte("stream"))
+		if relativeStart < 0 {
+			break
+		}
+		streamStart := offset + relativeStart
+		contentStart := streamStart + len("stream")
+		if contentStart < len(data) && data[contentStart] == '\r' {
+			contentStart++
+			if contentStart < len(data) && data[contentStart] == '\n' {
+				contentStart++
+			}
+		} else if contentStart < len(data) && data[contentStart] == '\n' {
+			contentStart++
+		}
+
+		relativeEnd := bytes.Index(data[contentStart:], []byte("endstream"))
+		if relativeEnd < 0 {
+			break
+		}
+		streamEnd := contentStart + relativeEnd
+		dictStart := bytes.LastIndex(data[:streamStart], []byte("<<"))
+		dict := []byte(nil)
+		if dictStart >= 0 {
+			dict = data[dictStart:streamStart]
+		}
+
+		streams = append(streams, pdfStreamPayload{
+			Dict: dict,
+			Data: bytes.TrimRight(data[contentStart:streamEnd], "\r\n"),
+		})
+		offset = streamEnd + len("endstream")
+	}
+	return streams
+}
+
+func decodePDFStreamCandidates(stream pdfStreamPayload) [][]byte {
+	candidates := [][]byte{stream.Data}
+	if !bytes.Contains(stream.Dict, []byte("/FlateDecode")) {
+		return candidates
+	}
+
+	if decoded, err := zlibDecode(stream.Data); err == nil {
+		candidates = append(candidates, decoded)
+		return candidates
+	}
+	if decoded, err := flateDecode(stream.Data); err == nil {
+		candidates = append(candidates, decoded)
+	}
+	return candidates
+}
+
+func zlibDecode(data []byte) ([]byte, error) {
+	reader, err := zlib.NewReader(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	defer reader.Close()
+	return io.ReadAll(reader)
+}
+
+func flateDecode(data []byte) ([]byte, error) {
+	reader := flate.NewReader(bytes.NewReader(data))
+	defer reader.Close()
+	return io.ReadAll(reader)
+}
+
+func extractPDFTextSegments(data []byte) []string {
+	segments := make([]string, 0)
+	for index := 0; index < len(data); index++ {
+		switch data[index] {
+		case '(':
+			value, next := readPDFLiteralString(data, index)
+			if strings.TrimSpace(value) != "" {
+				segments = append(segments, value)
+			}
+			index = next
+		case '<':
+			if index+1 < len(data) && data[index+1] == '<' {
+				continue
+			}
+			value, next := readPDFHexString(data, index)
+			if strings.TrimSpace(value) != "" {
+				segments = append(segments, value)
+			}
+			index = next
+		}
+	}
+	return segments
+}
+
+func readPDFLiteralString(data []byte, start int) (string, int) {
+	var builder strings.Builder
+	depth := 1
+	for index := start + 1; index < len(data); index++ {
+		ch := data[index]
+		if ch == '\\' {
+			if index+1 >= len(data) {
+				return builder.String(), index
+			}
+			next := data[index+1]
+			switch next {
+			case 'n':
+				builder.WriteByte('\n')
+			case 'r':
+				builder.WriteByte('\r')
+			case 't':
+				builder.WriteByte('\t')
+			case 'b', 'f':
+				builder.WriteByte(' ')
+			case '(', ')', '\\':
+				builder.WriteByte(next)
+			case '\r':
+				if index+2 < len(data) && data[index+2] == '\n' {
+					index++
+				}
+			case '\n':
+			default:
+				if next >= '0' && next <= '7' {
+					end := index + 1
+					for end < len(data) && end < index+4 && data[end] >= '0' && data[end] <= '7' {
+						end++
+					}
+					var value byte
+					for _, digit := range data[index+1 : end] {
+						value = value*8 + (digit - '0')
+					}
+					builder.WriteByte(value)
+					index = end - 1
+					continue
+				}
+				builder.WriteByte(next)
+			}
+			index++
+			continue
+		}
+		if ch == '(' {
+			depth++
+			builder.WriteByte(ch)
+			continue
+		}
+		if ch == ')' {
+			depth--
+			if depth == 0 {
+				return builder.String(), index
+			}
+			builder.WriteByte(ch)
+			continue
+		}
+		builder.WriteByte(ch)
+	}
+	return builder.String(), len(data) - 1
+}
+
+func readPDFHexString(data []byte, start int) (string, int) {
+	end := start + 1
+	for end < len(data) && data[end] != '>' {
+		end++
+	}
+	if end >= len(data) {
+		return "", len(data) - 1
+	}
+
+	raw := make([]byte, 0, end-start-1)
+	for _, ch := range data[start+1 : end] {
+		if (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F') {
+			raw = append(raw, ch)
+		}
+	}
+	if len(raw) == 0 {
+		return "", end
+	}
+	if len(raw)%2 == 1 {
+		raw = append(raw, '0')
+	}
+
+	decoded, err := hex.DecodeString(string(raw))
+	if err != nil {
+		return "", end
+	}
+	if len(decoded) >= 2 && decoded[0] == 0xfe && decoded[1] == 0xff {
+		return decodeUTF16BE(decoded[2:]), end
+	}
+	if looksUTF16BE(decoded) {
+		return decodeUTF16BE(decoded), end
+	}
+	return string(decoded), end
+}
+
+func looksUTF16BE(data []byte) bool {
+	if len(data) < 4 || len(data)%2 != 0 {
+		return false
+	}
+	zeroHighBytes := 0
+	for index := 0; index < len(data); index += 2 {
+		if data[index] == 0 {
+			zeroHighBytes++
+		}
+	}
+	return zeroHighBytes*2 >= len(data)/2
+}
+
+func decodeUTF16BE(data []byte) string {
+	values := make([]uint16, 0, len(data)/2)
+	for index := 0; index+1 < len(data); index += 2 {
+		values = append(values, uint16(data[index])<<8|uint16(data[index+1]))
+	}
+	return string(utf16.Decode(values))
+}
+
+func cleanPDFTextSegments(segments []string) string {
+	cleaned := make([]string, 0, len(segments))
+	for _, segment := range segments {
+		text := strings.TrimSpace(strings.Map(func(r rune) rune {
+			if r == '\n' || r == '\r' || r == '\t' {
+				return ' '
+			}
+			if r < 32 {
+				return -1
+			}
+			return r
+		}, segment))
+		text = strings.Join(strings.Fields(text), " ")
+		if text != "" {
+			cleaned = append(cleaned, text)
+		}
+	}
+	return strings.Join(uniqueStrings(cleaned), "\n")
+}
+
 func extractDocxText(data []byte) (string, error) {
 	reader, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
@@ -1795,17 +2784,26 @@ func extractDocxText(data []byte) (string, error) {
 			return "", err
 		}
 
-		matches := regexp.MustCompile(`<w:t[^>]*>(.*?)</w:t>`).FindAllSubmatch(xmlData, -1)
-		if len(matches) == 0 {
+		paragraphs := regexp.MustCompile(`(?s)<w:p\b.*?</w:p>`).FindAll(xmlData, -1)
+		if len(paragraphs) == 0 {
 			return "", errors.New("docx 文本为空")
 		}
 
-		segments := make([]string, 0, len(matches))
-		for _, match := range matches {
-			if len(match) < 2 {
+		segments := make([]string, 0, len(paragraphs))
+		textPattern := regexp.MustCompile(`(?s)<w:t[^>]*>(.*?)</w:t>`)
+		for _, paragraph := range paragraphs {
+			matches := textPattern.FindAllSubmatch(paragraph, -1)
+			if len(matches) == 0 {
 				continue
 			}
-			text := strings.TrimSpace(html.UnescapeString(string(match[1])))
+			var builder strings.Builder
+			for _, match := range matches {
+				if len(match) < 2 {
+					continue
+				}
+				builder.WriteString(html.UnescapeString(string(match[1])))
+			}
+			text := strings.TrimSpace(builder.String())
 			if text != "" {
 				segments = append(segments, text)
 			}

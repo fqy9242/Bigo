@@ -42,7 +42,11 @@ export function fetchCreateSubject(payload: { name: string; description?: string
   })
 }
 
-export function fetchCreateCategory(payload: { subjectId: number; name: string; description?: string }) {
+export function fetchCreateCategory(payload: {
+  subjectId: number
+  name: string
+  description?: string
+}) {
   return request.post<any>({
     url: '/banks/categories',
     params: payload,
@@ -50,7 +54,10 @@ export function fetchCreateCategory(payload: { subjectId: number; name: string; 
   })
 }
 
-export function fetchUpdateCategory(categoryId: number, payload: { name: string; description?: string }) {
+export function fetchUpdateCategory(
+  categoryId: number,
+  payload: { name: string; description?: string }
+) {
   return request.put<any>({
     url: `/banks/categories/${categoryId}`,
     params: payload,
@@ -72,6 +79,7 @@ export function fetchCreateBank(payload: {
   description?: string
   coverUrl?: string
   tags?: string[]
+  isPublic?: boolean
 }) {
   return request.post<Api.Bigo.BankItem>({
     url: '/banks',
@@ -89,6 +97,7 @@ export function fetchUpdateBank(
     description?: string
     coverUrl?: string
     tags?: string[]
+    isPublic?: boolean
   }
 ) {
   return request.put<Api.Bigo.BankItem>({
@@ -201,7 +210,7 @@ export function fetchDeleteQuestion(bankId: number, questionId: number) {
   })
 }
 
-export function fetchImportQuestions(bankId: number, file: File) {
+export function fetchImportQuestions(bankId: number, file: File, showSuccessMessage = true) {
   const formData = new FormData()
   formData.append('file', file)
 
@@ -211,11 +220,15 @@ export function fetchImportQuestions(bankId: number, file: File) {
     headers: {
       'Content-Type': 'multipart/form-data'
     },
-    showSuccessMessage: true
+    showSuccessMessage
   })
 }
 
-export function fetchAiParseQuestions(bankId: number, questionFiles: File[], answerFiles: File[] = []) {
+export function fetchAiParseQuestions(
+  bankId: number,
+  questionFiles: File[],
+  answerFiles: File[] = []
+) {
   const formData = new FormData()
   questionFiles.forEach((file) => {
     formData.append('questionFiles', file)
@@ -234,7 +247,10 @@ export function fetchAiParseQuestions(bankId: number, questionFiles: File[], ans
   })
 }
 
-export function fetchConfirmAiImportQuestions(bankId: number, questions: Api.Bigo.AIImportQuestionDraft[]) {
+export function fetchConfirmAiImportQuestions(
+  bankId: number,
+  questions: Api.Bigo.AIImportQuestionDraft[]
+) {
   return request.post<Api.Bigo.ImportResult>({
     url: `/banks/${bankId}/questions/ai-confirm`,
     params: {
@@ -249,20 +265,28 @@ export async function fetchExportPaperPdf(
   payload: {
     questionIds: number[]
     includeAnswerSheet: boolean
+    includeInlineAnswers?: boolean
   }
 ): Promise<Blob> {
   const userStore = useUserStore()
   const accessToken = userStore.accessToken
-  const normalizedToken = accessToken?.startsWith('Bearer ') ? accessToken : accessToken ? `Bearer ${accessToken}` : ''
-  const response = await fetch(`${import.meta.env.VITE_API_URL}/banks/${bankId}/questions/export-paper`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(normalizedToken ? { Authorization: normalizedToken } : {}),
-      ...(userStore.info?.userId ? { 'X-USER-ID': String(userStore.info.userId) } : {})
-    },
-    body: JSON.stringify(payload)
-  })
+  const normalizedToken = accessToken?.startsWith('Bearer ')
+    ? accessToken
+    : accessToken
+      ? `Bearer ${accessToken}`
+      : ''
+  const response = await fetch(
+    `${import.meta.env.VITE_API_URL}/banks/${bankId}/questions/export-paper`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(normalizedToken ? { Authorization: normalizedToken } : {}),
+        ...(userStore.info?.userId ? { 'X-USER-ID': String(userStore.info.userId) } : {})
+      },
+      body: JSON.stringify(payload)
+    }
+  )
 
   const contentType = response.headers.get('content-type') || ''
   if (contentType.includes('application/json')) {

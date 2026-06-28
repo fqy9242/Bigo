@@ -36,6 +36,11 @@ type ProfileVO struct {
 	WeeklyGrowth   int           `json:"weeklyGrowth"`
 }
 
+type UpdateProfileRequest struct {
+	Name      *string `json:"name"`
+	AvatarURL *string `json:"avatarUrl"`
+}
+
 type StatsRadarItemVO struct {
 	Subject string `json:"subject"`
 	Score   int    `json:"score"`

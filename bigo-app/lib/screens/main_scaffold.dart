@@ -32,7 +32,9 @@ class _MainScaffoldState extends State<MainScaffold> {
     if (location.startsWith('/home')) return 0;
     if (location.startsWith('/banks')) return 1;
     if (location.startsWith('/stats')) return 2;
-    if (location.startsWith('/profile')) return 3;
+    if (location.startsWith('/profile') || location.startsWith('/settings')) {
+      return 3;
+    }
     return 0;
   }
 

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../core/api_service.dart';
+import '../widgets/app_logo.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -30,30 +31,33 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text(
-          'Bigo 学习',
-          style: TextStyle(
-            fontSize: 24,
-            fontWeight: FontWeight.w900,
-            color: Color(0xFF0041D8),
-          ),
+        title: const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            AppLogo(size: 30, borderRadius: 9, withShadow: false),
+            SizedBox(width: 10),
+            Text(
+              'Bigo 学习',
+              style: TextStyle(
+                fontSize: 24,
+                fontWeight: FontWeight.w900,
+                color: Color(0xFF0041D8),
+              ),
+            ),
+          ],
         ),
         centerTitle: false,
         actions: <Widget>[
           IconButton(
             icon: const Icon(Icons.search),
-            onPressed: () {},
+            onPressed: () => context.go('/banks'),
           ),
-          IconButton(
-            icon: const Icon(Icons.refresh),
-            onPressed: _reload,
-          ),
+          IconButton(icon: const Icon(Icons.refresh), onPressed: _reload),
         ],
       ),
       body: FutureBuilder<Map<String, dynamic>>(
         future: _future,
-        builder:
-            (BuildContext context, AsyncSnapshot<Map<String, dynamic>> snapshot) {
+        builder: (BuildContext context, AsyncSnapshot<Map<String, dynamic>> snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting) {
             return const Center(child: CircularProgressIndicator());
           }
@@ -67,13 +71,13 @@ class _HomeScreenState extends State<HomeScreen> {
           }
 
           final Map<String, dynamic> data = snapshot.data!;
-          // DEBUG: 临时显示 API 原始返回，确认数据来源
-          debugPrint('[HOME_STATS] raw=$data');
           final dynamic recentBankRaw = data['recentBank'];
           final Map<String, dynamic>? recentBank = recentBankRaw is Map
               ? Map<String, dynamic>.from(recentBankRaw)
               : null;
-          final int progress = _asInt(recentBank?['progress']);
+          final int recentBankId = _asInt(recentBank?['id']);
+          final bool hasRecentBank = recentBank != null && recentBankId > 0;
+          final int progress = _clampPercent(_asInt(recentBank?['progress']));
 
           return RefreshIndicator(
             onRefresh: _reload,
@@ -214,8 +218,10 @@ class _HomeScreenState extends State<HomeScreen> {
                     children: <Widget>[
                       const Text(
                         '最近学习',
-                        style:
-                            TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                        style: TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.bold,
+                        ),
                       ),
                       TextButton(
                         onPressed: () => context.go('/banks'),
@@ -268,7 +274,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                         const SizedBox(height: 12),
                         Text(
-                          (recentBank?['name'] ?? '暂无最近题库').toString(),
+                          (recentBank?['name'] ?? '暂无最近学习').toString(),
                           style: const TextStyle(
                             color: Colors.white,
                             fontSize: 24,
@@ -299,18 +305,19 @@ class _HomeScreenState extends State<HomeScreen> {
                         LinearProgressIndicator(
                           value: progress / 100,
                           backgroundColor: Colors.white.withOpacity(0.2),
-                          valueColor:
-                              const AlwaysStoppedAnimation<Color>(Colors.white),
+                          valueColor: const AlwaysStoppedAnimation<Color>(
+                            Colors.white,
+                          ),
                           borderRadius: BorderRadius.circular(4),
                           minHeight: 8,
                         ),
                         const SizedBox(height: 24),
                         ElevatedButton(
-                          onPressed: recentBank == null
+                          onPressed: !hasRecentBank
                               ? null
                               : () => context.push(
-                                    '/bank_detail/${recentBank['id']}',
-                                  ),
+                                  '/practice/$recentBankId?mode=sequential',
+                                ),
                           style: ElevatedButton.styleFrom(
                             backgroundColor: Colors.white,
                             foregroundColor: const Color(0xFF0041D8),
@@ -355,9 +362,11 @@ class _HomeScreenState extends State<HomeScreen> {
                         Icons.fact_check,
                         const Color(0xFFFFF3E0),
                         const Color(0xFF7D4600),
-                        onTap: recentBank == null
+                        onTap: !hasRecentBank
                             ? () => context.go('/banks')
-                            : () => context.push('/practice/${recentBank['id']}?mode=wrong'),
+                            : () => context.push(
+                                '/practice/$recentBankId?mode=wrong',
+                              ),
                       ),
                       _buildActionCard(
                         'AI 问答',
@@ -443,6 +452,16 @@ class _HomeScreenState extends State<HomeScreen> {
     return int.tryParse(value?.toString() ?? '') ?? 0;
   }
 
+  int _clampPercent(int value) {
+    if (value < 0) {
+      return 0;
+    }
+    if (value > 100) {
+      return 100;
+    }
+    return value;
+  }
+
   String _formatDouble(dynamic value) {
     if (value is num) {
       return value.toStringAsFixed(value % 1 == 0 ? 0 : 1);
@@ -451,6 +470,3 @@ class _HomeScreenState extends State<HomeScreen> {
     return parsed.toStringAsFixed(parsed % 1 == 0 ? 0 : 1);
   }
 }
-
-
-

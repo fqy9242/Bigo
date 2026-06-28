@@ -1,12 +1,12 @@
 <template>
   <div class="bank-page">
     <section class="bank-overview">
-      <div class="overview-title">
-        <div class="overview-kicker">
-          <ElIcon><Collection /></ElIcon>
-          <span>学习资料库</span>
+        <div class="overview-title">
+          <div class="overview-kicker">
+            <ElIcon><Collection /></ElIcon>
+          <span>{{ publicMode ? '公开资料库' : '学习资料库' }}</span>
         </div>
-        <h1>我的题库</h1>
+        <h1>{{ publicMode ? '公开题库' : '我的题库' }}</h1>
         <p>{{ overviewText }}</p>
       </div>
 
@@ -39,7 +39,9 @@
         <div class="path-area">
           <ElBreadcrumb separator="/" class="bank-breadcrumb">
             <ElBreadcrumbItem>
-              <a href="javascript:void(0)" @click="goToLevel('subject')">我的题库</a>
+              <a href="javascript:void(0)" @click="goToLevel('subject')">
+                {{ publicMode ? '公开题库' : '我的题库' }}
+              </a>
             </ElBreadcrumbItem>
             <ElBreadcrumbItem v-if="currentSubject">
               <a href="javascript:void(0)" @click="goToLevel('category')">
@@ -63,6 +65,11 @@
         </div>
 
         <div class="header-actions">
+          <ElButton size="large" @click="togglePublicMode">
+            <ElIcon><Collection /></ElIcon>
+            {{ publicMode ? '返回我的题库' : '公开题库' }}
+          </ElButton>
+
           <div v-if="viewLevel === 'bank'" class="filter-tabs">
             <button
               v-for="option in statusFilters"
@@ -75,7 +82,13 @@
             </button>
           </div>
 
-          <ElButton type="primary" size="large" class="primary-page-action" @click="openPrimaryAction">
+          <ElButton
+            v-if="!publicMode"
+            type="primary"
+            size="large"
+            class="primary-page-action"
+            @click="openPrimaryAction"
+          >
             <ElIcon>
               <component :is="primaryActionIconComponent" />
             </ElIcon>
@@ -191,6 +204,9 @@
               <ElTag size="small" :type="bankStatusType(bank)" effect="light" round>
                 {{ bankStatusLabel(bank) }}
               </ElTag>
+              <ElTag v-if="bank.isPublic" size="small" type="success" effect="light" round>
+                公开
+              </ElTag>
             </div>
 
             <div v-if="bank.tags?.length" class="bank-tags">
@@ -238,7 +254,7 @@
               </ElButton>
             </div>
 
-            <div class="bank-secondary-actions">
+            <div v-if="bank.isOwner !== false" class="bank-secondary-actions">
               <ElButton link type="primary" @click="openEditBank(bank)">
                 <ElIcon><EditPen /></ElIcon>
                 编辑
@@ -269,7 +285,7 @@
           :image-size="120"
           description="当前筛选下暂无题库"
         >
-          <ElButton type="primary" @click="openCreateBank">新建题库</ElButton>
+          <ElButton v-if="!publicMode" type="primary" @click="openCreateBank">新建题库</ElButton>
         </ElEmpty>
       </div>
     </section>
@@ -349,6 +365,13 @@
             </ElSpace>
           </div>
         </ElFormItem>
+        <ElFormItem label="公开题库">
+          <ElSwitch
+            v-model="createForm.isPublic"
+            active-text="所有登录用户可练习"
+            inactive-text="仅自己可见"
+          />
+        </ElFormItem>
       </ElForm>
       <template #footer>
         <ElButton @click="createVisible = false">取消</ElButton>
@@ -360,6 +383,7 @@
 
 <script setup lang="ts">
   import {
+    fetchBankList,
     fetchSubjectList,
     fetchCreateSubject,
     fetchCreateCategory,
@@ -421,6 +445,7 @@
   const router = useRouter()
 
   const viewLevel = ref<ViewLevel>('subject')
+  const publicMode = ref(false)
   const subjectTree = ref<SubjectNode[]>([])
   const allBanks = ref<BankRecord[]>([])
   const currentSubject = ref<SubjectNode | null>(null)
@@ -452,7 +477,8 @@
   const createForm = reactive({
     name: '',
     description: '',
-    tags: [] as string[]
+    tags: [] as string[],
+    isPublic: false
   })
   const rules = reactive<FormRules>({
     name: [{ required: true, message: '请输入题库名称', trigger: 'blur' }]
@@ -486,6 +512,11 @@
   })
 
   const overviewText = computed(() => {
+    if (publicMode.value) {
+      return totalBankCount.value === 0
+        ? '这里会展示所有用户共享出来的题库。'
+        : `${totalBankCount.value} 个公开题库，累计 ${totalQuestionCount.value} 道题。`
+    }
     if (totalBankCount.value === 0) {
       return '从科目开始建立你的学习结构。'
     }
@@ -493,6 +524,9 @@
   })
 
   const contentTitle = computed(() => {
+    if (publicMode.value) {
+      return '公开题库'
+    }
     if (viewLevel.value === 'subject') {
       return '科目'
     }
@@ -503,6 +537,9 @@
   })
 
   const contentSubtitle = computed(() => {
+    if (publicMode.value) {
+      return `${displayBanks.value.length} 个公开题库 · ${totalQuestionCount.value} 道题`
+    }
     if (viewLevel.value === 'subject') {
       return `${totalCategoryCount.value} 个章节 · ${totalBankCount.value} 个题库`
     }
@@ -524,6 +561,9 @@
   })
 
   const primaryActionText = computed(() => {
+    if (publicMode.value) {
+      return '返回我的题库'
+    }
     if (viewLevel.value === 'subject') {
       return '添加科目'
     }
@@ -552,6 +592,9 @@
   })
 
   const currentCategoryQuestionCount = computed(() => {
+    if (publicMode.value) {
+      return totalQuestionCount.value
+    }
     if (!currentCategory.value) {
       return 0
     }
@@ -559,6 +602,9 @@
   })
 
   const currentCategoryBanks = computed(() => {
+    if (publicMode.value) {
+      return allBanks.value
+    }
     if (!currentCategory.value) {
       return allBanks.value
     }
@@ -625,6 +671,7 @@
   }
 
   const loadData = async () => {
+    publicMode.value = false
     const res = await fetchSubjectList()
 
     const banksExtract: BankRecord[] = []
@@ -683,6 +730,30 @@
     }
   }
 
+  const loadPublicBanks = async () => {
+    const list = await fetchBankList('public')
+    allBanks.value = list.map((bank): BankRecord => ({
+      ...bank,
+      subjectId: bank.subjectId || 0,
+      categoryId: bank.categoryId || 0,
+      subjectName: bank.subjectName || '',
+      categoryName: bank.categoryName || ''
+    }))
+    subjectTree.value = []
+    currentSubject.value = null
+    currentCategory.value = null
+    publicMode.value = true
+    viewLevel.value = 'bank'
+  }
+
+  const togglePublicMode = async () => {
+    if (publicMode.value) {
+      await loadData()
+      return
+    }
+    await loadPublicBanks()
+  }
+
   const selectSubject = (subject: SubjectNode) => {
     currentSubject.value = subject
     currentCategory.value = null
@@ -695,6 +766,9 @@
   }
 
   const goToLevel = (level: 'subject' | 'category') => {
+    if (publicMode.value) {
+      return
+    }
     if (level === 'subject') {
       currentSubject.value = null
       currentCategory.value = null
@@ -706,6 +780,10 @@
   }
 
   const openPrimaryAction = () => {
+    if (publicMode.value) {
+      loadData()
+      return
+    }
     if (viewLevel.value === 'subject') {
       openCreateSubject()
       return
@@ -792,6 +870,7 @@
     createForm.name = ''
     createForm.description = ''
     createForm.tags = []
+    createForm.isPublic = false
     tagInput.value = ''
     createVisible.value = true
   }
@@ -801,6 +880,7 @@
     createForm.name = bank.name || ''
     createForm.description = bank.description || ''
     createForm.tags = [...(bank.tags || [])]
+    createForm.isPublic = Boolean(bank.isPublic)
     tagInput.value = ''
     createVisible.value = true
   }
@@ -816,6 +896,7 @@
           subjectId: editingBank.value.subjectId,
           categoryId: editingBank.value.categoryId,
           description: createForm.description,
+          isPublic: createForm.isPublic,
           tags: createForm.tags
         })
       } else {
@@ -825,6 +906,7 @@
           subjectId: currentCategory.value.subjectId,
           categoryId: currentCategory.value.id,
           description: createForm.description,
+          isPublic: createForm.isPublic,
           tags: createForm.tags
         })
       }

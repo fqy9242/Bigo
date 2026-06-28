@@ -3,6 +3,7 @@ package handler
 import (
 	"github.com/gin-gonic/gin"
 
+	"bigo-backend-go/internal/model/dto"
 	"bigo-backend-go/internal/service"
 	"bigo-backend-go/pkg/response"
 )
@@ -22,6 +23,7 @@ func (h *UserHandler) RegisterRoutes(r *gin.RouterGroup) {
 	{
 		userGroup.GET("/home/stats", h.HomeStats)
 		userGroup.GET("/profile", h.Profile)
+		userGroup.PUT("/profile", h.UpdateProfile)
 		userGroup.GET("/stats/analysis", h.StatsAnalysis)
 	}
 }
@@ -39,6 +41,21 @@ func (h *UserHandler) HomeStats(c *gin.Context) {
 func (h *UserHandler) Profile(c *gin.Context) {
 	userID := c.GetInt64("userID")
 	res, err := h.userService.GetProfile(userID)
+	if err != nil {
+		response.Error(c, 500, err.Error())
+		return
+	}
+	response.Success(c, res)
+}
+
+func (h *UserHandler) UpdateProfile(c *gin.Context) {
+	userID := c.GetInt64("userID")
+	var req dto.UpdateProfileRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Error(c, 400, "请求参数错误")
+		return
+	}
+	res, err := h.userService.UpdateProfile(userID, req)
 	if err != nil {
 		response.Error(c, 500, err.Error())
 		return

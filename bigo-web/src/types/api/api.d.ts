@@ -77,6 +77,8 @@ declare namespace Api {
       progress: number
       studiedCount: number
       totalCount: number
+      isPublic?: boolean
+      isOwner?: boolean
       updatedAt?: string
     }
 
@@ -124,6 +126,8 @@ declare namespace Api {
       progress: number
       studiedCount: number
       totalCount: number
+      isPublic?: boolean
+      isOwner?: boolean
       tags?: string[]
       questions: QuestionItem[]
     }

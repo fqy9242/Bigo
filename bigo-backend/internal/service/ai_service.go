@@ -189,7 +189,7 @@ func (s *AiService) History(userID int64, page, limit int) (*dto.AiChatHistoryVO
 		for _, m := range messages {
 			messageVOs = append(messageVOs, dto.AiChatMessageVO{
 				ID:        m.ID,
-				Role:      string(m.RoleType),
+				Role:      clientChatRole(m.RoleType),
 				Content:   m.Content,
 				CreatedAt: m.CreatedAt.Format("2006-01-02 15:04:05"),
 			})
@@ -207,6 +207,19 @@ func (s *AiService) History(userID int64, page, limit int) (*dto.AiChatHistoryVO
 		Sessions: sessionVOs,
 		Total:    total,
 	}, nil
+}
+
+func clientChatRole(role model.ChatRoleEnum) string {
+	switch role {
+	case model.RoleUser:
+		return "user"
+	case model.RoleAssistant:
+		return "assistant"
+	case model.RoleSystem:
+		return "system"
+	default:
+		return strings.ToLower(strings.TrimSpace(string(role)))
+	}
 }
 
 func (s *AiService) GradeOpenQuestion(

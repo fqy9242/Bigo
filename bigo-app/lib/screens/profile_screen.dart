@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 
 import '../core/api_service.dart';
 import '../core/session_store.dart';
+import '../widgets/app_logo.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -31,9 +32,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text(
-          'Bigo 学习',
-          style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF0041D8)),
+        title: const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            AppLogo(size: 28, borderRadius: 8, withShadow: false),
+            SizedBox(width: 10),
+            Text(
+              'Bigo 学习',
+              style: TextStyle(
+                fontWeight: FontWeight.bold,
+                color: Color(0xFF0041D8),
+              ),
+            ),
+          ],
         ),
         centerTitle: false,
         actions: <Widget>[
@@ -45,8 +56,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       ),
       body: FutureBuilder<Map<String, dynamic>>(
         future: _future,
-        builder:
-            (BuildContext context, AsyncSnapshot<Map<String, dynamic>> snapshot) {
+        builder: (BuildContext context, AsyncSnapshot<Map<String, dynamic>> snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting) {
             return const Center(child: CircularProgressIndicator());
           }
@@ -108,17 +118,18 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                     ? Image.network(
                                         profile['avatarUrl'].toString(),
                                         fit: BoxFit.cover,
-                                        errorBuilder: (
-                                          BuildContext context,
-                                          Object error,
-                                          StackTrace? stackTrace,
-                                        ) {
-                                          return const Icon(
-                                            Icons.person,
-                                            color: Colors.white,
-                                            size: 40,
-                                          );
-                                        },
+                                        errorBuilder:
+                                            (
+                                              BuildContext context,
+                                              Object error,
+                                              StackTrace? stackTrace,
+                                            ) {
+                                              return const Icon(
+                                                Icons.person,
+                                                color: Colors.white,
+                                                size: 40,
+                                              );
+                                            },
                                       )
                                     : const Icon(
                                         Icons.person,
@@ -150,8 +161,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                         ),
                                         decoration: BoxDecoration(
                                           color: const Color(0xFF006E28),
-                                          borderRadius:
-                                              BorderRadius.circular(12),
+                                          borderRadius: BorderRadius.circular(
+                                            12,
+                                          ),
                                           border: Border.all(
                                             color: Colors.white,
                                             width: 1,
@@ -263,8 +275,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                   Text(
                                     '比上周提升 ${_asInt(profile['weeklyGrowth'])}%',
                                     style: TextStyle(
-                                      color: const Color(0xFF006E28)
-                                          .withOpacity(0.8),
+                                      color: const Color(
+                                        0xFF006E28,
+                                      ).withOpacity(0.8),
                                       fontSize: 10,
                                     ),
                                   ),
@@ -305,8 +318,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                 textBaseline: TextBaseline.alphabetic,
                                 children: <Widget>[
                                   Text(
-                                    _asDouble(profile['accuracyRate'])
-                                        .toStringAsFixed(1),
+                                    _asDouble(
+                                      profile['accuracyRate'],
+                                    ).toStringAsFixed(1),
                                     style: const TextStyle(
                                       color: Color(0xFF0041D8),
                                       fontSize: 28,
@@ -335,8 +349,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                   Text(
                                     '状态：非常稳定',
                                     style: TextStyle(
-                                      color: const Color(0xFF747687)
-                                          .withOpacity(0.8),
+                                      color: const Color(
+                                        0xFF747687,
+                                      ).withOpacity(0.8),
                                       fontSize: 10,
                                     ),
                                   ),
@@ -360,9 +375,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         _buildMenuItem(
                           Icons.bookmark,
                           '我的收藏',
-                          '${_asInt(profile['points']) ~/ 10} 个内容',
+                          '收藏题库',
                           const Color(0xFFE3F2FD),
                           Colors.blue,
+                          onTap: () => context.go('/banks?filter=favorite'),
                         ),
                         const SizedBox(height: 4),
                         _buildMenuItem(
@@ -388,6 +404,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           '',
                           Colors.white,
                           Colors.grey,
+                          onTap: () {
+                            context.push('/settings').then((_) {
+                              if (mounted) {
+                                _reload();
+                              }
+                            });
+                          },
                         ),
                         const SizedBox(height: 4),
                         _buildMenuItem(
@@ -404,8 +427,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           '',
                           Colors.white,
                           Colors.red,
-                          onTap: () {
-                            SessionStore.instance.clear();
+                          onTap: () async {
+                            await SessionStore.instance.clear();
+                            if (!context.mounted) {
+                              return;
+                            }
                             context.go('/login');
                           },
                         ),
@@ -446,7 +472,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           ],
                         ),
                         ElevatedButton(
-                          onPressed: () {},
+                          onPressed: () {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('邀请功能暂未开放')),
+                            );
+                          },
                           style: ElevatedButton.styleFrom(
                             backgroundColor: const Color(0xFF0041D8),
                             foregroundColor: Colors.white,
@@ -526,7 +556,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
             Expanded(
               child: Text(
                 title,
-                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 16,
+                ),
               ),
             ),
             if (isNew)
@@ -560,7 +593,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   bool _hasValidAvatar(Map<String, dynamic> profile) {
     final String url = (profile['avatarUrl'] ?? '').toString().trim();
-    return url.isNotEmpty && (url.startsWith('http://') || url.startsWith('https://'));
+    return url.isNotEmpty &&
+        (url.startsWith('http://') || url.startsWith('https://'));
   }
 
   int _asInt(dynamic value) {
