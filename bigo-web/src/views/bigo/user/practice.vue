@@ -60,11 +60,14 @@
               <span class="text">{{ option.text }}</span>
             </div>
 
-            <div v-if="isMultiChoice(currentQuestionType)" class="mt-4">
+            <ElSpace v-if="isMultiChoice(currentQuestionType)" class="mt-4">
+              <ElButton :disabled="answering || questionAnswered || memorizeMode" @click="selectAllMultiChoice">
+                全选
+              </ElButton>
               <ElButton type="primary" :disabled="answering || questionAnswered || memorizeMode" @click="submitMultiChoice">
                 提交多选答案
               </ElButton>
-            </div>
+            </ElSpace>
           </div>
 
           <div v-if="isBlankQuestion(currentQuestionType)" class="mt-4">
@@ -239,7 +242,7 @@
       </template>
     </ElDrawer>
 
-    <ElDialog v-model="noteDialogVisible" title="题目笔记" width="640px" destroy-on-close>
+    <ElDialog v-model="noteDialogVisible" title="题目笔记" width="640px" destroy-on-close draggable>
       <div v-loading="noteLoading">
         <BigoMarkdownEditor
           v-model="noteDraft"
@@ -1079,6 +1082,14 @@
 
     selectedOptions.value = [label]
     await submitAnswer({ selectedOption: label })
+  }
+
+  const selectAllMultiChoice = () => {
+    if (!isMultiChoice(currentQuestionType.value) || questionAnswered.value || answering.value || memorizeMode.value) {
+      return
+    }
+    selectedOptions.value = normalizedOptions.value.map((option) => option.label)
+    saveCurrentQuestionState()
   }
 
   const submitMultiChoice = async () => {

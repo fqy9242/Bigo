@@ -1131,6 +1131,23 @@ class _PracticeScreenState extends State<PracticeScreen>
     });
   }
 
+  void _selectAllMultiOptions(int optionCount) {
+    if (_submitting || _currentAnswered || _memorizeMode || optionCount <= 0) {
+      return;
+    }
+    setState(() {
+      _selectedOptions
+        ..clear()
+        ..addAll(
+          List<String>.generate(
+            optionCount,
+            (int index) => _optionLabel(index),
+          ),
+        );
+      _saveCurrentAnswerState();
+    });
+  }
+
   Future<void> _submitMultiOptions() async {
     if (_submitting || _currentAnswered) {
       return;
@@ -2632,12 +2649,24 @@ class _PracticeScreenState extends State<PracticeScreen>
                 !_currentAnswered &&
                 !_memorizeMode) ...<Widget>[
               const SizedBox(height: 6),
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton(
-                  onPressed: _submitting ? null : _submitMultiOptions,
-                  child: const Text('提交答案'),
-                ),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: _submitting
+                          ? null
+                          : () => _selectAllMultiOptions(options.length),
+                      child: const Text('全选'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: ElevatedButton(
+                      onPressed: _submitting ? null : _submitMultiOptions,
+                      child: const Text('提交答案'),
+                    ),
+                  ),
+                ],
               ),
             ],
           ],
