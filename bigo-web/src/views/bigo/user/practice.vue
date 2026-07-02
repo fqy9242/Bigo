@@ -61,7 +61,7 @@
             </div>
 
             <div v-if="isMultiChoice(currentQuestionType)" class="mt-4">
-              <ElButton type="primary" :disabled="answering || questionAnswered" @click="submitMultiChoice">
+              <ElButton type="primary" :disabled="answering || questionAnswered || memorizeMode" @click="submitMultiChoice">
                 提交多选答案
               </ElButton>
             </div>
@@ -71,13 +71,13 @@
             <ElInput
               v-model.trim="blankAnswer"
               placeholder="请输入填空答案"
-              :disabled="answering || questionAnswered"
+              :disabled="answering || questionAnswered || memorizeMode"
               @keyup.enter="submitBlankAnswer"
             />
             <ElButton
               class="mt-3"
               type="primary"
-              :disabled="answering || questionAnswered"
+              :disabled="answering || questionAnswered || memorizeMode"
               @click="submitBlankAnswer"
             >
               提交答案
@@ -93,14 +93,14 @@
                 placeholder="请输入你的作答，可粘贴、拖拽或选择图片"
                 :min-height="slot.isSubQuestion ? 220 : 280"
                 :upload-image="uploadAnswerImage"
-                :disabled="answering || questionAnswered"
+                :disabled="answering || questionAnswered || memorizeMode"
               />
             </div>
             <ElButton
               class="mt-3"
               type="primary"
               :loading="answering"
-              :disabled="answering || questionAnswered"
+              :disabled="answering || questionAnswered || memorizeMode"
               @click="submitOpenAnswer"
             >
               提交 AI 判分
@@ -108,6 +108,7 @@
           </div>
 
           <div class="practice-actions mt-4">
+            <ElCheckbox v-model="memorizeMode">背题模式</ElCheckbox>
             <ElCheckbox v-model="autoNextOnCorrect">答对自动下一题</ElCheckbox>
             <div class="practice-nav">
               <ElButton :disabled="answering || !canGoPreviousQuestion" @click="goPreviousQuestion">
@@ -121,14 +122,14 @@
             </div>
           </div>
 
-          <div v-if="questionAnswered" class="answer-result mt-4">
+          <div v-if="questionAnswered || memorizeMode" class="answer-result mt-4">
             <ElAlert
-              :type="answerCorrect ? 'success' : 'error'"
-              :title="answerCorrect ? '回答正确' : '回答错误'"
+              :type="questionAnswered ? (answerCorrect ? 'success' : 'error') : 'info'"
+              :title="questionAnswered ? (answerCorrect ? '回答正确' : '回答错误') : '背题模式：已显示答案'"
               :closable="false"
             />
-            <div class="result-item mt-3"><strong>正确答案：</strong>{{ answerText }}</div>
-            <div v-if="answerAnalysis" class="result-item mt-2"><strong>解析：</strong>{{ answerAnalysis }}</div>
+            <div class="result-item mt-3"><strong>正确答案：</strong>{{ visibleAnswerText }}</div>
+            <div v-if="visibleAnswerAnalysis" class="result-item mt-2"><strong>解析：</strong>{{ visibleAnswerAnalysis }}</div>
             <div v-if="aiScore !== undefined" class="result-item mt-2"><strong>AI 得分：</strong>{{ aiScore }}</div>
             <div v-if="aiFeedback" class="result-item mt-2"><strong>AI 反馈：</strong>{{ aiFeedback }}</div>
           </div>
@@ -321,7 +322,28 @@
     text: string
   }
 
-  type PracticeQuestion = Api.Bigo.QuestionItem & { questionType?: string }
+  interface PracticeAnswerState {
+    selectedOptions: string[]
+    correctOptions: string[]
+    blankAnswer: string
+    openSubAnswers: Record<string, string>
+    questionAnswered: boolean
+    answerCorrect: boolean
+    answerText: string
+    answerAnalysis: string
+    aiScore?: number
+    aiFeedback: string
+    aiContent: string
+    aiError: string
+  }
+
+  type PracticeQuestion = Api.Bigo.QuestionItem & {
+    questionType?: string
+    selectedOption?: string
+    correctAnswer?: string
+    aiScore?: number
+    aiFeedback?: string
+  }
 
   const route = useRoute()
   const bankId = computed(() => Number(route.params.bankId || 0))
@@ -349,6 +371,10 @@
   const aiFeedback = ref('')
   const answering = ref(false)
   const autoNextOnCorrect = ref(true)
+  const memorizeStorageKey = 'bigo.practice.memorizeMode'
+  const memorizeMode = ref(
+    typeof window !== 'undefined' && window.localStorage.getItem(memorizeStorageKey) === 'true'
+  )
   const autoNextTimer = ref<number>()
 
   const aiLoading = ref(false)
@@ -368,6 +394,7 @@
   const draftChapter = ref<string>()
 
   const answerSheetVisible = ref(false)
+  const answerStateCache = ref<Record<string, PracticeAnswerState>>({})
 
   const currentQuestion = computed<PracticeQuestion>(() => {
     return questions.value[currentIndex.value] || ({} as PracticeQuestion)
@@ -540,14 +567,52 @@
       .filter((item) => /^[A-H]$/.test(item))
   }
 
+  const resolveChoiceAnswerLabels = (value: string): string[] => {
+    const labels = parseOptionLabels(value)
+    if (labels.length > 0) {
+      return labels
+    }
+
+    if (!isJudgeQuestion(currentQuestionType.value)) {
+      return []
+    }
+
+    const normalized = value.trim().toLowerCase()
+    if (/错误|不正确|错|false|×|✗/.test(normalized)) {
+      return ['B']
+    }
+    if (/正确|对|true|√|✓/.test(normalized)) {
+      return ['A']
+    }
+    return []
+  }
+
   const joinOptionLabels = (labels: string[]) => labels.map((item) => item.trim().toUpperCase()).join(',')
 
-  const optionClass = (label: string) => {
+  const memorizeCorrectOptions = computed(() => {
+    if (!memorizeMode.value || questionAnswered.value || !isChoiceQuestion(currentQuestionType.value)) {
+      return []
+    }
+    return resolveChoiceAnswerLabels(String(currentQuestion.value.answer || '').trim())
+  })
+
+  const visibleCorrectOptions = computed(() => {
     if (questionAnswered.value) {
-      if (correctOptions.value.includes(label)) {
+      return correctOptions.value
+    }
+    if (memorizeMode.value) {
+      return memorizeCorrectOptions.value
+    }
+    return []
+  })
+
+  const optionClass = (label: string) => {
+    if (questionAnswered.value || memorizeMode.value) {
+      const correctLabels = visibleCorrectOptions.value
+      if (correctLabels.includes(label)) {
         return 'is-correct'
       }
-      if (selectedOptions.value.includes(label) && !correctOptions.value.includes(label)) {
+      if (questionAnswered.value && selectedOptions.value.includes(label) && !correctLabels.includes(label)) {
         return 'is-wrong'
       }
       return ''
@@ -580,6 +645,132 @@
     aiFeedback.value = ''
     aiContent.value = ''
     aiError.value = ''
+  }
+
+  const questionStateKey = (question: PracticeQuestion = currentQuestion.value) => {
+    const questionId = Number(question?.id || 0)
+    if (!bankId.value || !questionId) {
+      return ''
+    }
+    return `${bankId.value}:${questionId}`
+  }
+
+  const captureQuestionState = (): PracticeAnswerState => ({
+    selectedOptions: [...selectedOptions.value],
+    correctOptions: [...correctOptions.value],
+    blankAnswer: blankAnswer.value,
+    openSubAnswers: { ...openSubAnswers.value },
+    questionAnswered: questionAnswered.value,
+    answerCorrect: answerCorrect.value,
+    answerText: answerText.value,
+    answerAnalysis: answerAnalysis.value,
+    aiScore: aiScore.value,
+    aiFeedback: aiFeedback.value,
+    aiContent: aiContent.value,
+    aiError: aiError.value
+  })
+
+  const buildCompletedQuestionState = (question: PracticeQuestion): PracticeAnswerState | undefined => {
+    if (question.completed !== true && typeof question.correct !== 'boolean') {
+      return undefined
+    }
+
+    const correctAnswer = String(question.correctAnswer || question.answer || '').trim()
+    const selectedAnswer = String(question.selectedOption || '').trim()
+    const type = normalizePracticeQuestionType(question)
+    const choiceLabels = isBlankQuestion(type) || isOpenQuestion(type) ? [] : resolveChoiceAnswerLabels(correctAnswer)
+
+    return {
+      selectedOptions: selectedAnswer ? parseOptionLabels(selectedAnswer) : [],
+      correctOptions: choiceLabels,
+      blankAnswer: isBlankQuestion(type) ? selectedAnswer : '',
+      openSubAnswers: {},
+      questionAnswered: true,
+      answerCorrect: question.correct === true,
+      answerText: buildCorrectAnswerText(correctAnswer),
+      answerAnalysis: String(question.analysis || '').trim(),
+      aiScore: question.aiScore,
+      aiFeedback: String(question.aiFeedback || '').trim(),
+      aiContent: '',
+      aiError: ''
+    }
+  }
+
+  const hasQuestionStateContent = (state: PracticeAnswerState) => {
+    return (
+      state.questionAnswered ||
+      state.selectedOptions.length > 0 ||
+      state.blankAnswer.trim().length > 0 ||
+      Object.values(state.openSubAnswers).some((value) => String(value || '').trim().length > 0) ||
+      state.aiContent.trim().length > 0 ||
+      state.aiError.trim().length > 0
+    )
+  }
+
+  const saveCurrentQuestionState = () => {
+    const key = questionStateKey()
+    if (!key) {
+      return
+    }
+
+    const state = captureQuestionState()
+    const nextCache = { ...answerStateCache.value }
+    if (hasQuestionStateContent(state)) {
+      nextCache[key] = state
+    } else {
+      delete nextCache[key]
+    }
+    answerStateCache.value = nextCache
+  }
+
+  const restoreQuestionState = (state?: PracticeAnswerState) => {
+    clearAutoNextTimer()
+    if (!state) {
+      resetQuestionState()
+      return
+    }
+
+    selectedOptions.value = [...state.selectedOptions]
+    correctOptions.value = [...state.correctOptions]
+    blankAnswer.value = state.blankAnswer
+    openSubAnswers.value = { ...state.openSubAnswers }
+    questionAnswered.value = state.questionAnswered
+    answerCorrect.value = state.answerCorrect
+    answerText.value = state.answerText
+    answerAnalysis.value = state.answerAnalysis
+    aiScore.value = state.aiScore
+    aiFeedback.value = state.aiFeedback
+    aiContent.value = state.aiContent
+    aiError.value = state.aiError
+  }
+
+  const restoreCurrentQuestionState = () => {
+    const key = questionStateKey()
+    const cachedState = key ? answerStateCache.value[key] : undefined
+    restoreQuestionState(cachedState || buildCompletedQuestionState(currentQuestion.value))
+  }
+
+  const clearCurrentBankAnswerStates = () => {
+    const prefix = `${bankId.value}:`
+    answerStateCache.value = Object.fromEntries(
+      Object.entries(answerStateCache.value).filter(([key]) => !key.startsWith(prefix))
+    )
+  }
+
+  const switchToQuestion = (index: number, options: { closeAnswerSheet?: boolean } = {}) => {
+    if (index < 0 || index >= questions.value.length) {
+      return false
+    }
+
+    if (index !== currentIndex.value) {
+      saveCurrentQuestionState()
+      currentIndex.value = index
+      restoreCurrentQuestionState()
+    }
+    if (options.closeAnswerSheet) {
+      answerSheetVisible.value = false
+    }
+    return true
   }
 
   const resolveNextIndex = () => {
@@ -661,25 +852,47 @@
     resolveNextIndex()
   }
 
-  const loadBankDetail = async () => {
+  const loadBankDetail = async (options: { preserveState?: boolean } = {}) => {
     if (!bankId.value) {
       return
     }
 
+    if (options.preserveState !== false) {
+      saveCurrentQuestionState()
+    }
     const detail = await fetchBankDetail(bankId.value)
     bankDetail.value = detail
     allQuestions.value = detail.questions || []
     refreshQuestions()
-    resetQuestionState()
+    if (options.preserveState === false) {
+      resetQuestionState()
+    } else {
+      restoreCurrentQuestionState()
+    }
   }
 
-  const updateLocalQuestionResult = (questionId: number, correct: boolean) => {
+  const updateLocalQuestionResult = (
+    questionId: number,
+    result: {
+      correct: boolean
+      selectedOption?: string
+      correctAnswer?: string
+      analysis?: string
+      aiScore?: number
+      aiFeedback?: string
+    }
+  ) => {
     allQuestions.value = allQuestions.value.map((item) => {
       if (item.id === questionId) {
         return {
           ...item,
           completed: true,
-          correct
+          correct: result.correct,
+          selectedOption: result.selectedOption,
+          correctAnswer: result.correctAnswer,
+          analysis: result.analysis ?? item.analysis,
+          aiScore: result.aiScore,
+          aiFeedback: result.aiFeedback
         }
       }
       return item
@@ -690,7 +903,12 @@
         return {
           ...item,
           completed: true,
-          correct
+          correct: result.correct,
+          selectedOption: result.selectedOption,
+          correctAnswer: result.correctAnswer,
+          analysis: result.analysis ?? item.analysis,
+          aiScore: result.aiScore,
+          aiFeedback: result.aiFeedback
         }
       }
       return item
@@ -721,7 +939,7 @@
       return correctAnswer || '-'
     }
 
-    const labels = parseOptionLabels(correctAnswer)
+    const labels = resolveChoiceAnswerLabels(correctAnswer)
     if (labels.length === 0) {
       return correctAnswer || '-'
     }
@@ -734,6 +952,62 @@
       })
       .join('；')
   }
+
+  const buildOpenReferenceAnswer = () => {
+    const parts: string[] = []
+    const answer = String(currentQuestion.value.answer || '').trim()
+    if (answer) {
+      parts.push(answer)
+    }
+    currentOpenSubQuestions.value.forEach((item, index) => {
+      const subAnswer = String(item.answer || '').trim()
+      if (subAnswer) {
+        parts.push(`小问 ${index + 1} 参考答案：${subAnswer}`)
+      }
+    })
+    return parts.join('\n\n')
+  }
+
+  const buildOpenReferenceAnalysis = () => {
+    const parts: string[] = []
+    const analysis = String(currentQuestion.value.analysis || '').trim()
+    if (analysis) {
+      parts.push(analysis)
+    }
+    currentOpenSubQuestions.value.forEach((item, index) => {
+      const subAnalysis = String(item.analysis || '').trim()
+      if (subAnalysis) {
+        parts.push(`小问 ${index + 1} 解析：${subAnalysis}`)
+      }
+    })
+    return parts.join('\n\n')
+  }
+
+  const visibleAnswerText = computed(() => {
+    if (questionAnswered.value) {
+      return answerText.value
+    }
+    if (!memorizeMode.value) {
+      return ''
+    }
+    if (isOpenQuestion(currentQuestionType.value)) {
+      return buildOpenReferenceAnswer() || '-'
+    }
+    return buildCorrectAnswerText(String(currentQuestion.value.answer || '').trim())
+  })
+
+  const visibleAnswerAnalysis = computed(() => {
+    if (questionAnswered.value) {
+      return answerAnalysis.value
+    }
+    if (!memorizeMode.value) {
+      return ''
+    }
+    if (isOpenQuestion(currentQuestionType.value)) {
+      return buildOpenReferenceAnalysis()
+    }
+    return String(currentQuestion.value.analysis || '').trim()
+  })
 
   const submitAnswer = async (payload: { selectedOption?: string; userAnswer?: string; correct?: boolean }) => {
     if (!bankId.value || !currentQuestion.value?.id || answering.value) {
@@ -750,21 +1024,31 @@
       })
 
       const correct = result.correct === true
-      const correctAnswer = String(result.correctAnswer || '').trim()
+      const selectedAnswer = String(result.selectedOption || payload.selectedOption || payload.userAnswer || '').trim()
+      const correctAnswer = String(result.correctAnswer || currentQuestion.value.answer || '').trim()
+      const analysis = String(result.analysis || currentQuestion.value.analysis || '').trim()
       questionAnswered.value = true
       answerCorrect.value = correct
       answerText.value = buildCorrectAnswerText(correctAnswer)
-      answerAnalysis.value = String(result.analysis || currentQuestion.value.analysis || '').trim()
+      answerAnalysis.value = analysis
       aiScore.value = result.aiScore
       aiFeedback.value = String(result.aiFeedback || '').trim()
 
       if (isBlankQuestion(currentQuestionType.value) || isOpenQuestion(currentQuestionType.value)) {
         correctOptions.value = []
       } else {
-        correctOptions.value = parseOptionLabels(correctAnswer)
+        correctOptions.value = resolveChoiceAnswerLabels(correctAnswer)
       }
 
-      updateLocalQuestionResult(currentQuestion.value.id, correct)
+      updateLocalQuestionResult(currentQuestion.value.id, {
+        correct,
+        selectedOption: selectedAnswer,
+        correctAnswer,
+        analysis,
+        aiScore: result.aiScore,
+        aiFeedback: String(result.aiFeedback || '').trim()
+      })
+      saveCurrentQuestionState()
 
       if (autoNextOnCorrect.value && correct) {
         const answeredQuestionId = currentQuestion.value.id
@@ -780,7 +1064,7 @@
   }
 
   const onChoiceOptionClick = async (label: string) => {
-    if (!isChoiceQuestion(currentQuestionType.value) || questionAnswered.value || answering.value) {
+    if (!isChoiceQuestion(currentQuestionType.value) || questionAnswered.value || answering.value || memorizeMode.value) {
       return
     }
 
@@ -798,7 +1082,7 @@
   }
 
   const submitMultiChoice = async () => {
-    if (!isMultiChoice(currentQuestionType.value) || questionAnswered.value || answering.value) {
+    if (!isMultiChoice(currentQuestionType.value) || questionAnswered.value || answering.value || memorizeMode.value) {
       return
     }
     if (selectedOptions.value.length === 0) {
@@ -812,7 +1096,7 @@
   }
 
   const submitBlankAnswer = async () => {
-    if (!isBlankQuestion(currentQuestionType.value) || questionAnswered.value || answering.value) {
+    if (!isBlankQuestion(currentQuestionType.value) || questionAnswered.value || answering.value || memorizeMode.value) {
       return
     }
     const value = blankAnswer.value.trim()
@@ -825,7 +1109,7 @@
   }
 
   const submitOpenAnswer = async () => {
-    if (!isOpenQuestion(currentQuestionType.value) || questionAnswered.value || answering.value) {
+    if (!isOpenQuestion(currentQuestionType.value) || questionAnswered.value || answering.value || memorizeMode.value) {
       return
     }
     const value = buildOpenUserAnswerText(openAnswerSlots.value, openSubAnswers.value)
@@ -953,8 +1237,7 @@
       return
     }
 
-    currentIndex.value -= 1
-    resetQuestionState()
+    switchToQuestion(currentIndex.value - 1)
   }
 
   const goNextQuestion = (options: { fromQuestionId?: number; silent?: boolean } = {}) => {
@@ -967,15 +1250,11 @@
     }
 
     if (currentIndex.value < questions.value.length - 1) {
-      currentIndex.value += 1
-      resetQuestionState()
-      return true
+      return switchToQuestion(currentIndex.value + 1)
     }
 
     if (nextUnansweredIndex.value >= 0) {
-      currentIndex.value = nextUnansweredIndex.value
-      resetQuestionState()
-      return true
+      return switchToQuestion(nextUnansweredIndex.value)
     }
 
     if (!options.silent) {
@@ -989,10 +1268,49 @@
     return false
   }
 
+  const shouldIgnoreKeyboardNavigation = (target: EventTarget | null) => {
+    if (
+      answering.value ||
+      modeDialogVisible.value ||
+      noteDialogVisible.value ||
+      notesDrawerVisible.value ||
+      answerSheetVisible.value
+    ) {
+      return true
+    }
+
+    if (!(target instanceof HTMLElement)) {
+      return false
+    }
+
+    return Boolean(
+      target.closest(
+        'input, textarea, select, button, [contenteditable="true"], .el-input, .el-textarea, .cm-editor, .ProseMirror'
+      )
+    )
+  }
+
+  const handlePracticeKeydown = (event: KeyboardEvent) => {
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
+      return
+    }
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') {
+      return
+    }
+    if (shouldIgnoreKeyboardNavigation(event.target)) {
+      return
+    }
+
+    event.preventDefault()
+    if (event.key === 'ArrowUp') {
+      goPreviousQuestion()
+      return
+    }
+    goNextQuestion()
+  }
+
   const switchQuestion = (index: number) => {
-    currentIndex.value = index
-    resetQuestionState()
-    answerSheetVisible.value = false
+    switchToQuestion(index, { closeAnswerSheet: true })
   }
 
   const sheetItemClass = (item: Api.Bigo.QuestionItem, index: number) => {
@@ -1018,7 +1336,8 @@
     })
 
     await fetchResetPractice(bankId.value)
-    await loadBankDetail()
+    clearCurrentBankAnswerStates()
+    await loadBankDetail({ preserveState: false })
     answerSheetVisible.value = false
   }
 
@@ -1031,6 +1350,7 @@
     if (cachedContent) {
       aiError.value = ''
       aiContent.value = cachedContent
+      saveCurrentQuestionState()
       return
     }
 
@@ -1043,8 +1363,10 @@
       if (content) {
         cacheQuestionAIExplanation(currentQuestion.value.id, content)
       }
+      saveCurrentQuestionState()
     } catch (error: any) {
       aiError.value = error?.message || '生成失败，请稍后重试'
+      saveCurrentQuestionState()
     } finally {
       aiLoading.value = false
     }
@@ -1071,7 +1393,7 @@
       return undefined
     }
 
-    const includeAnswerContext = questionAnswered.value
+    const includeAnswerContext = questionAnswered.value || memorizeMode.value
     return {
       bankId: bankId.value,
       bankName: bankDetail.value?.name,
@@ -1081,8 +1403,8 @@
       chapter: questionChapter(question),
       options: normalizedOptions.value.map((option) => `${option.label}. ${option.text}`),
       subQuestions: currentOpenSubQuestions.value.map((item, index) => `小问 ${index + 1}：${String(item.title || '').trim()}`),
-      answer: includeAnswerContext ? String(question.answer || answerText.value || '').trim() : undefined,
-      analysis: includeAnswerContext ? String(answerAnalysis.value || question.analysis || '').trim() : undefined
+      answer: includeAnswerContext ? String(visibleAnswerText.value || question.answer || '').trim() : undefined,
+      analysis: includeAnswerContext ? String(visibleAnswerAnalysis.value || question.analysis || '').trim() : undefined
     }
   }
 
@@ -1107,8 +1429,9 @@
     chapterFilter.value = draftMode.value === 'chapter' ? draftChapter.value : undefined
 
     modeDialogVisible.value = false
+    saveCurrentQuestionState()
     refreshQuestions()
-    resetQuestionState()
+    restoreCurrentQuestionState()
   }
 
   const openAnswerSheet = () => {
@@ -1127,8 +1450,9 @@
       chapterFilter.value = chapter || undefined
 
       if (allQuestions.value.length > 0) {
+        saveCurrentQuestionState()
         refreshQuestions()
-        resetQuestionState()
+        restoreCurrentQuestionState()
       }
     },
     { immediate: true }
@@ -1142,6 +1466,12 @@
     { immediate: true }
   )
 
+  watch(memorizeMode, (value) => {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(memorizeStorageKey, String(value))
+    }
+  })
+
   watch(
     () => [
       bankId.value,
@@ -1154,7 +1484,10 @@
       currentOpenSubQuestions.value.map((item) => item.title).join('|'),
       questionAnswered.value,
       answerText.value,
-      answerAnalysis.value
+      answerAnalysis.value,
+      memorizeMode.value,
+      visibleAnswerText.value,
+      visibleAnswerAnalysis.value
     ],
     () => {
       syncAiPracticeContext()
@@ -1162,7 +1495,13 @@
     { immediate: true }
   )
 
+  onMounted(() => {
+    window.addEventListener('keydown', handlePracticeKeydown)
+  })
+
   onUnmounted(() => {
+    window.removeEventListener('keydown', handlePracticeKeydown)
+    saveCurrentQuestionState()
     clearAutoNextTimer()
     mittBus.emit('setAiPracticeContext', undefined)
   })

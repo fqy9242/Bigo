@@ -62,6 +62,7 @@ class _PracticeScreenState extends State<PracticeScreen>
   bool? _answerCorrect;
   bool _currentAnswered = false;
   bool _autoNextOnCorrect = true;
+  bool _memorizeMode = false;
   String? _correctTextAnswer;
   String _resultMessage = '';
   String _resultAnalysis = '';
@@ -116,6 +117,7 @@ class _PracticeScreenState extends State<PracticeScreen>
     }
     setState(() {
       _autoNextOnCorrect = AppSettingsStore.instance.autoNextOnCorrect;
+      _memorizeMode = AppSettingsStore.instance.memorizeMode;
     });
   }
 
@@ -1207,6 +1209,22 @@ class _PracticeScreenState extends State<PracticeScreen>
     });
   }
 
+  void _handleQuestionSwipe(DragEndDetails details) {
+    if (_submitting || _practiceQuestions.isEmpty) {
+      return;
+    }
+
+    final double velocity = details.primaryVelocity ?? 0;
+    const double minSwipeVelocity = 420;
+    if (velocity <= -minSwipeVelocity) {
+      unawaited(_goNextQuestion());
+      return;
+    }
+    if (velocity >= minSwipeVelocity) {
+      _goPreviousQuestion();
+    }
+  }
+
   Future<void> _showModeSelector() async {
     final List<String> typeOptions = _availableTypes();
     final List<String> chapterOptions = _availableChapters();
@@ -2232,11 +2250,15 @@ class _PracticeScreenState extends State<PracticeScreen>
                     else if (allCompleted)
                       _buildCompletedState(_practiceQuestions)
                     else if (current != null)
-                      _buildQuestionCard(
-                        question: current,
-                        total: _practiceQuestions.length,
-                        questionType: questionType,
-                        options: options,
+                      GestureDetector(
+                        behavior: HitTestBehavior.translucent,
+                        onHorizontalDragEnd: _handleQuestionSwipe,
+                        child: _buildQuestionCard(
+                          question: current,
+                          total: _practiceQuestions.length,
+                          questionType: questionType,
+                          options: options,
+                        ),
                       )
                     else
                       const Text('暂无可练习题目'),
@@ -2478,6 +2500,10 @@ class _PracticeScreenState extends State<PracticeScreen>
     final bool isMultiChoice = _isMultiChoiceType(questionType);
     final bool isFillBlank = _isFillBlankType(questionType);
     final String noteContent = _currentNoteContent(question);
+    final bool memorizeReveal = _memorizeMode && !_currentAnswered;
+    final Set<String> memorizeCorrectOptions = memorizeReveal
+        ? _revealedCorrectOptionsFor(question)
+        : const <String>{};
 
     return Container(
       width: double.infinity,
@@ -2538,12 +2564,16 @@ class _PracticeScreenState extends State<PracticeScreen>
             const SizedBox(height: 10),
             ...List<Widget>.generate(options.length, (int index) {
               final String optionLabel = _optionLabel(index);
-              final _OptionStyle style = _buildOptionStyle(optionLabel);
+              final _OptionStyle style = _buildOptionStyle(
+                optionLabel,
+                revealAnswers: memorizeReveal,
+                revealedCorrectOptions: memorizeCorrectOptions,
+              );
 
               return Padding(
                 padding: const EdgeInsets.only(bottom: 10),
                 child: OutlinedButton(
-                  onPressed: (_submitting || _currentAnswered)
+                  onPressed: (_submitting || _currentAnswered || _memorizeMode)
                       ? null
                       : () {
                           if (isMultiChoice) {
@@ -2598,7 +2628,9 @@ class _PracticeScreenState extends State<PracticeScreen>
                 ),
               );
             }),
-            if (isMultiChoice && !_currentAnswered) ...<Widget>[
+            if (isMultiChoice &&
+                !_currentAnswered &&
+                !_memorizeMode) ...<Widget>[
               const SizedBox(height: 6),
               SizedBox(
                 width: double.infinity,
@@ -2621,7 +2653,7 @@ class _PracticeScreenState extends State<PracticeScreen>
             const SizedBox(height: 10),
             TextField(
               controller: _blankAnswerController,
-              enabled: !_currentAnswered && !_submitting,
+              enabled: !_currentAnswered && !_submitting && !_memorizeMode,
               decoration: const InputDecoration(
                 hintText: '输入你的答案',
                 border: OutlineInputBorder(),
@@ -2631,7 +2663,9 @@ class _PracticeScreenState extends State<PracticeScreen>
             SizedBox(
               width: double.infinity,
               child: ElevatedButton(
-                onPressed: _submitting ? null : _submitFillBlankAnswer,
+                onPressed: (_submitting || _currentAnswered || _memorizeMode)
+                    ? null
+                    : _submitFillBlankAnswer,
                 child: const Text('提交答案'),
               ),
             ),
@@ -2648,7 +2682,7 @@ class _PracticeScreenState extends State<PracticeScreen>
             const SizedBox(height: 10),
             TextField(
               controller: _openAnswerController,
-              enabled: !_currentAnswered && !_submitting,
+              enabled: !_currentAnswered && !_submitting && !_memorizeMode,
               minLines: 4,
               maxLines: 10,
               decoration: const InputDecoration(
@@ -2658,7 +2692,7 @@ class _PracticeScreenState extends State<PracticeScreen>
               ),
             ),
             const SizedBox(height: 12),
-            if (!_currentAnswered)
+            if (!_currentAnswered && !_memorizeMode)
               SizedBox(
                 width: double.infinity,
                 child: ElevatedButton(
@@ -2673,9 +2707,14 @@ class _PracticeScreenState extends State<PracticeScreen>
                 ),
               ),
           ],
-          if (_currentAnswered) ...<Widget>[
+          if (_currentAnswered || _memorizeMode) ...<Widget>[
             const SizedBox(height: 14),
-            _buildResultPanel(questionType, options),
+            _buildResultPanel(
+              question: question,
+              questionType: questionType,
+              options: options,
+              memorizeReveal: memorizeReveal,
+            ),
           ],
           _buildNoteSection(question),
           if (_shouldShowAiExplainSection(question))
@@ -2683,6 +2722,20 @@ class _PracticeScreenState extends State<PracticeScreen>
           else
             _buildAiExplainPromptButton(question, questionType, options),
           const SizedBox(height: 12),
+          Row(
+            children: <Widget>[
+              Switch(
+                value: _memorizeMode,
+                onChanged: (bool value) {
+                  setState(() {
+                    _memorizeMode = value;
+                  });
+                  AppSettingsStore.instance.updateMemorizeMode(value);
+                },
+              ),
+              const Text('背题模式'),
+            ],
+          ),
           Row(
             children: <Widget>[
               Checkbox(
@@ -2724,29 +2777,47 @@ class _PracticeScreenState extends State<PracticeScreen>
     );
   }
 
-  Widget _buildResultPanel(String questionType, List<String> options) {
+  Widget _buildResultPanel({
+    required Map<String, dynamic> question,
+    required String questionType,
+    required List<String> options,
+    bool memorizeReveal = false,
+  }) {
     final bool isCorrect = _answerCorrect == true;
-    final String answerText = _buildCorrectAnswerText(questionType, options);
-    final String analysisText = _resultAnalysis.trim().isEmpty
+    final String answerText = memorizeReveal
+        ? _buildRevealedAnswerText(question, questionType, options)
+        : _buildCorrectAnswerText(questionType, options);
+    final String rawAnalysis = memorizeReveal
+        ? _composeQuestionAnalysis(question)
+        : _resultAnalysis;
+    final String analysisText = rawAnalysis.trim().isEmpty
         ? '暂无解析'
-        : _resultAnalysis.trim();
+        : rawAnalysis.trim();
+    final Color backgroundColor = memorizeReveal
+        ? const Color(0xFFE8F0FF)
+        : isCorrect
+        ? const Color(0xFFE8F5E9)
+        : const Color(0xFFFFEBEE);
+    final Color titleColor = memorizeReveal
+        ? const Color(0xFF0041D8)
+        : isCorrect
+        ? const Color(0xFF006E28)
+        : const Color(0xFFBA1A1A);
 
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: isCorrect ? const Color(0xFFE8F5E9) : const Color(0xFFFFEBEE),
+        color: backgroundColor,
         borderRadius: BorderRadius.circular(12),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           Text(
-            _resultMessage,
+            memorizeReveal ? '背题模式：已显示答案' : _resultMessage,
             style: TextStyle(
-              color: isCorrect
-                  ? const Color(0xFF006E28)
-                  : const Color(0xFFBA1A1A),
+              color: titleColor,
               fontWeight: FontWeight.bold,
               fontSize: 16,
             ),
@@ -2774,6 +2845,42 @@ class _PracticeScreenState extends State<PracticeScreen>
         ],
       ),
     );
+  }
+
+  Set<String> _revealedCorrectOptionsFor(Map<String, dynamic> question) {
+    final String questionType = _readQuestionType(question);
+    final List<String> originalOptions = _extractEffectiveOptions(
+      question,
+      questionType,
+    );
+    if (originalOptions.isEmpty) {
+      return <String>{};
+    }
+    return _originalLabelsToDisplayLabels(
+      question,
+      _labelsFromAnswerText(_readQuestionAnswer(question), originalOptions),
+    );
+  }
+
+  String _buildRevealedAnswerText(
+    Map<String, dynamic> question,
+    String questionType,
+    List<String> options,
+  ) {
+    if (options.isEmpty) {
+      return _composeReferenceAnswer(question);
+    }
+
+    final Set<String> labels = _revealedCorrectOptionsFor(question);
+    if (labels.isEmpty) {
+      return _readQuestionAnswer(question);
+    }
+    final List<String> orderedLabels = labels.toList()..sort();
+    return orderedLabels
+        .map(
+          (String label) => _labelWithOptionText(label, options, questionType),
+        )
+        .join('；');
   }
 
   Widget _buildNoteSection(Map<String, dynamic> question) {
@@ -2849,14 +2956,22 @@ class _PracticeScreenState extends State<PracticeScreen>
     return '$label. ${options[index]}';
   }
 
-  _OptionStyle _buildOptionStyle(String optionLabel) {
+  _OptionStyle _buildOptionStyle(
+    String optionLabel, {
+    bool revealAnswers = false,
+    Set<String>? revealedCorrectOptions,
+  }) {
+    final Set<String> visibleCorrectOptions = revealAnswers
+        ? (revealedCorrectOptions ?? _correctOptions)
+        : _correctOptions;
     final bool isSelected = _selectedOptions.contains(optionLabel);
     final bool isCorrectOption =
-        _currentAnswered && _correctOptions.contains(optionLabel);
+        (_currentAnswered || revealAnswers) &&
+        visibleCorrectOptions.contains(optionLabel);
     final bool isWrongSelected =
         _currentAnswered &&
         isSelected &&
-        !_correctOptions.contains(optionLabel);
+        !visibleCorrectOptions.contains(optionLabel);
 
     if (isCorrectOption) {
       return const _OptionStyle(

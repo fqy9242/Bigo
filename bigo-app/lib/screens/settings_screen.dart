@@ -22,6 +22,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _saving = false;
   bool _uploadingAvatar = false;
   bool _autoNextOnCorrect = true;
+  bool _memorizeMode = false;
   String? _error;
 
   @override
@@ -52,6 +53,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       setState(() {
         _profile = profile;
         _autoNextOnCorrect = AppSettingsStore.instance.autoNextOnCorrect;
+        _memorizeMode = AppSettingsStore.instance.memorizeMode;
         _loading = false;
       });
     } catch (exception) {
@@ -174,6 +176,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _autoNextOnCorrect = value;
     });
     AppSettingsStore.instance.updateAutoNextOnCorrect(value);
+  }
+
+  void _updateMemorizeMode(bool value) {
+    setState(() {
+      _memorizeMode = value;
+    });
+    AppSettingsStore.instance.updateMemorizeMode(value);
   }
 
   Future<void> _logout() async {
@@ -384,24 +393,51 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget _buildPreferenceSection() {
     return _buildSection(
       title: '学习设置',
-      child: SwitchListTile(
-        value: _autoNextOnCorrect,
-        onChanged: _updateAutoNext,
-        contentPadding: EdgeInsets.zero,
-        title: const Text(
-          '答对后自动下一题',
-          style: TextStyle(fontWeight: FontWeight.bold),
-        ),
-        subtitle: const Text('开启后，刷题答对会自动跳到下一题'),
-        secondary: Container(
-          width: 42,
-          height: 42,
-          decoration: BoxDecoration(
-            color: const Color(0xFFE8F5E9),
-            borderRadius: BorderRadius.circular(14),
+      child: Column(
+        children: <Widget>[
+          SwitchListTile(
+            value: _autoNextOnCorrect,
+            onChanged: _updateAutoNext,
+            contentPadding: EdgeInsets.zero,
+            title: const Text(
+              '答对后自动下一题',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
+            subtitle: const Text('开启后，刷题答对会自动跳到下一题'),
+            secondary: Container(
+              width: 42,
+              height: 42,
+              decoration: BoxDecoration(
+                color: const Color(0xFFE8F5E9),
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: const Icon(
+                Icons.skip_next,
+                color: AppTheme.secondaryColor,
+              ),
+            ),
           ),
-          child: const Icon(Icons.skip_next, color: AppTheme.secondaryColor),
-        ),
+          const Divider(height: 8),
+          SwitchListTile(
+            value: _memorizeMode,
+            onChanged: _updateMemorizeMode,
+            contentPadding: EdgeInsets.zero,
+            title: const Text(
+              '背题模式',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
+            subtitle: const Text('开启后，刷题页会直接显示参考答案和解析'),
+            secondary: Container(
+              width: 42,
+              height: 42,
+              decoration: BoxDecoration(
+                color: const Color(0xFFE8F0FF),
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: const Icon(Icons.visibility, color: AppTheme.primaryColor),
+            ),
+          ),
+        ],
       ),
     );
   }
