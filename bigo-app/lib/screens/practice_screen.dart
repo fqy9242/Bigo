@@ -1,10 +1,13 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../core/api_service.dart';
 import '../core/app_settings_store.dart';
+import '../core/practice_sync_store.dart';
 import '../widgets/simple_markdown.dart';
 import 'ai_screen.dart';
 
@@ -26,7 +29,8 @@ class PracticeScreen extends StatefulWidget {
   State<PracticeScreen> createState() => _PracticeScreenState();
 }
 
-class _PracticeScreenState extends State<PracticeScreen> {
+class _PracticeScreenState extends State<PracticeScreen>
+    with SingleTickerProviderStateMixin {
   bool _loading = true;
   bool _submitting = false;
   String? _error;
@@ -51,7 +55,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
   late String _practiceMode;
   String? _typeFilter;
   String? _chapterFilter;
-  final int _randomSeed = DateTime.now().millisecondsSinceEpoch;
+  int _randomSeed = DateTime.now().millisecondsSinceEpoch;
 
   final Set<String> _selectedOptions = <String>{};
   final Set<String> _correctOptions = <String>{};
@@ -68,7 +72,11 @@ class _PracticeScreenState extends State<PracticeScreen> {
       <String, _AiExplainState>{};
   final Map<String, _PracticeAnswerState> _answerStateCache =
       <String, _PracticeAnswerState>{};
+  final Map<String, List<int>> _optionOrderCache = <String, List<int>>{};
   final Set<String> _userRequestedAiExplainKeys = <String>{};
+  Timer? _practiceSyncTimer;
+  bool _syncingPractice = false;
+  late final AnimationController _celebrationController;
 
   final TextEditingController _blankAnswerController = TextEditingController();
   final TextEditingController _openAnswerController = TextEditingController();
@@ -76,15 +84,26 @@ class _PracticeScreenState extends State<PracticeScreen> {
   @override
   void initState() {
     super.initState();
+    _celebrationController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2600),
+    );
     _practiceMode = _normalizePracticeMode(widget.mode);
     _typeFilter = _trimToNull(widget.type);
     _chapterFilter = _trimToNull(widget.chapter);
     _loadPracticeSettings();
+    unawaited(_restorePracticeSyncQueue());
+    _practiceSyncTimer = Timer.periodic(const Duration(seconds: 8), (_) {
+      unawaited(_flushPendingPracticeSync());
+    });
     _loadBankDetail();
   }
 
   @override
   void dispose() {
+    _practiceSyncTimer?.cancel();
+    unawaited(_flushPendingPracticeSync());
+    _celebrationController.dispose();
     _blankAnswerController.dispose();
     _openAnswerController.dispose();
     super.dispose();
@@ -98,6 +117,106 @@ class _PracticeScreenState extends State<PracticeScreen> {
     setState(() {
       _autoNextOnCorrect = AppSettingsStore.instance.autoNextOnCorrect;
     });
+  }
+
+  Future<void> _restorePracticeSyncQueue() async {
+    await PracticeSyncStore.instance.restore();
+    await _flushPendingPracticeSync();
+  }
+
+  Future<void> _queuePracticeSync(PracticeSyncEntry entry) async {
+    await PracticeSyncStore.instance.upsert(entry);
+  }
+
+  Future<void> _flushPendingPracticeSync() async {
+    if (_syncingPractice) {
+      return;
+    }
+    _syncingPractice = true;
+    try {
+      await PracticeSyncStore.instance.restore();
+      final List<PracticeSyncEntry> pending =
+          PracticeSyncStore.instance.entries;
+      if (pending.isEmpty) {
+        return;
+      }
+
+      for (final PracticeSyncEntry entry in pending) {
+        try {
+          await ApiService.instance.submitQuestion(
+            bankId: entry.bankId,
+            questionId: entry.questionId,
+            selectedOption: entry.selectedOption,
+            userAnswer: entry.userAnswer,
+            durationSeconds: entry.durationSeconds,
+          );
+          await PracticeSyncStore.instance.remove(entry.key);
+        } catch (_) {
+          // 网络或服务端临时失败时保留队列，下个周期继续同步。
+        }
+      }
+    } finally {
+      _syncingPractice = false;
+    }
+  }
+
+  void _applyPendingPracticeAnswers(List<Map<String, dynamic>> questions) {
+    final Map<String, PracticeSyncEntry> pendingByQuestion =
+        <String, PracticeSyncEntry>{
+          for (final PracticeSyncEntry entry
+              in PracticeSyncStore.instance.entries)
+            if (entry.bankId == widget.bankId) entry.questionId: entry,
+        };
+    if (pendingByQuestion.isEmpty) {
+      return;
+    }
+
+    for (final Map<String, dynamic> question in questions) {
+      final String questionId = (question['id'] ?? '').toString();
+      final PracticeSyncEntry? entry = pendingByQuestion[questionId];
+      if (entry == null) {
+        continue;
+      }
+
+      final String questionType = _readQuestionType(question);
+      final List<String> originalOptions = _extractEffectiveOptions(
+        question,
+        questionType,
+      );
+      final Set<String> displayLabels = originalOptions.isEmpty
+          ? const <String>{}
+          : _originalLabelsToDisplayLabels(
+              question,
+              _parseOptionLabels(entry.selectedOption ?? ''),
+            );
+      final _LocalAnswerResult result = _evaluateLocalAnswer(
+        question: question,
+        selectedOption: _joinOptionLabels(displayLabels),
+        userAnswer: entry.userAnswer,
+      );
+
+      question['completed'] = true;
+      question['correct'] = result.correct;
+
+      final String questionKey = _questionKey(question);
+      if (questionKey.isEmpty) {
+        continue;
+      }
+      final String userAnswer = (entry.userAnswer ?? '').trim();
+      _answerStateCache[questionKey] = _PracticeAnswerState(
+        selectedOptions: result.selectedDisplayOptions.toList()..sort(),
+        correctOptions: result.correctDisplayOptions.toList()..sort(),
+        currentAnswered: true,
+        answerCorrect: result.correct,
+        correctTextAnswer: result.correctTextAnswer,
+        resultMessage: result.correct ? '回答正确' : '回答错误',
+        resultAnalysis: result.analysis,
+        blankAnswer: _isFillBlankType(questionType) ? userAnswer : '',
+        openAnswer: originalOptions.isEmpty && !_isFillBlankType(questionType)
+            ? userAnswer
+            : '',
+      );
+    }
   }
 
   Future<void> _loadBankDetail() async {
@@ -118,6 +237,8 @@ class _PracticeScreenState extends State<PracticeScreen> {
       final _PracticeSelection selection = _selectPracticeQuestions(
         allQuestions,
       );
+      await PracticeSyncStore.instance.restore();
+      _applyPendingPracticeAnswers(selection.questions);
 
       if (!mounted) {
         return;
@@ -296,6 +417,116 @@ class _PracticeScreenState extends State<PracticeScreen> {
     return key.hashCode ^ _randomSeed;
   }
 
+  int _stableStringHash(String value) {
+    int hash = 0x811C9DC5;
+    for (final int codeUnit in value.codeUnits) {
+      hash ^= codeUnit;
+      hash = (hash * 0x01000193) & 0x7fffffff;
+    }
+    return hash;
+  }
+
+  List<int> _optionOrderFor(Map<String, dynamic> question, int optionCount) {
+    final String questionKey = _questionKey(question);
+    final String cacheKey = '$questionKey:$optionCount';
+    final List<int>? cached = _optionOrderCache[cacheKey];
+    if (cached != null && cached.length == optionCount) {
+      return cached;
+    }
+
+    final List<int> order = List<int>.generate(
+      optionCount,
+      (int index) => index,
+    );
+    if (optionCount > 1) {
+      final int seed = _stableStringHash(
+        '$questionKey:$_randomSeed:$optionCount',
+      );
+      order.shuffle(math.Random(seed));
+      bool unchanged = true;
+      for (int i = 0; i < order.length; i++) {
+        if (order[i] != i) {
+          unchanged = false;
+          break;
+        }
+      }
+      if (unchanged) {
+        final int first = order.removeAt(0);
+        order.add(first);
+      }
+    }
+
+    _optionOrderCache[cacheKey] = order;
+    return order;
+  }
+
+  List<String> _displayOptionsFor(
+    Map<String, dynamic> question,
+    String questionType,
+  ) {
+    final List<String> originalOptions = _extractEffectiveOptions(
+      question,
+      questionType,
+    );
+    final List<int> order = _optionOrderFor(question, originalOptions.length);
+    return order.map((int index) => originalOptions[index]).toList();
+  }
+
+  String _displayLabelToOriginalLabel(
+    Map<String, dynamic> question,
+    String displayLabel,
+  ) {
+    final int displayIndex = _labelIndex(displayLabel);
+    if (displayIndex < 0) {
+      return displayLabel;
+    }
+    final List<int> order = _optionOrderFor(
+      question,
+      _extractEffectiveOptions(question, _readQuestionType(question)).length,
+    );
+    if (displayIndex >= order.length) {
+      return displayLabel;
+    }
+    return _optionLabel(order[displayIndex]);
+  }
+
+  String _originalLabelToDisplayLabel(
+    Map<String, dynamic> question,
+    String originalLabel,
+  ) {
+    final int originalIndex = _labelIndex(originalLabel);
+    if (originalIndex < 0) {
+      return originalLabel;
+    }
+    final List<int> order = _optionOrderFor(
+      question,
+      _extractEffectiveOptions(question, _readQuestionType(question)).length,
+    );
+    final int displayIndex = order.indexOf(originalIndex);
+    if (displayIndex < 0) {
+      return originalLabel;
+    }
+    return _optionLabel(displayIndex);
+  }
+
+  Set<String> _displayLabelsToOriginalLabels(
+    Map<String, dynamic> question,
+    Set<String> labels,
+  ) {
+    return labels
+        .map((String label) => _displayLabelToOriginalLabel(question, label))
+        .toSet();
+  }
+
+  Set<String> _originalLabelsToDisplayLabels(
+    Map<String, dynamic> question,
+    Set<String> labels,
+  ) {
+    return labels
+        .map((String label) => _originalLabelToDisplayLabel(question, label))
+        .toSet();
+  }
+
   String _normalizePracticeMode(String rawMode) {
     final String normalized = rawMode.trim().toLowerCase();
     switch (normalized) {
@@ -411,6 +642,10 @@ class _PracticeScreenState extends State<PracticeScreen> {
     _userRequestedAiExplainKeys.removeWhere(
       (String key) => !validKeys.contains(key),
     );
+    _optionOrderCache.removeWhere((String key, List<int> value) {
+      final String questionKey = key.split(':').first;
+      return !validKeys.contains(questionKey);
+    });
   }
 
   void _saveCurrentAnswerState() {
@@ -551,6 +786,218 @@ class _PracticeScreenState extends State<PracticeScreen> {
     return 0;
   }
 
+  _LocalAnswerResult _evaluateLocalAnswer({
+    required Map<String, dynamic> question,
+    String? selectedOption,
+    String? userAnswer,
+  }) {
+    final String questionType = _readQuestionType(question);
+    final List<String> originalOptions = _extractEffectiveOptions(
+      question,
+      questionType,
+    );
+    final String analysis = _composeQuestionAnalysis(question);
+
+    if (originalOptions.isNotEmpty) {
+      final Set<String> selectedDisplay = _parseOptionLabels(
+        selectedOption ?? '',
+      );
+      final Set<String> selectedOriginal = _displayLabelsToOriginalLabels(
+        question,
+        selectedDisplay,
+      );
+      final Set<String> correctOriginal = _labelsFromAnswerText(
+        _readQuestionAnswer(question),
+        originalOptions,
+      );
+      final Set<String> correctDisplay = _originalLabelsToDisplayLabels(
+        question,
+        correctOriginal,
+      );
+      final String normalizedSelected = _normalizeChoiceAnswer(
+        _joinOptionLabels(selectedOriginal),
+      );
+      final String normalizedCorrect = _normalizeChoiceAnswer(
+        _joinOptionLabels(correctOriginal),
+      );
+
+      return _LocalAnswerResult(
+        correct:
+            normalizedCorrect.isNotEmpty &&
+            normalizedSelected == normalizedCorrect,
+        selectedDisplayOptions: selectedDisplay,
+        correctDisplayOptions: correctDisplay,
+        correctTextAnswer: null,
+        analysis: analysis,
+        syncSelectedOption: _joinOptionLabels(selectedOriginal),
+        syncUserAnswer: null,
+      );
+    }
+
+    final String answerText = _composeReferenceAnswer(question);
+    final String normalizedUserAnswer = _normalizeTextAnswer(userAnswer ?? '');
+    final String normalizedCorrectAnswer = _normalizeTextAnswer(answerText);
+
+    return _LocalAnswerResult(
+      correct:
+          normalizedCorrectAnswer.isNotEmpty &&
+          normalizedUserAnswer == normalizedCorrectAnswer,
+      selectedDisplayOptions: const <String>{},
+      correctDisplayOptions: const <String>{},
+      correctTextAnswer: answerText,
+      analysis: analysis,
+      syncSelectedOption: null,
+      syncUserAnswer: (userAnswer ?? '').trim(),
+    );
+  }
+
+  String _readQuestionAnswer(Map<String, dynamic> question) {
+    const List<String> candidates = <String>[
+      'answer',
+      'correctAnswer',
+      'correct_answer',
+      'rightAnswer',
+      'right_answer',
+      'standardAnswer',
+      'standard_answer',
+    ];
+    for (final String key in candidates) {
+      final String value = (question[key] ?? '').toString().trim();
+      if (value.isNotEmpty) {
+        return value;
+      }
+    }
+    return '';
+  }
+
+  String _composeReferenceAnswer(Map<String, dynamic> question) {
+    final List<String> parts = <String>[];
+    final String answer = _readQuestionAnswer(question);
+    if (answer.isNotEmpty) {
+      parts.add(answer);
+    }
+
+    final dynamic rawSubQuestions =
+        question['subQuestions'] ??
+        question['sub_questions'] ??
+        question['children'];
+    if (rawSubQuestions is List) {
+      for (int index = 0; index < rawSubQuestions.length; index++) {
+        final dynamic rawItem = rawSubQuestions[index];
+        if (rawItem is! Map) {
+          continue;
+        }
+        final Map<String, dynamic> item = Map<String, dynamic>.from(rawItem);
+        final String subAnswer = _readQuestionAnswer(item);
+        if (subAnswer.isEmpty) {
+          continue;
+        }
+        parts.add('小问 ${index + 1} 参考答案：$subAnswer');
+      }
+    }
+
+    return parts.join('\n\n');
+  }
+
+  String _composeQuestionAnalysis(Map<String, dynamic> question) {
+    final List<String> parts = <String>[];
+    final String analysis = _readQuestionAnalysis(question);
+    if (analysis.isNotEmpty) {
+      parts.add(analysis);
+    }
+
+    final dynamic rawSubQuestions =
+        question['subQuestions'] ??
+        question['sub_questions'] ??
+        question['children'];
+    if (rawSubQuestions is List) {
+      for (int index = 0; index < rawSubQuestions.length; index++) {
+        final dynamic rawItem = rawSubQuestions[index];
+        if (rawItem is! Map) {
+          continue;
+        }
+        final Map<String, dynamic> item = Map<String, dynamic>.from(rawItem);
+        final String subAnalysis = _readQuestionAnalysis(item);
+        if (subAnalysis.isEmpty) {
+          continue;
+        }
+        parts.add('小问 ${index + 1} 解析：$subAnalysis');
+      }
+    }
+
+    return parts.join('\n\n');
+  }
+
+  Set<String> _labelsFromAnswerText(String answer, List<String> options) {
+    final Set<String> directLabels = _parseOptionLabels(answer);
+    final Set<String> boundedLabels = directLabels.where((String label) {
+      final int index = _labelIndex(label);
+      return index >= 0 && index < options.length;
+    }).toSet();
+    if (boundedLabels.isNotEmpty) {
+      return boundedLabels;
+    }
+
+    final List<String> answerParts = answer
+        .split(RegExp(r'[,，、;；\n\r]+'))
+        .map((String item) => item.trim())
+        .where((String item) => item.isNotEmpty)
+        .toList();
+    final List<String> candidates = answerParts.isEmpty
+        ? <String>[answer.trim()]
+        : answerParts;
+
+    final Set<String> result = <String>{};
+    for (final String candidate in candidates) {
+      final String normalizedCandidate = _normalizeOptionText(candidate);
+      if (normalizedCandidate.isEmpty) {
+        continue;
+      }
+      for (int index = 0; index < options.length; index++) {
+        if (_normalizeOptionText(options[index]) == normalizedCandidate) {
+          result.add(_optionLabel(index));
+        }
+      }
+    }
+    return result;
+  }
+
+  String _normalizeChoiceAnswer(String value) {
+    final List<String> labels = _parseOptionLabels(value).toList()
+      ..sort((String left, String right) => left.compareTo(right));
+    return labels.join(',');
+  }
+
+  String _normalizeTextAnswer(String value) {
+    return value.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
+  }
+
+  String _normalizeOptionText(String value) {
+    final String trimmed = value.trim().replaceFirst(
+      RegExp(r'^[A-Z]\s*[.．、)）:：]\s*'),
+      '',
+    );
+    final String compact = trimmed.replaceAll(RegExp(r'\s+'), '').toLowerCase();
+    switch (compact) {
+      case '对':
+      case '正确':
+      case 'true':
+      case 't':
+      case 'yes':
+      case 'y':
+        return 'true';
+      case '错':
+      case '错误':
+      case 'false':
+      case 'f':
+      case 'no':
+      case 'n':
+        return 'false';
+      default:
+        return compact;
+    }
+  }
+
   Future<void> _submitResult({
     String? selectedOption,
     String? userAnswer,
@@ -582,66 +1029,49 @@ class _PracticeScreenState extends State<PracticeScreen> {
     });
 
     try {
-      final Map<String, dynamic> result = await ApiService.instance
-          .submitQuestion(
-            bankId: widget.bankId,
-            questionId: questionId,
-            selectedOption: selectedOption,
-            userAnswer: userAnswer,
-          );
-      if (!mounted) {
-        return;
-      }
-
-      final bool isCorrect = result['correct'] == true;
-      final String correctAnswer = (result['correctAnswer'] ?? '')
-          .toString()
-          .trim();
-      final String questionType = _readQuestionType(current);
-      final List<String> options = _extractEffectiveOptions(
-        current,
-        questionType,
+      final _LocalAnswerResult result = _evaluateLocalAnswer(
+        question: current,
+        selectedOption: selectedOption,
+        userAnswer: userAnswer,
       );
-      final bool isChoice = options.isNotEmpty;
-      final String resultAnalysis = (result['analysis'] ?? '')
-          .toString()
-          .trim();
-      final String analysis = resultAnalysis.isNotEmpty
-          ? resultAnalysis
-          : _readQuestionAnalysis(current);
-      final int? aiScore = result['aiScore'] is num
-          ? (result['aiScore'] as num).toInt()
-          : null;
-      final String aiFeedback = (result['aiFeedback'] ?? '').toString().trim();
 
       setState(() {
-        if (isChoice) {
-          _selectedOptions
-            ..clear()
-            ..addAll(_parseOptionLabels(selectedOption ?? ''));
-          _correctOptions
-            ..clear()
-            ..addAll(_parseOptionLabels(correctAnswer));
-          _correctTextAnswer = null;
-        } else {
-          // 填空 / 开放题：展示参考答案文本
-          _selectedOptions.clear();
-          _correctOptions.clear();
-          _correctTextAnswer = correctAnswer;
-        }
-        _answerCorrect = isCorrect;
+        _selectedOptions
+          ..clear()
+          ..addAll(result.selectedDisplayOptions);
+        _correctOptions
+          ..clear()
+          ..addAll(result.correctDisplayOptions);
+        _correctTextAnswer = result.correctTextAnswer;
+        _answerCorrect = result.correct;
         _currentAnswered = true;
-        _resultMessage = isCorrect ? '回答正确' : '回答错误';
-        _resultAnalysis = analysis;
-        _aiScore = aiScore;
-        _aiFeedback = aiFeedback;
+        _resultMessage = result.correct ? '回答正确' : '回答错误';
+        _resultAnalysis = result.analysis;
+        _aiScore = null;
+        _aiFeedback = '';
         current['completed'] = true;
-        current['correct'] = isCorrect;
+        current['correct'] = result.correct;
         _saveCurrentAnswerState();
         _syncAiExplainState();
       });
 
-      if (_autoNextOnCorrect && isCorrect) {
+      final String syncSelectedOption = (result.syncSelectedOption ?? '')
+          .trim();
+      final String syncUserAnswer = (result.syncUserAnswer ?? '').trim();
+      if (syncSelectedOption.isNotEmpty || syncUserAnswer.isNotEmpty) {
+        await _queuePracticeSync(
+          PracticeSyncEntry(
+            bankId: widget.bankId,
+            questionId: questionId,
+            selectedOption: syncSelectedOption.isEmpty
+                ? null
+                : syncSelectedOption,
+            userAnswer: syncUserAnswer.isEmpty ? null : syncUserAnswer,
+          ),
+        );
+      }
+
+      if (_autoNextOnCorrect && result.correct) {
         await Future<void>.delayed(const Duration(milliseconds: 350));
         if (mounted) {
           await _goNextQuestion();
@@ -650,16 +1080,12 @@ class _PracticeScreenState extends State<PracticeScreen> {
       }
 
       if (refreshAfterSubmit) {
-        await _loadBankDetail();
+        unawaited(_flushPendingPracticeSync());
       }
     } catch (exception) {
       if (!mounted) {
         return;
       }
-      setState(() {
-        _selectedOptions.clear();
-        _saveCurrentAnswerState();
-      });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -768,6 +1194,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
       return;
     }
 
+    await _flushPendingPracticeSync();
     await _loadBankDetail();
   }
 
@@ -1311,10 +1738,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
 
     final Map<String, dynamic> question = _practiceQuestions[_currentIndex];
     final String questionType = _readQuestionType(question);
-    final List<String> options = _extractEffectiveOptions(
-      question,
-      questionType,
-    );
+    final List<String> options = _displayOptionsFor(question, questionType);
     final int? bankId = int.tryParse(widget.bankId);
 
     Navigator.of(context).push(
@@ -1680,6 +2104,8 @@ class _PracticeScreenState extends State<PracticeScreen> {
         _answerStateCache.clear();
         _aiExplainCache.clear();
         _userRequestedAiExplainKeys.clear();
+        _optionOrderCache.clear();
+        _randomSeed = DateTime.now().millisecondsSinceEpoch;
         _practiceQuestions.clear();
         _currentIndex = 0;
         _resetAnswerState();
@@ -1734,6 +2160,11 @@ class _PracticeScreenState extends State<PracticeScreen> {
         _practiceQuestions.every(
           (Map<String, dynamic> item) => item['completed'] == true,
         );
+    if (allCompleted && !_celebrationController.isAnimating) {
+      _celebrationController.repeat();
+    } else if (!allCompleted && _celebrationController.isAnimating) {
+      _celebrationController.stop();
+    }
     final Map<String, dynamic>? current =
         hasQuestions &&
             _currentIndex < _practiceQuestions.length &&
@@ -1745,7 +2176,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
         : _readQuestionType(current);
     final List<String> options = current == null
         ? <String>[]
-        : _extractEffectiveOptions(current, questionType);
+        : _displayOptionsFor(current, questionType);
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8F9FA),
@@ -1824,9 +2255,15 @@ class _PracticeScreenState extends State<PracticeScreen> {
   }
 
   Widget _buildSummaryCard() {
-    final int progress = _asInt(_bankDetail?['progress']);
-    final int studied = _asInt(_bankDetail?['studiedCount']);
-    final int total = _asInt(_bankDetail?['totalCount']);
+    final _PracticeStats stats = _buildPracticeStats(_practiceQuestions);
+    final int fallbackProgress = _asInt(_bankDetail?['progress']);
+    final int fallbackStudied = _asInt(_bankDetail?['studiedCount']);
+    final int fallbackTotal = _asInt(_bankDetail?['totalCount']);
+    final int total = stats.total > 0 ? stats.total : fallbackTotal;
+    final int studied = stats.total > 0 ? stats.completed : fallbackStudied;
+    final int progress = total == 0
+        ? fallbackProgress
+        : ((studied / total) * 100).round().clamp(0, 100);
 
     return Container(
       width: double.infinity,
@@ -1880,51 +2317,151 @@ class _PracticeScreenState extends State<PracticeScreen> {
 
   Widget _buildCompletedState(List<Map<String, dynamic>> questions) {
     final _PracticeStats stats = _buildPracticeStats(questions);
+    final String accuracy = stats.accuracy.toStringAsFixed(1);
 
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(24),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(24),
+      child: Stack(
         children: <Widget>[
-          const Text(
-            '本轮已完成',
-            style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+          Positioned.fill(
+            child: AnimatedBuilder(
+              animation: _celebrationController,
+              builder: (BuildContext context, Widget? child) {
+                return CustomPaint(
+                  painter: _CelebrationPainter(
+                    progress: _celebrationController.value,
+                    score: stats.score,
+                  ),
+                );
+              },
+            ),
           ),
-          const SizedBox(height: 8),
-          Text('得分 ${stats.score} 分'),
-          const SizedBox(height: 6),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(26),
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: <Color>[Color(0xFF0041D8), Color(0xFF2F67FF)],
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: <Widget>[
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: const Text(
+                      '本轮已完成',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 18),
+                const Text(
+                  '本次得分',
+                  style: TextStyle(color: Colors.white70, fontSize: 15),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '${stats.score}',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 82,
+                    height: 0.95,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+                const Text(
+                  '分',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 20,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 22),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 14,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: 0.18),
+                    ),
+                  ),
+                  child: Row(
+                    children: <Widget>[
+                      _buildCompletedMetric('正确', '${stats.correct}'),
+                      _buildCompletedMetric('错误', '${stats.wrong}'),
+                      _buildCompletedMetric('正确率', '$accuracy%'),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 20),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: _confirmAndResetPractice,
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.white,
+                          side: const BorderSide(color: Colors.white70),
+                        ),
+                        child: const Text('从头再来'),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: ElevatedButton(
+                        onPressed: _loadBankDetail,
+                        style: ElevatedButton.styleFrom(
+                          foregroundColor: const Color(0xFF0041D8),
+                          backgroundColor: Colors.white,
+                        ),
+                        child: const Text('刷新状态'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCompletedMetric(String label, String value) {
+    return Expanded(
+      child: Column(
+        children: <Widget>[
           Text(
-            '正确 ${stats.correct} 题，错误 ${stats.wrong} 题，正确率 ${stats.accuracy.toStringAsFixed(1)}%',
+            value,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 20,
+              fontWeight: FontWeight.w800,
+            ),
           ),
-          const SizedBox(height: 16),
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: OutlinedButton(
-                  onPressed: _confirmAndResetPractice,
-                  style: OutlinedButton.styleFrom(
-                    side: const BorderSide(color: Color(0xFFBA1A1A)),
-                  ),
-                  child: const Text(
-                    '从头再来',
-                    style: TextStyle(color: Color(0xFFBA1A1A)),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: ElevatedButton(
-                  onPressed: _loadBankDetail,
-                  child: const Text('刷新状态'),
-                ),
-              ),
-            ],
-          ),
+          const SizedBox(height: 4),
+          Text(label, style: const TextStyle(color: Colors.white70)),
         ],
       ),
     );
@@ -2115,7 +2652,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
               minLines: 4,
               maxLines: 10,
               decoration: const InputDecoration(
-                hintText: '在此输入你的解答，提交后由 AI 判分',
+                hintText: '在此输入你的解答',
                 border: OutlineInputBorder(),
                 alignLabelWithHint: true,
               ),
@@ -2132,7 +2669,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
                           height: 16,
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
-                      : const Text('提交并 AI 判分'),
+                      : const Text('提交答案'),
                 ),
               ),
           ],
@@ -2302,7 +2839,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
     List<String> options,
     String questionType,
   ) {
-    final int index = label.codeUnitAt(0) - 'A'.codeUnitAt(0);
+    final int index = _labelIndex(label);
     if (index < 0 || index >= options.length) {
       return label;
     }
@@ -2499,6 +3036,9 @@ class _PracticeScreenState extends State<PracticeScreen> {
     if (normalized.isEmpty) {
       return <String>{};
     }
+    if (RegExp(r'^[A-Z]+$').hasMatch(normalized)) {
+      return normalized.split('').toSet();
+    }
     final List<String> parts = normalized
         .split(RegExp(r'[,，、\s]+'))
         .map((String item) => item.trim())
@@ -2527,6 +3067,18 @@ class _PracticeScreenState extends State<PracticeScreen> {
     }
     final int code = 'A'.codeUnitAt(0) + index;
     return String.fromCharCode(code);
+  }
+
+  int _labelIndex(String label) {
+    final String normalized = label.trim().toUpperCase();
+    if (normalized.length != 1) {
+      return -1;
+    }
+    final int code = normalized.codeUnitAt(0);
+    if (code < 65 || code > 90) {
+      return -1;
+    }
+    return code - 65;
   }
 
   int _asInt(dynamic value) {
@@ -2570,6 +3122,26 @@ class _PracticeStats {
   final int score;
 }
 
+class _LocalAnswerResult {
+  const _LocalAnswerResult({
+    required this.correct,
+    required this.selectedDisplayOptions,
+    required this.correctDisplayOptions,
+    required this.correctTextAnswer,
+    required this.analysis,
+    required this.syncSelectedOption,
+    required this.syncUserAnswer,
+  });
+
+  final bool correct;
+  final Set<String> selectedDisplayOptions;
+  final Set<String> correctDisplayOptions;
+  final String? correctTextAnswer;
+  final String analysis;
+  final String? syncSelectedOption;
+  final String? syncUserAnswer;
+}
+
 class _AiExplainState {
   const _AiExplainState({required this.loading, this.content, this.error});
 
@@ -2604,6 +3176,91 @@ class _PracticeAnswerState {
   final String aiFeedback;
   final String blankAnswer;
   final String openAnswer;
+}
+
+class _CelebrationPainter extends CustomPainter {
+  _CelebrationPainter({required this.progress, required this.score});
+
+  final double progress;
+  final int score;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) {
+      return;
+    }
+
+    final List<Color> colors = <Color>[
+      const Color(0xFFFFC857),
+      const Color(0xFF2DD4BF),
+      const Color(0xFFFF6B6B),
+      const Color(0xFFFFFFFF),
+      const Color(0xFFB8D4FF),
+    ];
+    final Paint paint = Paint()..strokeCap = StrokeCap.round;
+    final double baseRadius = math.min(size.width, size.height);
+    final List<Offset> centers = <Offset>[
+      Offset(size.width * 0.18, size.height * 0.20),
+      Offset(size.width * 0.82, size.height * 0.22),
+      Offset(size.width * 0.28, size.height * 0.68),
+      Offset(size.width * 0.76, size.height * 0.72),
+    ];
+
+    for (int i = 0; i < centers.length; i++) {
+      final double phase = (progress + i * 0.23) % 1.0;
+      final double radius = 18 + phase * baseRadius * 0.30;
+      final double opacity = math.sin(phase * math.pi).clamp(0.0, 1.0);
+
+      for (int ray = 0; ray < 12; ray++) {
+        final double angle = ray * math.pi * 2 / 12 + i * 0.38;
+        final Offset start =
+            centers[i] +
+            Offset(
+              math.cos(angle) * radius * 0.42,
+              math.sin(angle) * radius * 0.42,
+            );
+        final Offset end =
+            centers[i] +
+            Offset(math.cos(angle) * radius, math.sin(angle) * radius);
+        paint
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.2
+          ..color = colors[(ray + i) % colors.length].withValues(
+            alpha: opacity * 0.72,
+          );
+        canvas.drawLine(start, end, paint);
+        paint.style = PaintingStyle.fill;
+        canvas.drawCircle(end, 2.3, paint);
+      }
+    }
+
+    final double fallOffset = progress * (size.height + 48);
+    final int confettiWidth = math.max(1, size.width.round());
+    for (int i = 0; i < 38; i++) {
+      final double x = ((i * 47 + score * 5) % confettiWidth).toDouble();
+      final double y = (fallOffset + i * 29) % (size.height + 48) - 24;
+      final double angle = progress * math.pi * 2 + i * 0.41;
+      paint
+        ..style = PaintingStyle.fill
+        ..color = colors[i % colors.length].withValues(alpha: 0.55);
+      canvas.save();
+      canvas.translate(x, y);
+      canvas.rotate(angle);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromCenter(center: Offset.zero, width: 5, height: 12),
+          const Radius.circular(1.5),
+        ),
+        paint,
+      );
+      canvas.restore();
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _CelebrationPainter oldDelegate) {
+    return oldDelegate.progress != progress || oldDelegate.score != score;
+  }
 }
 
 class _OptionStyle {

@@ -1661,16 +1661,44 @@ func aiExplanationPrompt(item model.QuestionItem) string {
 
 func normalizeChoiceAnswer(value string) string {
 	parts := strings.FieldsFunc(strings.ToUpper(value), func(r rune) bool {
-		return r == ',' || r == '，' || r == '、' || r == ' ' || r == '\t' || r == '\n' || r == '\r'
+		return r == ',' || r == '，' || r == '、' || r == ';' || r == '；' || r == ' ' || r == '\t' || r == '\n' || r == '\r'
 	})
 	cleaned := make([]string, 0, len(parts))
+	seen := make(map[string]bool, len(parts))
+	appendLabel := func(label string) {
+		if label == "" || seen[label] {
+			return
+		}
+		seen[label] = true
+		cleaned = append(cleaned, label)
+	}
 	for _, part := range parts {
 		trimmed := strings.TrimSpace(part)
-		if trimmed != "" {
-			cleaned = append(cleaned, trimmed)
+		if trimmed == "" {
+			continue
+		}
+		if isCompactChoiceLabels(trimmed) {
+			for _, r := range trimmed {
+				appendLabel(string(r))
+			}
+		} else {
+			appendLabel(trimmed)
 		}
 	}
+	sort.Strings(cleaned)
 	return strings.Join(cleaned, ",")
+}
+
+func isCompactChoiceLabels(value string) bool {
+	if value == "" {
+		return false
+	}
+	for _, r := range value {
+		if r < 'A' || r > 'Z' {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *BankService) ensureBankAccess(userID int64, bankID int64) (*model.QuestionBank, error) {
