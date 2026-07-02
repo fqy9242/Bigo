@@ -322,6 +322,7 @@
 
   interface OptionItem {
     label: string
+    originalLabel: string
     text: string
   }
 
@@ -398,6 +399,7 @@
 
   const answerSheetVisible = ref(false)
   const answerStateCache = ref<Record<string, PracticeAnswerState>>({})
+  const optionOrderCache = ref<Record<string, number[]>>({})
 
   const currentQuestion = computed<PracticeQuestion>(() => {
     return questions.value[currentIndex.value] || ({} as PracticeQuestion)
@@ -409,19 +411,13 @@
   const currentQuestionType = computed(() => normalizePracticeQuestionType(currentQuestion.value))
 
   const normalizedOptions = computed<OptionItem[]>(() => {
-    const question = currentQuestion.value
-    const rawOptions = (question.options || []).map((item) => String(item || '').trim()).filter(Boolean)
+    const originalOptions = extractEffectiveOptions(currentQuestion.value, currentQuestionType.value)
+    const order = optionOrderFor(currentQuestion.value, originalOptions.length)
 
-    if (isJudgeQuestion(currentQuestionType.value) && rawOptions.length === 0) {
-      return [
-        { label: 'A', text: '正确' },
-        { label: 'B', text: '错误' }
-      ]
-    }
-
-    return rawOptions.map((text, index) => ({
-      label: optionLabel(index),
-      text
+    return order.map((originalIndex, displayIndex) => ({
+      label: optionLabel(displayIndex),
+      originalLabel: optionLabel(originalIndex),
+      text: originalOptions[originalIndex] || ''
     }))
   })
 
@@ -544,6 +540,75 @@
 
   const optionLabel = (index: number) => String.fromCharCode(65 + index)
 
+  const labelIndex = (label: string) => label.trim().toUpperCase().charCodeAt(0) - 65
+
+  const normalizeOptionText = (value: string) => {
+    return value
+      .replace(/^[A-H][.．、:：)]\s*/i, '')
+      .replace(/\s+/g, '')
+      .trim()
+      .toLowerCase()
+  }
+
+  const extractEffectiveOptions = (question: Api.Bigo.QuestionItem, type: unknown) => {
+    const rawOptions = (question.options || []).map((item) => String(item || '').trim()).filter(Boolean)
+    if (isJudgeQuestion(type) && rawOptions.length === 0) {
+      return ['正确', '错误']
+    }
+    return rawOptions
+  }
+
+  const stableStringHash = (value: string) => {
+    let hash = 0x811c9dc5
+    for (let index = 0; index < value.length; index++) {
+      hash ^= value.charCodeAt(index)
+      hash = Math.imul(hash, 0x01000193) & 0x7fffffff
+    }
+    return hash
+  }
+
+  const shuffleOrder = (order: number[], seed: number) => {
+    let nextSeed = seed || 1
+    for (let index = order.length - 1; index > 0; index--) {
+      nextSeed = Math.imul(nextSeed ^ 0x6d2b79f5, 1664525) + 1013904223
+      const swapIndex = Math.abs(nextSeed) % (index + 1)
+      ;[order[index], order[swapIndex]] = [order[swapIndex], order[index]]
+    }
+  }
+
+  const optionOrderFor = (question: PracticeQuestion, optionCount: number) => {
+    const key = `${questionStateKey(question) || question.id || 'unknown'}:${optionCount}`
+    const cached = optionOrderCache.value[key]
+    if (cached && cached.length === optionCount) {
+      return cached
+    }
+
+    const order = Array.from({ length: optionCount }, (_, index) => index)
+    if (optionCount > 1) {
+      shuffleOrder(order, stableStringHash(`${key}:${randomSeed}`))
+      if (order.every((item, index) => item === index)) {
+        order.push(order.shift() as number)
+      }
+    }
+    optionOrderCache.value = {
+      ...optionOrderCache.value,
+      [key]: order
+    }
+    return order
+  }
+
+  const displayLabelToOriginalLabel = (label: string) => {
+    return normalizedOptions.value.find((option) => option.label === label)?.originalLabel || label
+  }
+
+  const originalLabelToDisplayLabel = (label: string) => {
+    return normalizedOptions.value.find((option) => option.originalLabel === label)?.label || label
+  }
+
+  const displayLabelsToOriginalLabels = (labels: string[]) => labels.map(displayLabelToOriginalLabel)
+
+  const originalLabelsToDisplayLabels = (labels: string[]) => labels.map(originalLabelToDisplayLabel)
+
   const questionChapter = (question: Api.Bigo.QuestionItem) => {
     const value = String(question.chapter || '').trim()
     return value || '未分章'
@@ -571,9 +636,34 @@
   }
 
   const resolveChoiceAnswerLabels = (value: string): string[] => {
-    const labels = parseOptionLabels(value)
+    const originalOptions = extractEffectiveOptions(currentQuestion.value, currentQuestionType.value)
+    const labels = parseOptionLabels(value).filter((label) => {
+      const index = labelIndex(label)
+      return index >= 0 && index < originalOptions.length
+    })
     if (labels.length > 0) {
       return labels
+    }
+
+    const parts = value
+      .split(/[，,、;；\n\r]+/)
+      .map((item) => item.trim())
+      .filter(Boolean)
+    const candidates = parts.length > 0 ? parts : [value.trim()]
+    const matchedLabels = new Set<string>()
+    candidates.forEach((candidate) => {
+      const normalizedCandidate = normalizeOptionText(candidate)
+      if (!normalizedCandidate) {
+        return
+      }
+      originalOptions.forEach((option, index) => {
+        if (normalizeOptionText(option) === normalizedCandidate) {
+          matchedLabels.add(optionLabel(index))
+        }
+      })
+    })
+    if (matchedLabels.size > 0) {
+      return Array.from(matchedLabels)
     }
 
     if (!isJudgeQuestion(currentQuestionType.value)) {
@@ -596,7 +686,7 @@
     if (!memorizeMode.value || questionAnswered.value || !isChoiceQuestion(currentQuestionType.value)) {
       return []
     }
-    return resolveChoiceAnswerLabels(String(currentQuestion.value.answer || '').trim())
+    return originalLabelsToDisplayLabels(resolveChoiceAnswerLabels(String(currentQuestion.value.answer || '').trim()))
   })
 
   const visibleCorrectOptions = computed(() => {
@@ -681,10 +771,13 @@
     const correctAnswer = String(question.correctAnswer || question.answer || '').trim()
     const selectedAnswer = String(question.selectedOption || '').trim()
     const type = normalizePracticeQuestionType(question)
-    const choiceLabels = isBlankQuestion(type) || isOpenQuestion(type) ? [] : resolveChoiceAnswerLabels(correctAnswer)
+    const choiceLabels =
+      isBlankQuestion(type) || isOpenQuestion(type)
+        ? []
+        : originalLabelsToDisplayLabels(resolveChoiceAnswerLabels(correctAnswer))
 
     return {
-      selectedOptions: selectedAnswer ? parseOptionLabels(selectedAnswer) : [],
+      selectedOptions: selectedAnswer ? originalLabelsToDisplayLabels(parseOptionLabels(selectedAnswer)) : [],
       correctOptions: choiceLabels,
       blankAnswer: isBlankQuestion(type) ? selectedAnswer : '',
       openSubAnswers: {},
@@ -942,15 +1035,14 @@
       return correctAnswer || '-'
     }
 
-    const labels = resolveChoiceAnswerLabels(correctAnswer)
+    const labels = originalLabelsToDisplayLabels(resolveChoiceAnswerLabels(correctAnswer))
     if (labels.length === 0) {
       return correctAnswer || '-'
     }
 
     return labels
       .map((label) => {
-        const index = label.charCodeAt(0) - 65
-        const optionText = normalizedOptions.value[index]?.text || ''
+        const optionText = normalizedOptions.value.find((option) => option.label === label)?.text || ''
         return optionText ? `${label}. ${optionText}` : label
       })
       .join('；')
@@ -1040,7 +1132,7 @@
       if (isBlankQuestion(currentQuestionType.value) || isOpenQuestion(currentQuestionType.value)) {
         correctOptions.value = []
       } else {
-        correctOptions.value = resolveChoiceAnswerLabels(correctAnswer)
+        correctOptions.value = originalLabelsToDisplayLabels(resolveChoiceAnswerLabels(correctAnswer))
       }
 
       updateLocalQuestionResult(currentQuestion.value.id, {
@@ -1081,7 +1173,7 @@
     }
 
     selectedOptions.value = [label]
-    await submitAnswer({ selectedOption: label })
+    await submitAnswer({ selectedOption: displayLabelToOriginalLabel(label) })
   }
 
   const selectAllMultiChoice = () => {
@@ -1102,7 +1194,7 @@
     }
 
     await submitAnswer({
-      selectedOption: joinOptionLabels(selectedOptions.value)
+      selectedOption: joinOptionLabels(displayLabelsToOriginalLabels(selectedOptions.value))
     })
   }
 
