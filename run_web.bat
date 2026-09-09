@@ -31,6 +31,10 @@ if errorlevel 1 (
   exit /b 1
 )
 
+echo Stopping previous BIGO dev servers...
+taskkill /FI "WINDOWTITLE eq BIGO Backend*" /T /F >nul 2>nul
+taskkill /FI "WINDOWTITLE eq BIGO Web*" /T /F >nul 2>nul
+
 echo Starting BIGO backend...
 start "BIGO Backend" /D "%BACKEND_DIR%" cmd /k "go run .\cmd\server"
 

@@ -67,3 +67,42 @@ func TestApplicationYAMLParses(t *testing.T) {
 		t.Fatalf("expected database pool settings to parse")
 	}
 }
+
+func TestApplyEnvOverridesPrefersDeepSeekKeyOverLegacyProviderKeys(t *testing.T) {
+	t.Setenv("BIGO_AI_CHAT_API_KEY", "")
+	t.Setenv("BIGO_AI_MULTIMODAL_API_KEY", "")
+	t.Setenv("DEEPSEEK_KEY", "new-deepseek-key")
+	t.Setenv("MIMO_KEY", "old-mimo-key-d7ap")
+	t.Setenv("OPENAI_API_KEY", "old-openai-key")
+
+	cfg := defaultConfig()
+	applyEnvOverrides(cfg)
+
+	if cfg.AI.Chat.APIKey != "new-deepseek-key" {
+		t.Fatalf("expected DeepSeek key for chat, got a different provider key")
+	}
+	if cfg.AI.Multimodal.APIKey != "new-deepseek-key" {
+		t.Fatalf("expected DeepSeek key for multimodal, got a different provider key")
+	}
+}
+
+func TestMaskedAPIKey(t *testing.T) {
+	tests := []struct {
+		name string
+		key  string
+		want string
+	}{
+		{name: "empty", key: "", want: "<empty>"},
+		{name: "short", key: "abc", want: "****"},
+		{name: "normal", key: "deepseek-key-1234", want: "****1234"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			provider := AIProviderConfig{APIKey: test.key}
+			if got := provider.MaskedAPIKey(); got != test.want {
+				t.Fatalf("expected %q, got %q", test.want, got)
+			}
+		})
+	}
+}

@@ -55,6 +55,17 @@ type AIProviderConfig struct {
 	BaseURL string `yaml:"base_url"`
 }
 
+func (c AIProviderConfig) MaskedAPIKey() string {
+	value := strings.TrimSpace(c.APIKey)
+	if value == "" {
+		return "<empty>"
+	}
+	if len(value) <= 4 {
+		return "****"
+	}
+	return "****" + value[len(value)-4:]
+}
+
 type StorageConfig struct {
 	OSS OSSConfig `yaml:"oss"`
 }
@@ -236,11 +247,11 @@ func applyEnvOverrides(cfg *Config) {
 	setBoolFromEnv(&cfg.Database.AutoMigrate, "BIGO_DATABASE_AUTO_MIGRATE")
 
 	setStringFromEnv(&cfg.AI.Chat.Model, "BIGO_AI_CHAT_MODEL", "BIGO_AI_MODEL", "OPENAI_MODEL")
-	setStringFromEnv(&cfg.AI.Chat.APIKey, "BIGO_AI_CHAT_API_KEY", "MIMO_KEY", "OPENAI_API_KEY")
+	setStringFromEnv(&cfg.AI.Chat.APIKey, "BIGO_AI_CHAT_API_KEY", "DEEPSEEK_KEY", "MIMO_KEY", "OPENAI_API_KEY")
 	setStringFromEnv(&cfg.AI.Chat.BaseURL, "BIGO_AI_CHAT_BASE_URL", "BIGO_OPENAI_BASE_URL", "OPENAI_API_BASE", "OPENAI_BASE_URL")
 
 	setStringFromEnv(&cfg.AI.Multimodal.Model, "BIGO_AI_MULTIMODAL_MODEL", "BIGO_AI_MODEL", "OPENAI_MODEL")
-	setStringFromEnv(&cfg.AI.Multimodal.APIKey, "BIGO_AI_MULTIMODAL_API_KEY", "MIMO_KEY", "OPENAI_API_KEY")
+	setStringFromEnv(&cfg.AI.Multimodal.APIKey, "BIGO_AI_MULTIMODAL_API_KEY", "DEEPSEEK_KEY", "MIMO_KEY", "OPENAI_API_KEY")
 	setStringFromEnv(&cfg.AI.Multimodal.BaseURL, "BIGO_AI_MULTIMODAL_BASE_URL", "BIGO_OPENAI_BASE_URL", "OPENAI_API_BASE", "OPENAI_BASE_URL")
 
 	setStringFromEnv(&cfg.Storage.OSS.Endpoint, "BIGO_OSS_ENDPOINT", "ALIYUN_OSS_ENDPOINT")

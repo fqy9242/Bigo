@@ -17,6 +17,18 @@ func main() {
 	if err != nil {
 		log.Fatalf("Failed to load config: %v", err)
 	}
+	log.Printf(
+		"AI chat config: model=%s base_url=%s api_key=%s",
+		cfg.AI.Chat.Model,
+		cfg.AI.Chat.BaseURL,
+		cfg.AI.Chat.MaskedAPIKey(),
+	)
+	log.Printf(
+		"AI multimodal config: model=%s base_url=%s api_key=%s",
+		cfg.AI.Multimodal.Model,
+		cfg.AI.Multimodal.BaseURL,
+		cfg.AI.Multimodal.MaskedAPIKey(),
+	)
 
 	repository.InitDB(cfg.Database)
 
