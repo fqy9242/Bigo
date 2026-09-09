@@ -604,7 +604,7 @@
   }
 
   function questionChapter(question: Api.Bigo.QuestionItem | undefined): string {
-    return currentChapterName.value || String(question?.chapter || '').trim() || '未设置章节'
+    return String(question?.chapter || '').trim() || currentChapterName.value || '未设置章节'
   }
 
   function normalizeOptions(question: Api.Bigo.QuestionItem): string[] {

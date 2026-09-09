@@ -705,7 +705,7 @@ func (s *BankService) CreateQuestion(userID int64, bankID int64, req dto.CreateQ
 		return nil, err
 	}
 
-	chapterName := s.resolveBankChapterName(userID, bank)
+	chapterName := firstNonEmpty(strings.TrimSpace(req.Chapter), s.resolveBankChapterName(userID, bank))
 	item := model.QuestionItem{
 		BankID:              bankID,
 		QuestionTitle:       title,
@@ -773,7 +773,7 @@ func (s *BankService) UpdateQuestion(userID int64, bankID int64, questionID int6
 
 	item.QuestionTitle = title
 	item.QuestionType = questionType
-	chapterName := s.resolveBankChapterName(userID, bank)
+	chapterName := firstNonEmpty(strings.TrimSpace(req.Chapter), s.resolveBankChapterName(userID, bank))
 	item.QuestionChapter = chapterName
 	item.QuestionOptionsJSON = string(optionsJSON)
 	item.SubQuestionsJSON = subQuestionsJSON
@@ -1418,11 +1418,12 @@ func (s *BankService) importQuestionDrafts(
 				continue
 			}
 
+			questionChapter := firstNonEmpty(strings.TrimSpace(question.Chapter), chapterName)
 			item := model.QuestionItem{
 				BankID:              bankID,
 				QuestionTitle:       title,
 				QuestionType:        questionType,
-				QuestionChapter:     chapterName,
+				QuestionChapter:     questionChapter,
 				QuestionOptionsJSON: string(optionsJSON),
 				SubQuestionsJSON:    subQuestionsJSON,
 				QuestionAnalysis:    strings.TrimSpace(question.Analysis),
@@ -1503,7 +1504,7 @@ func toBankQuestionVO(item model.QuestionItem, chapterName string) dto.BankQuest
 		ID:            item.ID,
 		Title:         item.QuestionTitle,
 		Type:          item.QuestionType,
-		Chapter:       firstNonEmpty(chapterName, item.QuestionChapter),
+		Chapter:       firstNonEmpty(item.QuestionChapter, chapterName),
 		Options:       parseOptionsFromDB(item.QuestionOptionsJSON),
 		Analysis:      item.QuestionAnalysis,
 		AIExplanation: item.AIExplanation,
