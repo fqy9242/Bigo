@@ -1666,6 +1666,20 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
                                 ),
                               ],
                             ),
+                            if (isOwner) ...<Widget>[
+                              const SizedBox(height: 12),
+                              Align(
+                                alignment: Alignment.centerRight,
+                                child: TextButton.icon(
+                                  onPressed: _deleteBank,
+                                  icon: const Icon(Icons.delete_outline),
+                                  label: const Text('删除题库'),
+                                  style: TextButton.styleFrom(
+                                    foregroundColor: const Color(0xFFBA1A1A),
+                                  ),
+                                ),
+                              ),
+                            ],
                             const SizedBox(height: 24),
                             const Text(
                               '题目列表',

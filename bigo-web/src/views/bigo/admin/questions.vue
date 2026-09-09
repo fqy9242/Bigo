@@ -8,6 +8,14 @@
         </div>
         <ElSpace>
           <ElButton @click="refresh" :loading="loading">刷新</ElButton>
+          <ElPopconfirm
+            :title="`确认删除题库“${currentBankName || ''}”吗？删除后不可恢复。`"
+            @confirm="removeCurrentBank"
+          >
+            <template #reference>
+              <ElButton type="danger" plain :disabled="!currentBankId">删除题库</ElButton>
+            </template>
+          </ElPopconfirm>
           <ElButton :disabled="!currentBankId" @click="openExportDialog">导出题目/试卷</ElButton>
           <ElButton type="primary" :disabled="!currentBankId" @click="openImportDialog">导入题目</ElButton>
           <ElButton type="success" :disabled="!currentBankId" @click="openCreateQuestion">新增题目</ElButton>
@@ -401,6 +409,7 @@
   import {
     fetchBankList,
     fetchCreateQuestion,
+    fetchDeleteBank,
     fetchDeleteQuestion,
     fetchExportPaperPdf,
     fetchImportQuestions,
@@ -886,6 +895,21 @@
       detailQuestion.value = undefined
     }
     await loadQuestionPage()
+  }
+
+  const removeCurrentBank = async (): Promise<void> => {
+    const bankId = currentBankId.value
+    if (!bankId) {
+      return
+    }
+
+    await fetchDeleteBank(bankId)
+    currentBankId.value = undefined
+    currentBankName.value = ''
+    currentChapterName.value = ''
+    pagination.current = 1
+    await loadBanks()
+    await loadBankDetail()
   }
 
   const onSelectionChange = (items: Api.Bigo.QuestionItem[]): void => {
