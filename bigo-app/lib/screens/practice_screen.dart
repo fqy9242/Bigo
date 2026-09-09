@@ -33,6 +33,7 @@ class _PracticeScreenState extends State<PracticeScreen>
     with SingleTickerProviderStateMixin {
   bool _loading = true;
   bool _submitting = false;
+  String? _addingWrongBookQuestionKey;
   String? _error;
   Map<String, dynamic>? _bankDetail;
   final List<Map<String, dynamic>> _practiceQuestions =
@@ -280,7 +281,7 @@ class _PracticeScreenState extends State<PracticeScreen>
   ) {
     if (_practiceMode == _modeWrong) {
       final List<Map<String, dynamic>> wrongQuestions = allQuestions
-          .where((Map<String, dynamic> item) => item['correct'] == false)
+          .where(_isWrongBookQuestion)
           .toList();
       return _PracticeSelection(
         questions: _arrangeQuestionsForMode(wrongQuestions),
@@ -299,7 +300,7 @@ class _PracticeScreenState extends State<PracticeScreen>
       allowCompletedPractice = false;
     } else {
       final List<Map<String, dynamic>> wrongQuestions = allQuestions
-          .where((Map<String, dynamic> item) => item['correct'] == false)
+          .where(_isWrongBookQuestion)
           .toList();
       if (wrongQuestions.isNotEmpty) {
         baseQuestions = wrongQuestions;
@@ -314,6 +315,10 @@ class _PracticeScreenState extends State<PracticeScreen>
       questions: _arrangeQuestionsForMode(baseQuestions),
       allowCompletedPractice: allowCompletedPractice,
     );
+  }
+
+  bool _isWrongBookQuestion(Map<String, dynamic> question) {
+    return question['inWrongBook'] == true || question['correct'] == false;
   }
 
   List<Map<String, dynamic>> _arrangeQuestionsForMode(
@@ -1425,6 +1430,59 @@ class _PracticeScreenState extends State<PracticeScreen>
     question['note'] = content.isEmpty ? null : note;
   }
 
+  Future<void> _addQuestionToWrongBook(Map<String, dynamic> question) async {
+    final String questionId = _questionKey(question);
+    if (questionId.isEmpty ||
+        _isWrongBookQuestion(question) ||
+        _addingWrongBookQuestionKey != null) {
+      return;
+    }
+
+    setState(() {
+      _addingWrongBookQuestionKey = questionId;
+    });
+    try {
+      final Map<String, dynamic> result = await ApiService.instance
+          .addQuestionToWrongBook(
+            bankId: widget.bankId,
+            questionId: questionId,
+          );
+      if (!mounted || result['inWrongBook'] != true) {
+        return;
+      }
+      setState(() {
+        question['inWrongBook'] = true;
+        final List<dynamic> allQuestions =
+            _bankDetail?['questions'] as List<dynamic>? ?? <dynamic>[];
+        for (final dynamic item in allQuestions) {
+          if (item is Map && (item['id'] ?? '').toString() == questionId) {
+            item['inWrongBook'] = true;
+          }
+        }
+      });
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('已加入错题本')));
+    } catch (exception) {
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            exception.toString().replaceFirst('ApiException: ', ''),
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _addingWrongBookQuestionKey = null;
+        });
+      }
+    }
+  }
+
   Future<void> _showNoteEditor(Map<String, dynamic> question) async {
     final String questionId = _questionKey(question);
     if (questionId.isEmpty) {
@@ -2517,6 +2575,9 @@ class _PracticeScreenState extends State<PracticeScreen>
     final bool isMultiChoice = _isMultiChoiceType(questionType);
     final bool isFillBlank = _isFillBlankType(questionType);
     final String noteContent = _currentNoteContent(question);
+    final String questionKey = _questionKey(question);
+    final bool isInWrongBook = _isWrongBookQuestion(question);
+    final bool isAddingToWrongBook = _addingWrongBookQuestionKey == questionKey;
     final bool memorizeReveal = _memorizeMode && !_currentAnswered;
     final Set<String> memorizeCorrectOptions = memorizeReveal
         ? _revealedCorrectOptionsFor(question)
@@ -2562,6 +2623,25 @@ class _PracticeScreenState extends State<PracticeScreen>
                 ),
               ),
               const Spacer(),
+              IconButton(
+                onPressed: isInWrongBook || _addingWrongBookQuestionKey != null
+                    ? null
+                    : () => _addQuestionToWrongBook(question),
+                tooltip: isInWrongBook ? '已在错题本' : '加入错题本',
+                color: const Color(0xFFF59E0B),
+                icon: isAddingToWrongBook
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : Icon(
+                        isInWrongBook
+                            ? Icons.bookmark
+                            : Icons.bookmark_add_outlined,
+                        size: 20,
+                      ),
+              ),
               TextButton.icon(
                 onPressed: () => _showNoteEditor(question),
                 icon: const Icon(Icons.edit_note, size: 18),

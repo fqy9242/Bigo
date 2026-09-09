@@ -322,6 +322,16 @@ class ApiService {
     );
   }
 
+  Future<Map<String, dynamic>> addQuestionToWrongBook({
+    required String bankId,
+    required String questionId,
+  }) {
+    return _requestMap(
+      method: 'POST',
+      path: '/banks/$bankId/questions/$questionId/wrong-book',
+    );
+  }
+
   Future<Map<String, dynamic>> generateQuestionAIExplanation({
     required String bankId,
     required String questionId,

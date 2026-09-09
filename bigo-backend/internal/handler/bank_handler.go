@@ -41,6 +41,7 @@ func (h *BankHandler) RegisterRoutes(r *gin.RouterGroup) {
 		bankGroup.POST("/:bankId/questions", h.CreateQuestion)
 		bankGroup.GET("/:bankId/questions/:questionId/note", h.GetQuestionNote)
 		bankGroup.PUT("/:bankId/questions/:questionId/note", h.SaveQuestionNote)
+		bankGroup.POST("/:bankId/questions/:questionId/wrong-book", h.AddQuestionToWrongBook)
 		bankGroup.POST("/:bankId/questions/:questionId/ai-explain", h.GenerateQuestionAIExplanation)
 		bankGroup.PUT("/:bankId/questions/:questionId", h.UpdateQuestion)
 		bankGroup.DELETE("/:bankId/questions/:questionId", h.DeleteQuestion)
@@ -298,6 +299,19 @@ func (h *BankHandler) SaveQuestionNote(c *gin.Context) {
 	}
 
 	res, err := h.bankService.SaveQuestionNote(userID, bankID, questionID, req)
+	if err != nil {
+		response.Error(c, 500, err.Error())
+		return
+	}
+	response.Success(c, res)
+}
+
+func (h *BankHandler) AddQuestionToWrongBook(c *gin.Context) {
+	userID := c.GetInt64("userID")
+	bankID, _ := strconv.ParseInt(c.Param("bankId"), 10, 64)
+	questionID, _ := strconv.ParseInt(c.Param("questionId"), 10, 64)
+
+	res, err := h.bankService.AddQuestionToWrongBook(userID, bankID, questionID)
 	if err != nil {
 		response.Error(c, 500, err.Error())
 		return

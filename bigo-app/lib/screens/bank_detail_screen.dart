@@ -1485,7 +1485,11 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
               final int total = _asInt(data['totalCount']);
               final bool isOwner = data['isOwner'] != false;
               final int wrongCount = questions
-                  .where((dynamic q) => q['correct'] == false)
+                  .where(
+                    (dynamic q) =>
+                        q is Map &&
+                        (q['inWrongBook'] == true || q['correct'] == false),
+                  )
                   .length;
 
               return RefreshIndicator(

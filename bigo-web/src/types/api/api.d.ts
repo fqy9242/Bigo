@@ -95,6 +95,7 @@ declare namespace Api {
       subQuestions?: OpenSubQuestion[]
       completed?: boolean
       correct?: boolean
+      inWrongBook?: boolean
     }
 
     interface QuestionNote {
@@ -151,6 +152,7 @@ declare namespace Api {
       analysis?: string
       aiScore?: number
       aiFeedback?: string
+      inWrongBook: boolean
       bankProgress: number
       bankStudiedCount: number
       bankTotalCount: number
@@ -158,6 +160,11 @@ declare namespace Api {
       defeatRate?: number
       userAccuracyRate?: number
       userTotalQuestions?: number
+    }
+
+    interface WrongBookStatus {
+      questionId: number
+      inWrongBook: boolean
     }
 
     interface ImportResult {

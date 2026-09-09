@@ -108,6 +108,19 @@ func (UserQuestionProgress) TableName() string {
 	return "user_question_progress"
 }
 
+// UserWrongQuestionBookmark stores questions a user manually adds to the wrong book.
+type UserWrongQuestionBookmark struct {
+	BaseEntity
+	ID         int64 `gorm:"primaryKey;autoIncrement" json:"id"`
+	UserID     int64 `gorm:"column:user_id;not null;uniqueIndex:idx_wrong_bookmark_user_question;index" json:"userId"`
+	BankID     int64 `gorm:"column:bank_id;not null;uniqueIndex:idx_wrong_bookmark_user_question;index" json:"bankId"`
+	QuestionID int64 `gorm:"column:question_id;not null;uniqueIndex:idx_wrong_bookmark_user_question;index" json:"questionId"`
+}
+
+func (UserWrongQuestionBookmark) TableName() string {
+	return "user_wrong_question_bookmark"
+}
+
 // QuestionNote 对应 question_note 表
 type QuestionNote struct {
 	BaseEntity

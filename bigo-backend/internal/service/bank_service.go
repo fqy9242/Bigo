@@ -298,6 +298,9 @@ func (s *BankService) DeleteCategory(userID int64, categoryID int64) error {
 			if err := tx.Unscoped().Where("bank_id IN ?", bankIDs).Delete(&model.UserQuestionProgress{}).Error; err != nil {
 				return err
 			}
+			if err := tx.Unscoped().Where("bank_id IN ?", bankIDs).Delete(&model.UserWrongQuestionBookmark{}).Error; err != nil {
+				return err
+			}
 			if err := tx.Unscoped().Where("bank_id IN ?", bankIDs).Delete(&model.QuestionNote{}).Error; err != nil {
 				return err
 			}
@@ -473,11 +476,12 @@ func (s *BankService) GetBankDetail(userID int64, bankID int64) (*dto.BankDetail
 	}
 	noteMap := s.listQuestionNoteMap(userID, bankID, questionIDs)
 	progressMap := s.listUserQuestionProgressMap(userID, bankID, questionIDs)
+	wrongBookmarkMap := s.listUserWrongQuestionBookmarkMap(userID, bankID, questionIDs)
 
 	qVOs := make([]dto.BankQuestionVO, 0, len(items))
 	for _, item := range items {
 		qVO := toBankQuestionVO(item, chapterName)
-		applyQuestionProgress(&qVO, item, progressMap[item.ID])
+		applyQuestionProgress(&qVO, item, progressMap[item.ID], wrongBookmarkMap[item.ID])
 		qVO.Note = noteMap[item.ID]
 		qVOs = append(qVOs, qVO)
 	}
@@ -531,7 +535,7 @@ func (s *BankService) ListQuestions(
 		size = 100
 	}
 
-	query := repository.DB.Model(&model.QuestionItem{}).Where("bank_id = ?", bankID)
+	query := repository.DB.Model(&model.QuestionItem{}).Where("question_item.bank_id = ?", bankID)
 
 	if keyword = strings.TrimSpace(keyword); keyword != "" {
 		like := "%" + keyword + "%"
@@ -560,11 +564,13 @@ func (s *BankService) ListQuestions(
 			bankID,
 		).Where("uq_status.completed = ? AND uq_status.correct_flag = ?", true, true)
 	case "wrong":
-		query = query.Joins(
-			"JOIN user_question_progress uq_status ON uq_status.question_id = question_item.id AND uq_status.user_id = ? AND uq_status.bank_id = ?",
-			userID,
-			bankID,
-		).Where("uq_status.completed = ? AND uq_status.correct_flag = ?", true, false)
+		wrongProgressSubQuery := repository.DB.Model(&model.UserQuestionProgress{}).
+			Select("question_id").
+			Where("user_id = ? AND bank_id = ? AND completed = ? AND correct_flag = ?", userID, bankID, true, false)
+		bookmarkSubQuery := repository.DB.Model(&model.UserWrongQuestionBookmark{}).
+			Select("question_id").
+			Where("user_id = ? AND bank_id = ?", userID, bankID)
+		query = query.Where("question_item.id IN (?) OR question_item.id IN (?)", wrongProgressSubQuery, bookmarkSubQuery)
 	}
 
 	var total int64
@@ -582,7 +588,12 @@ func (s *BankService) ListQuestions(
 			userID,
 			bankID,
 		)
-		order = "CASE WHEN uq_sort.correct_flag = 0 THEN 0 WHEN uq_sort.correct_flag = 1 THEN 1 ELSE 2 END asc, question_item.id asc"
+		query = query.Joins(
+			"LEFT JOIN user_wrong_question_bookmark uq_bookmark_sort ON uq_bookmark_sort.question_id = question_item.id AND uq_bookmark_sort.user_id = ? AND uq_bookmark_sort.bank_id = ? AND uq_bookmark_sort.deleted_at IS NULL",
+			userID,
+			bankID,
+		)
+		order = "CASE WHEN uq_bookmark_sort.id IS NOT NULL OR uq_sort.correct_flag = 0 THEN 0 WHEN uq_sort.correct_flag = 1 THEN 1 ELSE 2 END asc, question_item.id asc"
 	case "unanswered_first":
 		query = query.Joins(
 			"LEFT JOIN user_question_progress uq_sort ON uq_sort.question_id = question_item.id AND uq_sort.user_id = ? AND uq_sort.bank_id = ?",
@@ -607,10 +618,11 @@ func (s *BankService) ListQuestions(
 		questionIDs = append(questionIDs, item.ID)
 	}
 	progressMap := s.listUserQuestionProgressMap(userID, bankID, questionIDs)
+	wrongBookmarkMap := s.listUserWrongQuestionBookmarkMap(userID, bankID, questionIDs)
 	records := make([]dto.BankQuestionVO, 0, len(items))
 	for _, item := range items {
 		qVO := toBankQuestionVO(item, chapterName)
-		applyQuestionProgress(&qVO, item, progressMap[item.ID])
+		applyQuestionProgress(&qVO, item, progressMap[item.ID], wrongBookmarkMap[item.ID])
 		records = append(records, qVO)
 	}
 
@@ -804,6 +816,11 @@ func (s *BankService) DeleteQuestion(userID int64, bankID int64, questionID int6
 			Delete(&model.UserQuestionProgress{}).Error; err != nil {
 			return err
 		}
+		if err := tx.Unscoped().
+			Where("bank_id = ? AND question_id = ?", bankID, questionID).
+			Delete(&model.UserWrongQuestionBookmark{}).Error; err != nil {
+			return err
+		}
 
 		if err := tx.Delete(&item).Error; err != nil {
 			return err
@@ -820,6 +837,31 @@ func (s *BankService) DeleteQuestion(userID int64, bankID int64, questionID int6
 			Where("id = ? AND owner_user_id = ?", bankID, userID).
 			Updates(updates).Error
 	})
+}
+
+func (s *BankService) AddQuestionToWrongBook(userID int64, bankID int64, questionID int64) (*dto.WrongBookStatusVO, error) {
+	if _, err := s.ensureBankReadable(userID, bankID); err != nil {
+		return nil, err
+	}
+	if _, err := s.getBankQuestion(bankID, questionID); err != nil {
+		return nil, err
+	}
+
+	bookmark := model.UserWrongQuestionBookmark{
+		UserID:     userID,
+		BankID:     bankID,
+		QuestionID: questionID,
+	}
+	if err := repository.DB.
+		Where("user_id = ? AND bank_id = ? AND question_id = ?", userID, bankID, questionID).
+		FirstOrCreate(&bookmark).Error; err != nil {
+		return nil, err
+	}
+
+	return &dto.WrongBookStatusVO{
+		QuestionID:  questionID,
+		InWrongBook: true,
+	}, nil
 }
 
 func (s *BankService) ImportQuestions(userID int64, bankID int64, file *multipart.FileHeader) (*dto.QuestionImportResultVO, error) {
@@ -964,6 +1006,10 @@ func (s *BankService) SubmitQuestion(
 		return nil, progressErr
 	}
 	wasCompleted := progressErr == nil && existingProgress.Completed
+	manuallyAdded, err := s.isQuestionManuallyAddedToWrongBook(userID, bankID, questionID)
+	if err != nil {
+		return nil, err
+	}
 
 	userAnswer := strings.TrimSpace(req.UserAnswer)
 	if userAnswer == "" {
@@ -1021,7 +1067,6 @@ func (s *BankService) SubmitQuestion(
 	if err := s.refreshUserPracticeStats(userID, req.DurationSeconds, !wasCompleted); err != nil {
 		return nil, err
 	}
-
 	return &dto.SubmitQuestionResultVO{
 		QuestionID:     item.ID,
 		Completed:      true,
@@ -1031,6 +1076,7 @@ func (s *BankService) SubmitQuestion(
 		Analysis:       analysis,
 		AIScore:        aiScore,
 		AIFeedback:     aiFeedback,
+		InWrongBook:    questionIsInWrongBook(true, &correct, manuallyAdded),
 	}, nil
 }
 
@@ -1415,6 +1461,9 @@ func (s *BankService) DeleteBank(userID int64, bankID int64) error {
 		if err := tx.Unscoped().Where("bank_id = ?", bankID).Delete(&model.UserQuestionProgress{}).Error; err != nil {
 			return err
 		}
+		if err := tx.Unscoped().Where("bank_id = ?", bankID).Delete(&model.UserWrongQuestionBookmark{}).Error; err != nil {
+			return err
+		}
 		if err := tx.Unscoped().Where("bank_id = ?", bankID).Delete(&model.QuestionNote{}).Error; err != nil {
 			return err
 		}
@@ -1774,6 +1823,34 @@ func (s *BankService) listUserQuestionProgressMap(userID int64, bankID int64, qu
 	return result
 }
 
+func (s *BankService) listUserWrongQuestionBookmarkMap(userID int64, bankID int64, questionIDs []int64) map[int64]bool {
+	result := make(map[int64]bool)
+	if len(questionIDs) == 0 {
+		return result
+	}
+
+	var bookmarks []model.UserWrongQuestionBookmark
+	if err := repository.DB.
+		Where("user_id = ? AND bank_id = ? AND question_id IN ?", userID, bankID, questionIDs).
+		Find(&bookmarks).Error; err != nil {
+		return result
+	}
+	for _, bookmark := range bookmarks {
+		result[bookmark.QuestionID] = true
+	}
+	return result
+}
+
+func (s *BankService) isQuestionManuallyAddedToWrongBook(userID int64, bankID int64, questionID int64) (bool, error) {
+	var count int64
+	if err := repository.DB.Model(&model.UserWrongQuestionBookmark{}).
+		Where("user_id = ? AND bank_id = ? AND question_id = ?", userID, bankID, questionID).
+		Count(&count).Error; err != nil {
+		return false, err
+	}
+	return count > 0, nil
+}
+
 func bankProgressForUser(userID int64, bank model.QuestionBank, stats bankProgressAggregate) (int, int) {
 	if stats.Completed == 0 {
 		if bank.OwnerUserID != userID {
@@ -1792,14 +1869,24 @@ func bankProgressForUser(userID int64, bank model.QuestionBank, stats bankProgre
 	return int(stats.Completed), progress
 }
 
-func applyQuestionProgress(vo *dto.BankQuestionVO, item model.QuestionItem, progress model.UserQuestionProgress) {
+func applyQuestionProgress(
+	vo *dto.BankQuestionVO,
+	item model.QuestionItem,
+	progress model.UserQuestionProgress,
+	manuallyAdded bool,
+) {
 	if progress.ID == 0 {
 		vo.Completed = item.Completed
 		vo.Correct = item.CorrectFlag
-		return
+	} else {
+		vo.Completed = progress.Completed
+		vo.Correct = progress.CorrectFlag
 	}
-	vo.Completed = progress.Completed
-	vo.Correct = progress.CorrectFlag
+	vo.InWrongBook = questionIsInWrongBook(vo.Completed, vo.Correct, manuallyAdded)
+}
+
+func questionIsInWrongBook(completed bool, correct *bool, manuallyAdded bool) bool {
+	return manuallyAdded || (completed && correct != nil && !*correct)
 }
 
 func uniqueBankOwnerIDs(banks []model.QuestionBank) []int64 {

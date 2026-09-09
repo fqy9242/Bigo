@@ -124,6 +124,7 @@ type BankQuestionVO struct {
 	SubQuestions  []OpenSubQuestionVO `json:"subQuestions"`
 	Completed     bool                `json:"completed"`
 	Correct       *bool               `json:"correct"`
+	InWrongBook   bool                `json:"inWrongBook"`
 	Note          *QuestionNoteVO     `json:"note,omitempty"`
 }
 
@@ -150,6 +151,12 @@ type SubmitQuestionResultVO struct {
 	Analysis       string `json:"analysis"`
 	AIScore        *int   `json:"aiScore,omitempty"`
 	AIFeedback     string `json:"aiFeedback,omitempty"`
+	InWrongBook    bool   `json:"inWrongBook"`
+}
+
+type WrongBookStatusVO struct {
+	QuestionID  int64 `json:"questionId"`
+	InWrongBook bool  `json:"inWrongBook"`
 }
 
 type QuestionImportResultVO struct {

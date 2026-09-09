@@ -317,6 +317,12 @@ export function fetchSubmitQuestion(
   })
 }
 
+export function fetchAddQuestionToWrongBook(bankId: number, questionId: number) {
+  return request.post<Api.Bigo.WrongBookStatus>({
+    url: `/banks/${bankId}/questions/${questionId}/wrong-book`
+  })
+}
+
 export function fetchQuestionAiExplanation(bankId: number, questionId: number) {
   return request.post<Api.Bigo.QuestionAIExplanation>({
     url: `/banks/${bankId}/questions/${questionId}/ai-explain`

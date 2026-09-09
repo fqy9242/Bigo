@@ -22,3 +22,28 @@ func TestEstimateDefeatRate(t *testing.T) {
 		t.Fatalf("expected bounded positive defeat rate, got %.1f", got)
 	}
 }
+
+func TestQuestionIsInWrongBook(t *testing.T) {
+	correct := true
+	wrong := false
+	tests := []struct {
+		name          string
+		completed     bool
+		correct       *bool
+		manuallyAdded bool
+		want          bool
+	}{
+		{name: "manual bookmark", manuallyAdded: true, want: true},
+		{name: "wrong answer", completed: true, correct: &wrong, want: true},
+		{name: "correct answer", completed: true, correct: &correct, want: false},
+		{name: "unanswered", completed: false, correct: nil, want: false},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := questionIsInWrongBook(test.completed, test.correct, test.manuallyAdded); got != test.want {
+				t.Fatalf("expected %v, got %v", test.want, got)
+			}
+		})
+	}
+}

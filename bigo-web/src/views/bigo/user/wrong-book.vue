@@ -5,7 +5,7 @@
         <span>错题本入口</span>
       </template>
 
-      <ElAlert type="info" show-icon :closable="false" title="选择题库后进入错题模式，只刷历史答错题目。" class="mb-4" />
+      <ElAlert type="info" show-icon :closable="false" title="选择题库后进入错题模式，复习历史答错或手动加入的题目。" class="mb-4" />
 
       <ElForm label-width="90px" inline>
         <ElFormItem label="题库">

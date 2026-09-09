@@ -33,9 +33,20 @@
                 <ElTag>{{ questionTypeLabel(currentQuestionType) }}</ElTag>
                 <ElTag effect="plain" type="info">{{ questionChapter(currentQuestion) }}</ElTag>
               </div>
-              <ElButton link :loading="noteLoading" @click="openNoteDialog">
-                {{ currentNoteContent ? '编辑笔记' : '添加笔记' }}
-              </ElButton>
+              <div class="flex items-center gap-1">
+                <ElButton
+                  link
+                  type="warning"
+                  :loading="wrongBookAdding"
+                  :disabled="currentQuestion.inWrongBook === true"
+                  @click="addCurrentQuestionToWrongBook"
+                >
+                  {{ currentQuestion.inWrongBook ? '已在错题本' : '加入错题本' }}
+                </ElButton>
+                <ElButton link :loading="noteLoading" @click="openNoteDialog">
+                  {{ currentNoteContent ? '编辑笔记' : '添加笔记' }}
+                </ElButton>
+              </div>
             </div>
           </template>
 
@@ -297,6 +308,7 @@
 
 <script setup lang="ts">
   import {
+    fetchAddQuestionToWrongBook,
     fetchBankDetail,
     fetchQuestionAiExplanation,
     fetchQuestionNote,
@@ -394,6 +406,7 @@
 
   const noteLoading = ref(false)
   const noteSaving = ref(false)
+  const wrongBookAdding = ref(false)
   const noteDialogVisible = ref(false)
   const notesDrawerVisible = ref(false)
   const noteDraft = ref('')
@@ -928,12 +941,16 @@
     return arranged.sort((left, right) => questionSortNo(left) - questionSortNo(right))
   }
 
+  const isWrongBookQuestion = (question: Api.Bigo.QuestionItem) => {
+    return question.inWrongBook === true || question.correct === false
+  }
+
   const refreshQuestions = () => {
     const sourceQuestions = allQuestions.value
 
     if (practiceMode.value === 'wrong') {
       allowCompletedPractice.value = true
-      questions.value = arrangeQuestionsForMode(sourceQuestions.filter((item) => item.correct === false))
+      questions.value = arrangeQuestionsForMode(sourceQuestions.filter(isWrongBookQuestion))
       resolveNextIndex()
       return
     }
@@ -944,7 +961,7 @@
     allowCompletedPractice.value = false
 
     if (!hasIncomplete) {
-      const wrongQuestions = sourceQuestions.filter((item) => item.correct === false)
+      const wrongQuestions = sourceQuestions.filter(isWrongBookQuestion)
       if (wrongQuestions.length > 0) {
         base = wrongQuestions
         allowCompletedPractice.value = true
@@ -983,6 +1000,7 @@
       analysis?: string
       aiScore?: number
       aiFeedback?: string
+      inWrongBook: boolean
     }
   ) => {
     allQuestions.value = allQuestions.value.map((item) => {
@@ -995,7 +1013,8 @@
           correctAnswer: result.correctAnswer,
           analysis: result.analysis ?? item.analysis,
           aiScore: result.aiScore,
-          aiFeedback: result.aiFeedback
+          aiFeedback: result.aiFeedback,
+          inWrongBook: result.inWrongBook
         }
       }
       return item
@@ -1011,7 +1030,8 @@
           correctAnswer: result.correctAnswer,
           analysis: result.analysis ?? item.analysis,
           aiScore: result.aiScore,
-          aiFeedback: result.aiFeedback
+          aiFeedback: result.aiFeedback,
+          inWrongBook: result.inWrongBook
         }
       }
       return item
@@ -1035,6 +1055,13 @@
 
     allQuestions.value = allQuestions.value.map(patchNote)
     questions.value = questions.value.map(patchNote)
+  }
+
+  const updateLocalQuestionWrongBook = (questionId: number) => {
+    const patchWrongBook = (item: PracticeQuestion) =>
+      item.id === questionId ? { ...item, inWrongBook: true } : item
+    allQuestions.value = allQuestions.value.map(patchWrongBook)
+    questions.value = questions.value.map(patchWrongBook)
   }
 
   const buildCorrectAnswerText = (correctAnswer: string) => {
@@ -1148,7 +1175,8 @@
         correctAnswer,
         analysis,
         aiScore: result.aiScore,
-        aiFeedback: String(result.aiFeedback || '').trim()
+        aiFeedback: String(result.aiFeedback || '').trim(),
+        inWrongBook: result.inWrongBook === true
       })
       saveCurrentQuestionState()
 
@@ -1234,6 +1262,24 @@
   const uploadAnswerImage = async (file: File): Promise<string> => {
     const result = await fetchUploadImage(file)
     return result.url
+  }
+
+  const addCurrentQuestionToWrongBook = async () => {
+    const questionId = currentQuestion.value?.id
+    if (!bankId.value || !questionId || currentQuestion.value.inWrongBook || wrongBookAdding.value) {
+      return
+    }
+
+    wrongBookAdding.value = true
+    try {
+      const result = await fetchAddQuestionToWrongBook(bankId.value, questionId)
+      if (result.inWrongBook) {
+        updateLocalQuestionWrongBook(questionId)
+        ElMessage.success('已加入错题本')
+      }
+    } finally {
+      wrongBookAdding.value = false
+    }
   }
 
   const openNoteDialog = async () => {
