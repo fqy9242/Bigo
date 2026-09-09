@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { getMarkdownEditorValue } from '../src/utils/bigo/markdown-editor'
+import { renderQuestionMarkdown } from '../src/utils/bigo/markdown'
 import {
   buildOpenUserAnswer,
   getOpenAnswerSlots,
@@ -10,6 +11,11 @@ import {
 assert.equal(getMarkdownEditorValue(undefined), '')
 assert.equal(getMarkdownEditorValue(null), '')
 assert.equal(getMarkdownEditorValue('已经作答'), '已经作答')
+
+assert.equal(
+  renderQuestionMarkdown('### 解题思路\n\n- **关键点**\n- `O(n)`'),
+  '<h3>解题思路</h3>\n<ul><li><strong>关键点</strong></li><li><code>O(n)</code></li></ul>'
+)
 
 assert.equal(isOpenQuestionType('问答题'), true)
 assert.equal(isChoiceQuestionType('问答题'), false)
@@ -33,12 +39,12 @@ assert.deepEqual(
   [
     {
       key: 'q1',
-      label: '小问 1 作答',
+      label: '问题 1 作答',
       isSubQuestion: true
     },
     {
       key: 'sub-2',
-      label: '小问 2 作答',
+      label: '问题 2 作答',
       isSubQuestion: true
     }
   ]

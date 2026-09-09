@@ -923,7 +923,7 @@ class _PracticeScreenState extends State<PracticeScreen>
         if (subAnalysis.isEmpty) {
           continue;
         }
-        parts.add('小问 ${index + 1} 解析：$subAnalysis');
+        parts.add('### 小问 ${index + 1} 解析\n$subAnalysis');
       }
     }
 
@@ -2870,7 +2870,12 @@ class _PracticeScreenState extends State<PracticeScreen>
             ),
           ],
           const SizedBox(height: 6),
-          Text('解析：$analysisText'),
+          const Text('解析：', style: TextStyle(fontWeight: FontWeight.w600)),
+          const SizedBox(height: 4),
+          SimpleMarkdown(
+            analysisText,
+            style: const TextStyle(color: Color(0xFF0F172A), height: 1.5),
+          ),
         ],
       ),
     );

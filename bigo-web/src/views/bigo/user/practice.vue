@@ -132,7 +132,14 @@
               :closable="false"
             />
             <div class="result-item mt-3"><strong>正确答案：</strong>{{ visibleAnswerText }}</div>
-            <div v-if="visibleAnswerAnalysis" class="result-item mt-2"><strong>解析：</strong>{{ visibleAnswerAnalysis }}</div>
+            <div v-if="visibleAnswerAnalysis" class="result-item mt-2">
+              <strong>解析：</strong>
+              <div
+                class="result-markdown markdown-body"
+                v-highlight
+                v-html="renderQuestionMarkdown(visibleAnswerAnalysis)"
+              />
+            </div>
             <div v-if="aiScore !== undefined" class="result-item mt-2"><strong>AI 得分：</strong>{{ aiScore }}</div>
             <div v-if="aiFeedback" class="result-item mt-2"><strong>AI 反馈：</strong>{{ aiFeedback }}</div>
           </div>
@@ -1072,7 +1079,7 @@
     currentOpenSubQuestions.value.forEach((item, index) => {
       const subAnalysis = String(item.analysis || '').trim()
       if (subAnalysis) {
-        parts.push(`小问 ${index + 1} 解析：${subAnalysis}`)
+        parts.push(`### 小问 ${index + 1} 解析\n${subAnalysis}`)
       }
     })
     return parts.join('\n\n')
@@ -1760,6 +1767,7 @@
     background: #f7fcf8;
   }
 
+  .result-markdown,
   .ai-content,
   .note-content {
     font-size: 14px;

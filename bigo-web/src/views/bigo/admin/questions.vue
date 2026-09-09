@@ -159,7 +159,13 @@
 
         <div class="section-block" v-if="detailQuestion.analysis">
           <h4>题目解析</h4>
-          <ElAlert type="info" :closable="false">{{ detailQuestion.analysis }}</ElAlert>
+          <ElAlert type="info" :closable="false">
+            <div
+              class="markdown-body question-markdown"
+              v-highlight
+              v-html="renderQuestionMarkdown(detailQuestion.analysis)"
+            />
+          </ElAlert>
         </div>
 
         <div class="section-block" v-if="normalizeType(detailQuestion.type) === 'open' && detailQuestion.subQuestions?.length">
@@ -168,7 +174,14 @@
             <div class="sub-question-title">小问 {{ index + 1 }}</div>
             <div class="markdown-body question-markdown" v-highlight v-html="renderQuestionMarkdown(item.title)" />
             <div v-if="item.answer" class="sub-question-meta"><strong>参考答案：</strong>{{ item.answer }}</div>
-            <div v-if="item.analysis" class="sub-question-meta"><strong>解析：</strong>{{ item.analysis }}</div>
+            <div v-if="item.analysis" class="sub-question-meta">
+              <strong>解析：</strong>
+              <div
+                class="markdown-body question-markdown"
+                v-highlight
+                v-html="renderQuestionMarkdown(item.analysis)"
+              />
+            </div>
           </div>
         </div>
       </template>
@@ -219,12 +232,12 @@
                 :rows="3"
                 placeholder="该小问参考答案"
               />
-              <ElInput
-                v-model.trim="item.analysis"
+              <BigoMarkdownEditor
+                v-model="item.analysis"
                 class="mt-2"
-                type="textarea"
-                :rows="2"
-                placeholder="该小问解析，可空"
+                placeholder="该小问解析，可使用 Markdown，可空"
+                :min-height="160"
+                :upload-image="uploadQuestionImage"
               />
             </div>
 
@@ -266,7 +279,14 @@
         </ElFormItem>
 
         <ElFormItem label="解析">
-          <ElInput v-model.trim="createForm.analysis" type="textarea" :rows="3" maxlength="1000" show-word-limit />
+          <BigoMarkdownEditor
+            v-if="normalizeType(createForm.type) === 'open'"
+            v-model="createForm.analysis"
+            placeholder="请输入 Markdown 解析，可粘贴、拖拽或选择图片"
+            :min-height="220"
+            :upload-image="uploadQuestionImage"
+          />
+          <ElInput v-else v-model.trim="createForm.analysis" type="textarea" :rows="3" maxlength="1000" show-word-limit />
         </ElFormItem>
       </ElForm>
       <template #footer>
