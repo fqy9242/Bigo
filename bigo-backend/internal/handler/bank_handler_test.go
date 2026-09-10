@@ -27,3 +27,17 @@ func TestAIParseGetReturnsMethodHint(t *testing.T) {
 		t.Fatalf("expected JSON code 405, got %s", rec.Body.String())
 	}
 }
+
+func TestSubjectDeleteRouteRegistered(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	router := gin.New()
+	NewBankHandler().RegisterRoutes(router.Group("/api/v1"))
+
+	for _, route := range router.Routes() {
+		if route.Method == http.MethodDelete && route.Path == "/api/v1/banks/subjects/:subjectId" {
+			return
+		}
+	}
+	t.Fatal("expected DELETE /api/v1/banks/subjects/:subjectId route")
+}

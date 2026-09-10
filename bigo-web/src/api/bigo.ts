@@ -42,6 +42,13 @@ export function fetchCreateSubject(payload: { name: string; description?: string
   })
 }
 
+export function fetchDeleteSubject(subjectId: number) {
+  return request.del<boolean>({
+    url: `/banks/subjects/${subjectId}`,
+    showSuccessMessage: true
+  })
+}
+
 export function fetchCreateCategory(payload: {
   subjectId: number
   name: string

@@ -26,6 +26,7 @@ func (h *BankHandler) RegisterRoutes(r *gin.RouterGroup) {
 	{
 		bankGroup.GET("/subjects", h.ListSubjects)
 		bankGroup.POST("/subjects", h.CreateSubject)
+		bankGroup.DELETE("/subjects/:subjectId", h.DeleteSubject)
 		bankGroup.POST("/categories", h.CreateCategory)
 		bankGroup.PUT("/categories/:categoryId", h.UpdateCategory)
 		bankGroup.DELETE("/categories/:categoryId", h.DeleteCategory)
@@ -92,6 +93,17 @@ func (h *BankHandler) CreateSubject(c *gin.Context) {
 		return
 	}
 	response.Success(c, res)
+}
+
+func (h *BankHandler) DeleteSubject(c *gin.Context) {
+	userID := c.GetInt64("userID")
+	subjectID, _ := strconv.ParseInt(c.Param("subjectId"), 10, 64)
+
+	if err := h.bankService.DeleteSubject(userID, subjectID); err != nil {
+		response.Error(c, 500, err.Error())
+		return
+	}
+	response.Success(c, true)
 }
 
 func (h *BankHandler) CreateCategory(c *gin.Context) {

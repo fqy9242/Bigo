@@ -98,12 +98,14 @@
       </div>
 
       <div v-if="viewLevel === 'subject'" class="collection-grid">
-        <button
+        <article
           v-for="sub in subjectTree"
           :key="sub.id"
-          type="button"
           class="collection-card is-subject"
+          role="button"
+          tabindex="0"
           @click="selectSubject(sub)"
+          @keydown.enter.prevent="selectSubject(sub)"
         >
           <ElIcon class="collection-icon"><Collection /></ElIcon>
           <span class="collection-body">
@@ -113,8 +115,19 @@
             </span>
           </span>
           <span class="collection-count">{{ sub.children.length }} 章节</span>
-          <ElIcon class="collection-arrow"><ArrowRight /></ElIcon>
-        </button>
+          <span class="collection-actions subject-actions">
+            <button
+              type="button"
+              class="category-icon-action is-danger"
+              title="删除科目"
+              aria-label="删除科目"
+              @click.stop="removeSubject(sub)"
+            >
+              <ElIcon><Delete /></ElIcon>
+            </button>
+            <ElIcon class="collection-arrow"><ArrowRight /></ElIcon>
+          </span>
+        </article>
 
         <ElEmpty
           v-if="subjectTree.length === 0"
@@ -386,6 +399,7 @@
     fetchBankList,
     fetchSubjectList,
     fetchCreateSubject,
+    fetchDeleteSubject,
     fetchCreateCategory,
     fetchUpdateCategory,
     fetchDeleteCategory,
@@ -851,6 +865,23 @@
     } finally {
       saving.value = false
     }
+  }
+
+  const removeSubject = async (subject: SubjectNode) => {
+    const categoryCount = subject.children.length
+    const bankCount = subjectBankCount(subject)
+    if (categoryCount > 0 || bankCount > 0) {
+      ElMessage.warning(`“${subject.name}”下仍有 ${categoryCount} 个章节、${bankCount} 个题库，请先清空后再删除科目`)
+      return
+    }
+
+    await ElMessageBox.confirm(`确认删除科目“${subject.name}”吗？`, '删除科目', {
+      type: 'warning',
+      confirmButtonText: '删除',
+      cancelButtonText: '取消'
+    })
+    await fetchDeleteSubject(subject.id)
+    await loadData()
   }
 
   const categoryDeleteTitle = (category: CategoryNode) => {
@@ -1324,6 +1355,10 @@
     align-items: center;
     justify-content: flex-end;
     min-width: 68px;
+  }
+
+  .subject-actions {
+    min-width: 58px;
   }
 
   .category-icon-action {

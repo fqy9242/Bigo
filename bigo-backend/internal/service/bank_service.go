@@ -212,6 +212,37 @@ func (s *BankService) CreateSubject(userID int64, req dto.CreateSubjectRequest) 
 	}, nil
 }
 
+func (s *BankService) DeleteSubject(userID int64, subjectID int64) error {
+	return repository.DB.Transaction(func(tx *gorm.DB) error {
+		var subject model.CourseSubject
+		if err := tx.Where("id = ? AND owner_user_id = ?", subjectID, userID).First(&subject).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return errors.New("科目不存在或无权限")
+			}
+			return err
+		}
+
+		var categoryCount int64
+		if err := tx.Model(&model.CourseCategory{}).
+			Where("subject_id = ? AND owner_user_id = ?", subjectID, userID).
+			Count(&categoryCount).Error; err != nil {
+			return err
+		}
+
+		var bankCount int64
+		if err := tx.Model(&model.QuestionBank{}).
+			Where("subject_id = ? AND owner_user_id = ?", subjectID, userID).
+			Count(&bankCount).Error; err != nil {
+			return err
+		}
+		if categoryCount > 0 || bankCount > 0 {
+			return errors.New("科目下仍有章节或题库，请先清空后再删除")
+		}
+
+		return tx.Delete(&subject).Error
+	})
+}
+
 func (s *BankService) CreateCategory(userID int64, req dto.CreateCategoryRequest) (*dto.CategoryVO, error) {
 	name := strings.TrimSpace(req.Name)
 	if name == "" {
