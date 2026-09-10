@@ -17,6 +17,11 @@ assert.equal(
   '<h3>解题思路</h3>\n<ul><li><strong>关键点</strong></li><li><code>O(n)</code></li></ul>'
 )
 
+assert.equal(
+  renderQuestionMarkdown('![哈夫曼树](https://example.com/huffman.png)\n\n| 顶点 | 次数 |\n| --- | ---: |\n| 0 | 3 |'),
+  '<p><img src="https://example.com/huffman.png" alt="哈夫曼树" loading="lazy"></p>\n<table><thead><tr><th>顶点</th><th>次数</th></tr></thead><tbody><tr><td>0</td><td>3</td></tr></tbody></table>'
+)
+
 assert.equal(isOpenQuestionType('问答题'), true)
 assert.equal(isChoiceQuestionType('问答题'), false)
 

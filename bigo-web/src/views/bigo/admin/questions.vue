@@ -152,7 +152,15 @@
           <ElDescriptionsItem label="题干">
             <div class="markdown-body question-markdown" v-highlight v-html="renderQuestionMarkdown(detailQuestion.title)" />
           </ElDescriptionsItem>
-          <ElDescriptionsItem label="答案">{{ detailQuestion.answer || '-' }}</ElDescriptionsItem>
+          <ElDescriptionsItem label="答案">
+            <div
+              v-if="normalizeType(detailQuestion.type) === 'open'"
+              class="markdown-body question-markdown"
+              v-highlight
+              v-html="renderQuestionMarkdown(detailQuestion.answer || '-')"
+            />
+            <span v-else>{{ detailQuestion.answer || '-' }}</span>
+          </ElDescriptionsItem>
         </ElDescriptions>
 
         <div class="section-block" v-if="normalizeOptions(detailQuestion).length > 0">
@@ -184,7 +192,14 @@
           <div v-for="(item, index) in detailQuestion.subQuestions" :key="item.id || index" class="sub-question-preview">
             <div class="sub-question-title">小问 {{ index + 1 }}</div>
             <div class="markdown-body question-markdown" v-highlight v-html="renderQuestionMarkdown(item.title)" />
-            <div v-if="item.answer" class="sub-question-meta"><strong>参考答案：</strong>{{ item.answer }}</div>
+            <div v-if="item.answer" class="sub-question-meta">
+              <strong>参考答案：</strong>
+              <div
+                class="markdown-body question-markdown"
+                v-highlight
+                v-html="renderQuestionMarkdown(item.answer)"
+              />
+            </div>
             <div v-if="item.analysis" class="sub-question-meta">
               <strong>解析：</strong>
               <div
@@ -236,12 +251,12 @@
                 :min-height="220"
                 :upload-image="uploadQuestionImage"
               />
-              <ElInput
-                v-model.trim="item.answer"
+              <BigoMarkdownEditor
+                v-model="item.answer"
                 class="mt-2"
-                type="textarea"
-                :rows="3"
-                placeholder="该小问参考答案"
+                placeholder="该小问参考答案，可使用 Markdown 和图片"
+                :min-height="160"
+                :upload-image="uploadQuestionImage"
               />
               <BigoMarkdownEditor
                 v-model="item.analysis"
@@ -281,10 +296,16 @@
         </ElFormItem>
 
         <ElFormItem :label="normalizeType(createForm.type) === 'open' ? '参考答案' : '答案'" prop="answer">
+          <BigoMarkdownEditor
+            v-if="normalizeType(createForm.type) === 'open'"
+            v-model="createForm.answer"
+            placeholder="请输入 Markdown 参考答案，可粘贴、拖拽或选择图片"
+            :min-height="260"
+            :upload-image="uploadQuestionImage"
+          />
           <ElInput
+            v-else
             v-model.trim="createForm.answer"
-            :type="normalizeType(createForm.type) === 'open' ? 'textarea' : 'text'"
-            :rows="normalizeType(createForm.type) === 'open' ? 4 : undefined"
             :placeholder="answerPlaceholder"
           />
         </ElFormItem>

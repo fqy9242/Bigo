@@ -142,7 +142,16 @@
               :title="questionAnswered ? (answerCorrect ? '回答正确' : '回答错误') : '背题模式：已显示答案'"
               :closable="false"
             />
-            <div class="result-item mt-3"><strong>正确答案：</strong>{{ visibleAnswerText }}</div>
+            <div class="result-item mt-3">
+              <strong>正确答案：</strong>
+              <div
+                v-if="isOpenQuestion(currentQuestionType)"
+                class="result-markdown markdown-body"
+                v-highlight
+                v-html="renderQuestionMarkdown(visibleAnswerText)"
+              />
+              <span v-else>{{ visibleAnswerText }}</span>
+            </div>
             <div v-if="visibleAnswerAnalysis" class="result-item mt-2">
               <strong>解析：</strong>
               <div
