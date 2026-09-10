@@ -17,6 +17,9 @@
             </template>
           </ElPopconfirm>
           <ElButton :disabled="!currentBankId" @click="openExportDialog">导出题目/试卷</ElButton>
+          <ElButton type="warning" plain :disabled="!currentBankId" :loading="aiFilling" @click="fillMissingAnswers">
+            AI 补全答案
+          </ElButton>
           <ElButton type="primary" :disabled="!currentBankId" @click="openImportDialog">导入题目</ElButton>
           <ElButton type="success" :disabled="!currentBankId" @click="openCreateQuestion">新增题目</ElButton>
         </ElSpace>
@@ -412,6 +415,7 @@
     fetchDeleteBank,
     fetchDeleteQuestion,
     fetchExportPaperPdf,
+    fetchFillMissingAnswers,
     fetchImportQuestions,
     fetchQuestionPage,
     fetchUpdateQuestion,
@@ -420,7 +424,14 @@
   import BigoMarkdownEditor from '@/components/business/bigo-markdown-editor/index.vue'
   import '@/assets/styles/core/md.scss'
   import { renderQuestionMarkdown } from '@/utils/bigo/markdown'
-  import { ElMessage, type FormInstance, type FormRules, type UploadFile, type UploadUserFile } from 'element-plus'
+  import {
+    ElMessage,
+    ElMessageBox,
+    type FormInstance,
+    type FormRules,
+    type UploadFile,
+    type UploadUserFile
+  } from 'element-plus'
 
   defineOptions({ name: 'BigoAdminQuestions' })
 
@@ -431,6 +442,7 @@
   const route = useRoute()
   const loading = ref(false)
   const tableLoading = ref(false)
+  const aiFilling = ref(false)
 
   const banks = ref<Api.Bigo.BankItem[]>([])
   const currentBankId = ref<number>()
@@ -910,6 +922,50 @@
     pagination.current = 1
     await loadBanks()
     await loadBankDetail()
+  }
+
+  const fillMissingAnswers = async (): Promise<void> => {
+    const bankId = currentBankId.value
+    if (!bankId) {
+      ElMessage.warning('请先选择题库')
+      return
+    }
+
+    try {
+      await ElMessageBox.confirm(
+        '本次会将最多 50 道缺少答案的题干和题图发送给当前配置的外部 AI 服务。已有答案绝不会被覆盖，是否继续？',
+        '确认使用外部 AI',
+        {
+          confirmButtonText: '确认并开始',
+          cancelButtonText: '取消',
+          type: 'warning'
+        }
+      )
+    } catch {
+      return
+    }
+
+    aiFilling.value = true
+    try {
+      const result = await fetchFillMissingAnswers(bankId, {
+        confirmExternalAI: true,
+        limit: 50
+      })
+      if (result.processedCount === 0) {
+        ElMessage.success('当前题库没有缺少答案的题目')
+      } else {
+        const summary = `已补全 ${result.filledCount} 道，失败 ${result.failedCount} 道，剩余 ${result.remainingCount} 道`
+        if (result.failedCount > 0) {
+          const firstReason = result.failureReasons?.[0]
+          ElMessage.warning(firstReason ? `${summary}；${firstReason}` : summary)
+        } else {
+          ElMessage.success(summary)
+        }
+      }
+      await loadQuestionPage()
+    } finally {
+      aiFilling.value = false
+    }
   }
 
   const onSelectionChange = (items: Api.Bigo.QuestionItem[]): void => {

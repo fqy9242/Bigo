@@ -36,7 +36,10 @@ type BankService struct{}
 
 var DefaultBankService = &BankService{}
 
-const maxAIImportFileSize = 8 << 20
+const (
+	maxAIImportFileSize  = 8 << 20
+	maxAIAnswerFillBatch = 50
+)
 
 type bigoQuestionExportPayload struct {
 	Format    string                  `json:"format"`
@@ -1254,6 +1257,98 @@ func (s *BankService) GenerateQuestionAIExplanation(
 		QuestionID: item.ID,
 		Content:    content,
 		Cached:     false,
+	}, nil
+}
+
+func (s *BankService) FillMissingAnswersWithAI(
+	ctx context.Context,
+	userID int64,
+	bankID int64,
+	req dto.FillMissingAnswersRequest,
+) (*dto.FillMissingAnswersResultVO, error) {
+	if _, err := s.ensureBankAccess(userID, bankID); err != nil {
+		return nil, err
+	}
+	if !req.ConfirmExternalAI {
+		return nil, errors.New("请先确认允许将缺少答案的题干和题图发送给当前配置的外部 AI 服务")
+	}
+
+	limit := req.Limit
+	if limit <= 0 || limit > maxAIAnswerFillBatch {
+		limit = maxAIAnswerFillBatch
+	}
+	missingCondition := "bank_id = ? AND (correct_answer IS NULL OR TRIM(correct_answer) = '')"
+	var missingCount int64
+	if err := repository.DB.Model(&model.QuestionItem{}).
+		Where(missingCondition, bankID).
+		Count(&missingCount).Error; err != nil {
+		return nil, err
+	}
+	if missingCount == 0 {
+		return &dto.FillMissingAnswersResultVO{}, nil
+	}
+
+	var items []model.QuestionItem
+	if err := repository.DB.Where(missingCondition, bankID).
+		Order("sort_no asc, id asc").
+		Limit(limit).
+		Find(&items).Error; err != nil {
+		return nil, err
+	}
+	questions := make([]aiAnswerQuestion, 0, len(items))
+	for _, item := range items {
+		questions = append(questions, aiAnswerQuestion{
+			ID:           item.ID,
+			Title:        item.QuestionTitle,
+			Type:         item.QuestionType,
+			Chapter:      item.QuestionChapter,
+			Options:      parseOptionsFromDB(item.QuestionOptionsJSON),
+			SubQuestions: parseOpenSubQuestionsFromDB(item.SubQuestionsJSON),
+		})
+	}
+
+	suggestions, failures, err := DefaultAiService.GenerateMissingAnswers(ctx, questions)
+	if err != nil {
+		return nil, err
+	}
+	filledCount := 0
+	for _, suggestion := range suggestions {
+		result := repository.DB.Model(&model.QuestionItem{}).
+			Where("id = ? AND "+missingCondition, suggestion.QuestionID, bankID).
+			Update("correct_answer", suggestion.Answer)
+		if result.Error != nil {
+			failures = append(failures, fmt.Sprintf("题目 %d：保存答案失败", suggestion.QuestionID))
+			continue
+		}
+		if result.RowsAffected == 0 {
+			failures = append(failures, fmt.Sprintf("题目 %d：答案已被其他操作更新，本次未覆盖", suggestion.QuestionID))
+			continue
+		}
+		filledCount++
+	}
+
+	var remainingCount int64
+	if err := repository.DB.Model(&model.QuestionItem{}).
+		Where(missingCondition, bankID).
+		Count(&remainingCount).Error; err != nil {
+		return nil, err
+	}
+	processedCount := len(items)
+	failureCount := processedCount - filledCount
+	if failureCount < 0 {
+		failureCount = 0
+	}
+	if len(failures) > 20 {
+		failures = append(failures[:20], fmt.Sprintf("另有 %d 条失败原因未展示", len(failures)-20))
+	}
+
+	return &dto.FillMissingAnswersResultVO{
+		MissingCount:   missingCount,
+		ProcessedCount: processedCount,
+		FilledCount:    filledCount,
+		FailedCount:    failureCount,
+		RemainingCount: remainingCount,
+		FailureReasons: failures,
 	}, nil
 }
 

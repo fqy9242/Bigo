@@ -1,0 +1,58 @@
+package service
+
+import "testing"
+
+func TestBuildAIAnswerBatchesIsolatesImageQuestions(t *testing.T) {
+	questions := []aiAnswerQuestion{
+		{ID: 1, Title: "纯文本题"},
+		{ID: 2, Title: "观察下图 ![拓扑](https://example.com/topology.png)"},
+		{ID: 3, Title: "另一道纯文本题"},
+	}
+
+	batches := buildAIAnswerBatches(questions)
+	if len(batches) != 3 {
+		t.Fatalf("expected 3 batches, got %d", len(batches))
+	}
+	if batches[0].HasImages || !batches[1].HasImages || batches[2].HasImages {
+		t.Fatalf("unexpected image batch flags: %#v", batches)
+	}
+	if len(batches[1].Questions) != 1 || batches[1].Questions[0].ID != 2 {
+		t.Fatalf("image question was not isolated: %#v", batches[1])
+	}
+}
+
+func TestBuildAIAnswerBatchesCapsTextBatchSize(t *testing.T) {
+	questions := make([]aiAnswerQuestion, aiAnswerTextQuestionsPerBatch+1)
+	for index := range questions {
+		questions[index] = aiAnswerQuestion{ID: int64(index + 1), Title: "纯文本题"}
+	}
+
+	batches := buildAIAnswerBatches(questions)
+	if len(batches) != 2 || len(batches[0].Questions) != aiAnswerTextQuestionsPerBatch || len(batches[1].Questions) != 1 {
+		t.Fatalf("unexpected text batches: %#v", batches)
+	}
+}
+
+func TestParseAIAnswerPayloadAcceptsFencedJSON(t *testing.T) {
+	payload, err := parseAIAnswerPayload("```json\n{\"answers\":[{\"questionId\":7,\"answer\":\"B\"}]}\n```")
+	if err != nil {
+		t.Fatalf("parse answer payload: %v", err)
+	}
+	if len(payload.Answers) != 1 || payload.Answers[0].QuestionID != 7 || payload.Answers[0].Answer != "B" {
+		t.Fatalf("unexpected payload: %#v", payload)
+	}
+}
+
+func TestNormalizeGeneratedAnswerValidatesChoiceRange(t *testing.T) {
+	question := aiAnswerQuestion{Type: "single", Options: []string{"甲", "乙", "丙", "丁"}}
+	answer, err := normalizeGeneratedAnswer(question, "b")
+	if err != nil || answer != "B" {
+		t.Fatalf("expected B, got %q, err=%v", answer, err)
+	}
+	if _, err := normalizeGeneratedAnswer(question, "A,C"); err == nil {
+		t.Fatal("expected multiple labels to be rejected for a single-choice question")
+	}
+	if _, err := normalizeGeneratedAnswer(question, "E"); err == nil {
+		t.Fatal("expected out-of-range answer to be rejected")
+	}
+}

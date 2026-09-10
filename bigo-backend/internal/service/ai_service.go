@@ -34,6 +34,9 @@ const (
 	aiImportQuestionBatchOverlap  = 1
 	aiImportMaxConcurrentBatches  = 3
 	aiImportMaxTokens             = 12000
+	aiAnswerTextQuestionsPerBatch = 8
+	aiAnswerMaxImagesPerQuestion  = 8
+	aiAnswerMaxTokens             = 6000
 )
 
 type aiImportFilePart struct {
@@ -65,6 +68,30 @@ type aiOpenQuestionGradePayload struct {
 	Score    int    `json:"score"`
 	Correct  bool   `json:"correct"`
 	Feedback string `json:"feedback"`
+}
+
+type aiAnswerQuestion struct {
+	ID           int64
+	Title        string
+	Type         string
+	Chapter      string
+	Options      []string
+	SubQuestions []dto.OpenSubQuestionVO
+}
+
+type aiAnswerSuggestion struct {
+	QuestionID int64  `json:"questionId"`
+	Answer     string `json:"answer"`
+	Reason     string `json:"reason"`
+}
+
+type aiAnswerPayload struct {
+	Answers []aiAnswerSuggestion `json:"answers"`
+}
+
+type aiAnswerBatch struct {
+	Questions []aiAnswerQuestion
+	HasImages bool
 }
 
 func InitAiService(cfg config.AIConfig) error {
@@ -163,6 +190,89 @@ func (s *AiService) GenerateQuestionExplanation(ctx context.Context, prompt stri
 		return "", errors.New("AI 服务未初始化")
 	}
 	return llms.GenerateFromSinglePrompt(ctx, s.chatLLM, prompt, llms.WithModel(s.chatModel))
+}
+
+func (s *AiService) GenerateMissingAnswers(
+	ctx context.Context,
+	questions []aiAnswerQuestion,
+) ([]aiAnswerSuggestion, []string, error) {
+	if s == nil || s.multimodalLLM == nil {
+		return nil, nil, errors.New("AI 服务未初始化")
+	}
+
+	suggestions := make([]aiAnswerSuggestion, 0, len(questions))
+	failures := make([]string, 0)
+	for _, batch := range buildAIAnswerBatches(questions) {
+		if err := ctx.Err(); err != nil {
+			return suggestions, failures, err
+		}
+
+		batchSuggestions, err := s.generateMissingAnswerBatch(ctx, batch)
+		if err != nil {
+			for _, question := range batch.Questions {
+				failures = append(failures, fmt.Sprintf("题目 %d：%s", question.ID, err.Error()))
+			}
+			continue
+		}
+
+		byID := make(map[int64]aiAnswerSuggestion, len(batchSuggestions))
+		for _, suggestion := range batchSuggestions {
+			byID[suggestion.QuestionID] = suggestion
+		}
+		for _, question := range batch.Questions {
+			suggestion, ok := byID[question.ID]
+			if !ok {
+				failures = append(failures, fmt.Sprintf("题目 %d：AI 未返回答案", question.ID))
+				continue
+			}
+			answer, err := normalizeGeneratedAnswer(question, suggestion.Answer)
+			if err != nil {
+				failures = append(failures, fmt.Sprintf("题目 %d：%s", question.ID, err.Error()))
+				continue
+			}
+			suggestion.Answer = answer
+			suggestions = append(suggestions, suggestion)
+		}
+	}
+	return suggestions, failures, nil
+}
+
+func (s *AiService) generateMissingAnswerBatch(
+	ctx context.Context,
+	batch aiAnswerBatch,
+) ([]aiAnswerSuggestion, error) {
+	parts := []llms.ContentPart{llms.TextPart(buildMissingAnswerPrompt(batch.Questions))}
+	if batch.HasImages && len(batch.Questions) == 1 {
+		parts = append(parts, markdownImageParts(batch.Questions[0].Title, aiAnswerMaxImagesPerQuestion)...)
+	}
+
+	response, err := s.multimodalLLM.GenerateContent(
+		ctx,
+		[]llms.MessageContent{
+			{
+				Role: schema.ChatMessageTypeSystem,
+				Parts: []llms.ContentPart{
+					llms.TextPart("你是严谨的题库答案生成助手。只返回合法 JSON，不输出 Markdown 代码块。"),
+				},
+			},
+			{Role: schema.ChatMessageTypeHuman, Parts: parts},
+		},
+		llms.WithModel(s.multimodalModel),
+		llms.WithTemperature(0),
+		llms.WithMaxTokens(aiAnswerMaxTokens),
+	)
+	if err != nil {
+		return nil, err
+	}
+	if len(response.Choices) == 0 {
+		return nil, errors.New("AI 未返回答案")
+	}
+
+	payload, err := parseAIAnswerPayload(response.Choices[0].Content)
+	if err != nil {
+		return nil, fmt.Errorf("AI 答案格式错误: %w", err)
+	}
+	return payload.Answers, nil
 }
 
 func (s *AiService) History(userID int64, page, limit int) (*dto.AiChatHistoryVO, error) {
@@ -671,6 +781,107 @@ func buildOpenQuestionGradePrompt(
 [学生作答]
 %s
 `, questionMarkdown, referenceAnswer, analysis, userAnswer))
+}
+
+func buildAIAnswerBatches(questions []aiAnswerQuestion) []aiAnswerBatch {
+	batches := make([]aiAnswerBatch, 0)
+	textQuestions := make([]aiAnswerQuestion, 0, aiAnswerTextQuestionsPerBatch)
+	flushTextQuestions := func() {
+		if len(textQuestions) == 0 {
+			return
+		}
+		copied := append([]aiAnswerQuestion(nil), textQuestions...)
+		batches = append(batches, aiAnswerBatch{Questions: copied})
+		textQuestions = textQuestions[:0]
+	}
+
+	for _, question := range questions {
+		if len(markdownImageParts(question.Title, 1)) > 0 {
+			flushTextQuestions()
+			batches = append(batches, aiAnswerBatch{
+				Questions: []aiAnswerQuestion{question},
+				HasImages: true,
+			})
+			continue
+		}
+
+		textQuestions = append(textQuestions, question)
+		if len(textQuestions) >= aiAnswerTextQuestionsPerBatch {
+			flushTextQuestions()
+		}
+	}
+	flushTextQuestions()
+	return batches
+}
+
+func buildMissingAnswerPrompt(questions []aiAnswerQuestion) string {
+	var builder strings.Builder
+	builder.WriteString(`请分析下列题目并生成参考答案。
+
+只返回一个 JSON 对象，格式：
+{"answers":[{"questionId":123,"answer":"B","reason":"可空的简短依据"}]}
+
+规则：
+1. 必须为每个 questionId 返回一条答案，不得修改或省略 questionId。
+2. single/judge 只返回一个选项字母；multi 返回按字母排序并以英文逗号分隔的选项字母。
+3. blank 返回可直接用于判题的标准答案；open 按小问编号给出完整但简洁的参考答案。
+4. 题干可能是 Markdown；如请求附带图片，必须结合图片内容作答。
+5. 不输出解析正文、Markdown 代码块或 JSON 以外的内容。
+
+`)
+
+	for _, question := range questions {
+		builder.WriteString(fmt.Sprintf("[questionId=%d]\n", question.ID))
+		builder.WriteString("题型：" + normalizeQuestionType(question.Type) + "\n")
+		if strings.TrimSpace(question.Chapter) != "" {
+			builder.WriteString("章节：" + strings.TrimSpace(question.Chapter) + "\n")
+		}
+		builder.WriteString("题干：" + strings.TrimSpace(question.Title) + "\n")
+		for index, option := range question.Options {
+			builder.WriteString(fmt.Sprintf("%s. %s\n", string(rune('A'+index)), strings.TrimSpace(option)))
+		}
+		for index, subQuestion := range question.SubQuestions {
+			builder.WriteString(fmt.Sprintf("小问 %d：%s\n", index+1, strings.TrimSpace(subQuestion.Title)))
+		}
+		builder.WriteString("\n")
+	}
+	return strings.TrimSpace(builder.String())
+}
+
+func parseAIAnswerPayload(raw string) (aiAnswerPayload, error) {
+	var payload aiAnswerPayload
+	jsonText, ok := extractJSONObject(raw)
+	if !ok {
+		return payload, errors.New("未找到完整 JSON 对象")
+	}
+	if err := json.Unmarshal([]byte(jsonText), &payload); err != nil {
+		return payload, err
+	}
+	return payload, nil
+}
+
+func normalizeGeneratedAnswer(question aiAnswerQuestion, value string) (string, error) {
+	answer := strings.TrimSpace(value)
+	if answer == "" {
+		return "", errors.New("AI 返回了空答案")
+	}
+
+	questionType := normalizeQuestionType(question.Type)
+	if questionType != "single" && questionType != "multi" && questionType != "judge" {
+		return answer, nil
+	}
+
+	normalized := normalizeChoiceAnswer(answer)
+	labels := strings.Split(normalized, ",")
+	if normalized == "" || (questionType != "multi" && len(labels) != 1) {
+		return "", errors.New("AI 返回的选择题答案格式无效")
+	}
+	for _, label := range labels {
+		if len(label) != 1 || label[0] < 'A' || int(label[0]-'A') >= len(question.Options) {
+			return "", errors.New("AI 返回的选项超出题目范围")
+		}
+	}
+	return normalized, nil
 }
 
 func buildImportContentParts(label string, files []aiImportFilePart) []llms.ContentPart {

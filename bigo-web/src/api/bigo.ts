@@ -329,6 +329,17 @@ export function fetchQuestionAiExplanation(bankId: number, questionId: number) {
   })
 }
 
+export function fetchFillMissingAnswers(
+  bankId: number,
+  payload: { confirmExternalAI: boolean; limit?: number }
+) {
+  return request.post<Api.Bigo.FillMissingAnswersResult>({
+    url: `/banks/${bankId}/questions/ai-fill-answers`,
+    params: payload,
+    timeout: 600000
+  })
+}
+
 export function fetchQuestionNote(bankId: number, questionId: number) {
   return request.get<Api.Bigo.QuestionNote>({
     url: `/banks/${bankId}/questions/${questionId}/note`

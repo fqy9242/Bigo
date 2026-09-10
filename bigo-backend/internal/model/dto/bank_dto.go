@@ -199,6 +199,20 @@ type QuestionAIExplanationVO struct {
 	Cached     bool   `json:"cached"`
 }
 
+type FillMissingAnswersRequest struct {
+	ConfirmExternalAI bool `json:"confirmExternalAI"`
+	Limit             int  `json:"limit"`
+}
+
+type FillMissingAnswersResultVO struct {
+	MissingCount   int64    `json:"missingCount"`
+	ProcessedCount int      `json:"processedCount"`
+	FilledCount    int      `json:"filledCount"`
+	FailedCount    int      `json:"failedCount"`
+	RemainingCount int64    `json:"remainingCount"`
+	FailureReasons []string `json:"failureReasons"`
+}
+
 type SaveQuestionNoteRequest struct {
 	Content string `json:"content"`
 }

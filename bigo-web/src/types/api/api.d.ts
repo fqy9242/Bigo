@@ -203,6 +203,15 @@ declare namespace Api {
       cached: boolean
     }
 
+    interface FillMissingAnswersResult {
+      missingCount: number
+      processedCount: number
+      filledCount: number
+      failedCount: number
+      remainingCount: number
+      failureReasons?: string[]
+    }
+
     interface HomeStats {
       defeatRate: number
       questionsToday: number

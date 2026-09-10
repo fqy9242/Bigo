@@ -43,6 +43,7 @@ func (h *BankHandler) RegisterRoutes(r *gin.RouterGroup) {
 		bankGroup.PUT("/:bankId/questions/:questionId/note", h.SaveQuestionNote)
 		bankGroup.POST("/:bankId/questions/:questionId/wrong-book", h.AddQuestionToWrongBook)
 		bankGroup.POST("/:bankId/questions/:questionId/ai-explain", h.GenerateQuestionAIExplanation)
+		bankGroup.POST("/:bankId/questions/ai-fill-answers", h.FillMissingAnswersWithAI)
 		bankGroup.PUT("/:bankId/questions/:questionId", h.UpdateQuestion)
 		bankGroup.DELETE("/:bankId/questions/:questionId", h.DeleteQuestion)
 		bankGroup.POST("/:bankId/questions/export-paper", h.ExportPaperPDF)
@@ -267,6 +268,24 @@ func (h *BankHandler) GenerateQuestionAIExplanation(c *gin.Context) {
 	questionID, _ := strconv.ParseInt(c.Param("questionId"), 10, 64)
 
 	res, err := h.bankService.GenerateQuestionAIExplanation(c.Request.Context(), userID, bankID, questionID)
+	if err != nil {
+		response.Error(c, 500, err.Error())
+		return
+	}
+	response.Success(c, res)
+}
+
+func (h *BankHandler) FillMissingAnswersWithAI(c *gin.Context) {
+	userID := c.GetInt64("userID")
+	bankID, _ := strconv.ParseInt(c.Param("bankId"), 10, 64)
+
+	var req dto.FillMissingAnswersRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Error(c, 400, "参数错误")
+		return
+	}
+
+	res, err := h.bankService.FillMissingAnswersWithAI(c.Request.Context(), userID, bankID, req)
 	if err != nil {
 		response.Error(c, 500, err.Error())
 		return
