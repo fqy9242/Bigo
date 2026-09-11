@@ -2947,8 +2947,8 @@ func resolvePDFFontPath() (string, error) {
 		`C:\Windows\Fonts\阿里巴巴普惠体 M.ttf`,
 		`C:\Windows\Fonts\msyh.ttf`,
 		`C:\Windows\Fonts\simsun.ttf`,
+		"/opt/bigo/fonts/NotoSansSC.ttf",
 		"/usr/share/fonts/truetype/noto/NotoSansSC-Regular.ttf",
-		"/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
 	)
 
 	for _, candidate := range candidates {
