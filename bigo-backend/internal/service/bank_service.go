@@ -28,6 +28,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -948,22 +949,22 @@ func (s *BankService) ImportQuestions(userID int64, bankID int64, file *multipar
 	return s.importQuestionDrafts(userID, bankID, bank, questions)
 }
 
-func (s *BankService) ExportPaperPDF(userID int64, bankID int64, req dto.ExportPaperPDFRequest) ([]byte, string, error) {
+func (s *BankService) ExportPaperPDF(userID int64, bankID int64, req dto.ExportPaperPDFRequest) ([]byte, string, string, error) {
 	bank, err := s.ensureBankReadable(userID, bankID)
 	if err != nil {
-		return nil, "", err
+		return nil, "", "", err
 	}
 	if len(req.QuestionIDs) == 0 {
-		return nil, "", errors.New("请选择要导出的题目")
+		return nil, "", "", errors.New("请选择要导出的题目")
 	}
 
 	orderedIDs := dedupeInt64(req.QuestionIDs)
 	var items []model.QuestionItem
 	if err := repository.DB.Where("bank_id = ? AND id IN ?", bankID, orderedIDs).Find(&items).Error; err != nil {
-		return nil, "", err
+		return nil, "", "", err
 	}
 	if len(items) == 0 {
-		return nil, "", errors.New("没有可导出的题目")
+		return nil, "", "", errors.New("没有可导出的题目")
 	}
 
 	itemMap := make(map[int64]model.QuestionItem, len(items))
@@ -981,19 +982,42 @@ func (s *BankService) ExportPaperPDF(userID int64, bankID int64, req dto.ExportP
 		questions = append(questions, toBankQuestionVO(item, chapterName))
 	}
 	if len(questions) == 0 {
-		return nil, "", errors.New("没有可导出的题目")
+		return nil, "", "", errors.New("没有可导出的题目")
 	}
 
-	data, err := buildPaperPDF(bank.Name, chapterName, questions, req.IncludeAnswerSheet, req.IncludeInlineAnswers)
+	scores, totalScore, hasConfiguredScores, err := resolvePaperQuestionScores(questions, req.TypeScores, req.QuestionScores)
 	if err != nil {
-		return nil, "", err
+		return nil, "", "", err
+	}
+	paperCode, err := generatePaperCode()
+	if err != nil {
+		return nil, "", "", err
+	}
+	options := paperBuildOptions{
+		IncludeAnswerSheet:   req.IncludeAnswerSheet,
+		IncludeInlineAnswers: req.IncludeInlineAnswers,
+		PaperCode:            paperCode,
+		QuestionScores:       scores,
+		TotalScore:           totalScore,
+		HasConfiguredScores:  hasConfiguredScores,
+	}
+	data, err := buildPaperPDF(bank.Name, chapterName, questions, options)
+	if err != nil {
+		return nil, "", "", err
+	}
+	exportedQuestionIDs := make([]int64, 0, len(questions))
+	for _, question := range questions {
+		exportedQuestionIDs = append(exportedQuestionIDs, question.ID)
+	}
+	if err := persistPaperExam(userID, bankID, bank.Name, paperCode, exportedQuestionIDs, scores, totalScore, hasConfiguredScores); err != nil {
+		return nil, "", "", err
 	}
 
 	filename := sanitizeASCIIFilename(bank.Name)
 	if filename == "" {
 		filename = "paper"
 	}
-	return data, filename + ".pdf", nil
+	return data, filename + ".pdf", paperCode, nil
 }
 
 func (s *BankService) ParseQuestionsWithAI(
@@ -2494,7 +2518,7 @@ func parseOptionsFromDB(raw string) []string {
 	return cleanOptionList(lines)
 }
 
-func buildPaperPDF(bankName string, chapterName string, questions []dto.BankQuestionVO, includeAnswerSheet bool, includeInlineAnswers bool) ([]byte, error) {
+func buildPaperPDF(bankName string, chapterName string, questions []dto.BankQuestionVO, options paperBuildOptions) ([]byte, error) {
 	fontPath, err := resolvePDFFontPath()
 	if err != nil {
 		return nil, err
@@ -2528,6 +2552,11 @@ func buildPaperPDF(bankName string, chapterName string, questions []dto.BankQues
 		meta = "章节：" + strings.TrimSpace(chapterName) + "    " + meta
 	}
 	pdf.CellFormat(0, 7, meta, "", 1, "C", false, 0, "")
+	codeMeta := "试卷编号：" + strings.TrimSpace(options.PaperCode)
+	if options.HasConfiguredScores {
+		codeMeta += "    总分：" + formatPaperScore(options.TotalScore) + " 分"
+	}
+	pdf.CellFormat(0, 7, codeMeta, "", 1, "C", false, 0, "")
 	pdf.Line(16, pdf.GetY()+2, 194, pdf.GetY()+2)
 	pdf.Ln(8)
 
@@ -2539,21 +2568,21 @@ func buildPaperPDF(bankName string, chapterName string, questions []dto.BankQues
 
 	questionIndex := 1
 	for sectionIndex, section := range sections {
-		writePaperSectionHeader(pdf, sectionIndex+1, section)
+		writePaperSectionHeader(pdf, sectionIndex+1, section, options.QuestionScores)
 		for _, question := range section.Questions {
-			writeQuestionPDF(renderer, questionIndex, question, includeInlineAnswers)
+			writeQuestionPDF(renderer, questionIndex, question, options.IncludeInlineAnswers, options.QuestionScores[question.ID])
 			questionIndex++
 		}
 	}
 
-	if includeAnswerSheet {
+	if options.IncludeAnswerSheet {
 		pdf.AddPage()
 		pdf.SetFont("cn", "", 16)
 		pdf.CellFormat(0, 10, "参考答案与解析", "", 1, "C", false, 0, "")
 		pdf.Ln(4)
 		answerIndex := 1
 		for sectionIndex, section := range sections {
-			writePaperSectionHeader(pdf, sectionIndex+1, section)
+			writePaperSectionHeader(pdf, sectionIndex+1, section, options.QuestionScores)
 			for _, question := range section.Questions {
 				writeAnswerPDF(renderer, answerIndex, question)
 				answerIndex++
@@ -2612,12 +2641,20 @@ func buildPaperQuestionSections(questions []dto.BankQuestionVO) []paperQuestionS
 	return result
 }
 
-func writePaperSectionHeader(pdf *gofpdf.Fpdf, sectionIndex int, section paperQuestionSection) {
+func writePaperSectionHeader(pdf *gofpdf.Fpdf, sectionIndex int, section paperQuestionSection, scores map[int64]float64) {
 	if len(section.Questions) == 0 {
 		return
 	}
+	sectionScore := 0.0
+	for _, question := range section.Questions {
+		sectionScore += scores[question.ID]
+	}
+	header := fmt.Sprintf("%s、%s（共 %d 题）", chineseSectionNumber(sectionIndex), section.Label, len(section.Questions))
+	if sectionScore > 0 {
+		header = fmt.Sprintf("%s、%s（共 %d 题，共 %s 分）", chineseSectionNumber(sectionIndex), section.Label, len(section.Questions), formatPaperScore(sectionScore))
+	}
 	pdf.SetFont("cn", "", 13)
-	pdf.CellFormat(0, 8, fmt.Sprintf("%s、%s（共 %d 题）", chineseSectionNumber(sectionIndex), section.Label, len(section.Questions)), "", 1, "L", false, 0, "")
+	pdf.CellFormat(0, 8, header, "", 1, "L", false, 0, "")
 	pdf.Ln(2)
 }
 
@@ -2629,7 +2666,7 @@ func chineseSectionNumber(index int) string {
 	return fmt.Sprintf("%d", index)
 }
 
-func writeQuestionPDF(renderer *paperPDFRenderer, index int, question dto.BankQuestionVO, includeInlineAnswer bool) {
+func writeQuestionPDF(renderer *paperPDFRenderer, index int, question dto.BankQuestionVO, includeInlineAnswer bool, score float64) {
 	pdf := renderer.pdf
 	pdf.SetFont("cn", "", 11)
 	inlineAnswer, wroteInlineAnswerInTitle := paperInlineAnswer(question, includeInlineAnswer)
@@ -2637,7 +2674,11 @@ func writeQuestionPDF(renderer *paperPDFRenderer, index int, question dto.BankQu
 	if wroteInlineAnswerInTitle {
 		title += "（" + inlineAnswer + "）"
 	}
-	renderer.writeMarkdown(fmt.Sprintf("%d. ", index), title, 16, 7)
+	prefix := fmt.Sprintf("%d. ", index)
+	if score > 0 {
+		prefix = fmt.Sprintf("%d. （%s 分） ", index, formatPaperScore(score))
+	}
+	renderer.writeMarkdown(prefix, title, 16, 7)
 
 	options := cleanOptionList(question.Options)
 	if len(options) > 0 {
@@ -2665,6 +2706,10 @@ func writeQuestionPDF(renderer *paperPDFRenderer, index int, question dto.BankQu
 		pdf.Ln(10)
 	}
 	pdf.Ln(3)
+}
+
+func formatPaperScore(score float64) string {
+	return strconv.FormatFloat(roundPaperScore(score), 'f', -1, 64)
 }
 
 func formatPaperQuestionTitle(index int, question dto.BankQuestionVO, includeInlineAnswer bool) (string, bool) {

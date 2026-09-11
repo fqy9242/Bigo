@@ -197,6 +197,11 @@ declare namespace Api {
       filename: string
     }
 
+    interface PaperQuestionScore {
+      questionId: number
+      score: number
+    }
+
     interface QuestionAIExplanation {
       questionId: number
       content: string
@@ -326,4 +331,3 @@ declare namespace Api {
     >
   }
 }
-

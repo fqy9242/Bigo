@@ -403,7 +403,7 @@ func (h *BankHandler) ExportPaperPDF(c *gin.Context) {
 		return
 	}
 
-	data, filename, err := h.bankService.ExportPaperPDF(userID, bankID, req)
+	data, filename, paperCode, err := h.bankService.ExportPaperPDF(userID, bankID, req)
 	if err != nil {
 		response.Error(c, 500, err.Error())
 		return
@@ -411,6 +411,7 @@ func (h *BankHandler) ExportPaperPDF(c *gin.Context) {
 
 	c.Header("Content-Type", "application/pdf")
 	c.Header("Content-Disposition", `attachment; filename="`+filename+`"`)
+	c.Header("X-Bigo-Paper-Code", paperCode)
 	c.Data(200, "application/pdf", data)
 }
 

@@ -17,22 +17,42 @@
             </template>
           </ElPopconfirm>
           <ElButton :disabled="!currentBankId" @click="openExportDialog">导出题目/试卷</ElButton>
-          <ElButton type="warning" plain :disabled="!currentBankId" :loading="aiFilling" @click="fillMissingAnswers">
+          <ElButton
+            type="warning"
+            plain
+            :disabled="!currentBankId"
+            :loading="aiFilling"
+            @click="fillMissingAnswers"
+          >
             AI 补全答案
           </ElButton>
-          <ElButton type="primary" :disabled="!currentBankId" @click="openImportDialog">导入题目</ElButton>
-          <ElButton type="success" :disabled="!currentBankId" @click="openCreateQuestion">新增题目</ElButton>
+          <ElButton type="primary" :disabled="!currentBankId" @click="openImportDialog"
+            >导入题目</ElButton
+          >
+          <ElButton type="success" :disabled="!currentBankId" @click="openCreateQuestion"
+            >新增题目</ElButton
+          >
         </ElSpace>
       </div>
 
       <ElForm :inline="true" class="mt-3">
         <ElFormItem label="题库">
-          <ElSelect v-model="currentBankId" style="width: 280px" placeholder="请选择题库" @change="loadBankDetail">
+          <ElSelect
+            v-model="currentBankId"
+            style="width: 280px"
+            placeholder="请选择题库"
+            @change="loadBankDetail"
+          >
             <ElOption v-for="item in banks" :key="item.id" :label="item.name" :value="item.id" />
           </ElSelect>
         </ElFormItem>
         <ElFormItem label="关键字">
-          <ElInput v-model.trim="filters.keyword" placeholder="题干/答案/解析" clearable style="width: 220px" />
+          <ElInput
+            v-model.trim="filters.keyword"
+            placeholder="题干/答案/解析"
+            clearable
+            style="width: 220px"
+          />
         </ElFormItem>
         <ElFormItem label="题型">
           <ElSelect v-model="filters.type" style="width: 140px">
@@ -76,7 +96,9 @@
       <template #header>
         <div class="table-head">
           <span>{{ currentBankName || '题目列表' }}</span>
-          <span class="sub">共 {{ pagination.total }} 题，已选 {{ selectedQuestions.length }} 题</span>
+          <span class="sub"
+            >共 {{ pagination.total }} 题，已选 {{ selectedQuestions.length }} 题</span
+          >
         </div>
       </template>
 
@@ -114,8 +136,12 @@
           <template #default="scope">
             <ElSpace wrap>
               <ElButton size="small" @click="openDetail(scope.row)">详情</ElButton>
-              <ElButton size="small" type="primary" @click="openEditQuestion(scope.row)">编辑</ElButton>
-              <ElButton size="small" type="primary" plain @click="cloneQuestion(scope.row)">复制新增</ElButton>
+              <ElButton size="small" type="primary" @click="openEditQuestion(scope.row)"
+                >编辑</ElButton
+              >
+              <ElButton size="small" type="primary" plain @click="cloneQuestion(scope.row)"
+                >复制新增</ElButton
+              >
               <ElPopconfirm title="确认删除该题目吗？" @confirm="removeQuestion(scope.row)">
                 <template #reference>
                   <ElButton size="small" type="danger" plain>删除</ElButton>
@@ -143,14 +169,20 @@
       <template v-if="detailQuestion">
         <ElDescriptions :column="1" border>
           <ElDescriptionsItem label="题型">{{ typeLabel(detailQuestion.type) }}</ElDescriptionsItem>
-          <ElDescriptionsItem label="章节">{{ questionChapter(detailQuestion) }}</ElDescriptionsItem>
+          <ElDescriptionsItem label="章节">{{
+            questionChapter(detailQuestion)
+          }}</ElDescriptionsItem>
           <ElDescriptionsItem label="作答状态">
             <ElTag v-if="detailQuestion.correct === true" type="success">已答对</ElTag>
             <ElTag v-else-if="detailQuestion.correct === false" type="danger">已答错</ElTag>
             <ElTag v-else type="info">未作答</ElTag>
           </ElDescriptionsItem>
           <ElDescriptionsItem label="题干">
-            <div class="markdown-body question-markdown" v-highlight v-html="renderQuestionMarkdown(detailQuestion.title)" />
+            <div
+              class="markdown-body question-markdown"
+              v-highlight
+              v-html="renderQuestionMarkdown(detailQuestion.title)"
+            />
           </ElDescriptionsItem>
           <ElDescriptionsItem label="答案">
             <div
@@ -187,11 +219,24 @@
           </ElAlert>
         </div>
 
-        <div class="section-block" v-if="normalizeType(detailQuestion.type) === 'open' && detailQuestion.subQuestions?.length">
+        <div
+          class="section-block"
+          v-if="
+            normalizeType(detailQuestion.type) === 'open' && detailQuestion.subQuestions?.length
+          "
+        >
           <h4>小问</h4>
-          <div v-for="(item, index) in detailQuestion.subQuestions" :key="item.id || index" class="sub-question-preview">
+          <div
+            v-for="(item, index) in detailQuestion.subQuestions"
+            :key="item.id || index"
+            class="sub-question-preview"
+          >
             <div class="sub-question-title">小问 {{ index + 1 }}</div>
-            <div class="markdown-body question-markdown" v-highlight v-html="renderQuestionMarkdown(item.title)" />
+            <div
+              class="markdown-body question-markdown"
+              v-highlight
+              v-html="renderQuestionMarkdown(item.title)"
+            />
             <div v-if="item.answer" class="sub-question-meta">
               <strong>参考答案：</strong>
               <div
@@ -224,7 +269,10 @@
             <ElOption label="问答题" value="open" />
           </ElSelect>
         </ElFormItem>
-        <ElFormItem :label="normalizeType(createForm.type) === 'open' ? '图文题干' : '题干'" prop="title">
+        <ElFormItem
+          :label="normalizeType(createForm.type) === 'open' ? '图文题干' : '题干'"
+          prop="title"
+        >
           <BigoMarkdownEditor
             v-if="normalizeType(createForm.type) === 'open'"
             v-model="createForm.title"
@@ -232,7 +280,14 @@
             :min-height="320"
             :upload-image="uploadQuestionImage"
           />
-          <ElInput v-else v-model.trim="createForm.title" type="textarea" :rows="5" maxlength="4000" show-word-limit />
+          <ElInput
+            v-else
+            v-model.trim="createForm.title"
+            type="textarea"
+            :rows="5"
+            maxlength="4000"
+            show-word-limit
+          />
         </ElFormItem>
         <ElFormItem v-if="normalizeType(createForm.type) === 'open'" label="小问">
           <div class="sub-question-editor">
@@ -290,12 +345,17 @@
               </ElButton>
             </div>
 
-            <ElButton v-if="createForm.type !== 'judge'" plain @click="addOption">新增选项</ElButton>
+            <ElButton v-if="createForm.type !== 'judge'" plain @click="addOption"
+              >新增选项</ElButton
+            >
             <p class="tips" v-else>判断题固定为 A: 正确，B: 错误。</p>
           </div>
         </ElFormItem>
 
-        <ElFormItem :label="normalizeType(createForm.type) === 'open' ? '参考答案' : '答案'" prop="answer">
+        <ElFormItem
+          :label="normalizeType(createForm.type) === 'open' ? '参考答案' : '答案'"
+          prop="answer"
+        >
           <BigoMarkdownEditor
             v-if="normalizeType(createForm.type) === 'open'"
             v-model="createForm.answer"
@@ -303,11 +363,7 @@
             :min-height="260"
             :upload-image="uploadQuestionImage"
           />
-          <ElInput
-            v-else
-            v-model.trim="createForm.answer"
-            :placeholder="answerPlaceholder"
-          />
+          <ElInput v-else v-model.trim="createForm.answer" :placeholder="answerPlaceholder" />
         </ElFormItem>
 
         <ElFormItem label="解析">
@@ -318,12 +374,21 @@
             :min-height="220"
             :upload-image="uploadQuestionImage"
           />
-          <ElInput v-else v-model.trim="createForm.analysis" type="textarea" :rows="3" maxlength="1000" show-word-limit />
+          <ElInput
+            v-else
+            v-model.trim="createForm.analysis"
+            type="textarea"
+            :rows="3"
+            maxlength="1000"
+            show-word-limit
+          />
         </ElFormItem>
       </ElForm>
       <template #footer>
         <ElButton @click="createVisible = false">取消</ElButton>
-        <ElButton type="primary" :loading="submitting" @click="submitQuestion">{{ questionSubmitText }}</ElButton>
+        <ElButton type="primary" :loading="submitting" @click="submitQuestion">{{
+          questionSubmitText
+        }}</ElButton>
       </template>
     </ElDialog>
 
@@ -358,14 +423,20 @@
 
       <template #footer>
         <ElButton @click="importVisible = false">关闭</ElButton>
-        <ElButton type="primary" :loading="importing" :disabled="!importRawFile" @click="submitImport">开始导入</ElButton>
+        <ElButton
+          type="primary"
+          :loading="importing"
+          :disabled="!importRawFile"
+          @click="submitImport"
+          >开始导入</ElButton
+        >
       </template>
     </ElDialog>
 
-    <ElDialog v-model="exportVisible" title="导出题目/试卷" width="560px" destroy-on-close>
+    <ElDialog v-model="exportVisible" title="导出题目/试卷" width="760px" destroy-on-close>
       <ElForm label-width="96px">
         <ElFormItem label="导出范围">
-          <ElRadioGroup v-model="exportScope">
+          <ElRadioGroup v-model="exportScope" @change="refreshPaperScoreQuestions">
             <ElRadio value="selected" :disabled="selectedQuestions.length === 0">已选题目</ElRadio>
             <ElRadio value="page">当前页</ElRadio>
             <ElRadio value="all">当前题库全部题目</ElRadio>
@@ -404,7 +475,11 @@
                 :closable="false"
                 title="比例按当前导出范围内题目的章节字段计算；未设置时会按题型数量随机抽取。"
               />
-              <div v-for="item in paperChapterSettings" :key="item.chapter" class="chapter-ratio-row">
+              <div
+                v-for="item in paperChapterSettings"
+                :key="item.chapter"
+                class="chapter-ratio-row"
+              >
                 <span :title="item.chapter">{{ item.chapter }}</span>
                 <ElInputNumber v-model="item.ratio" :min="0" :max="100" controls-position="right" />
                 <em>%</em>
@@ -414,6 +489,70 @@
           <ElFormItem v-if="paperComposeMode === 'random'" label="随机选项">
             <ElCheckbox v-model="shufflePaperQuestions">打乱题目顺序</ElCheckbox>
           </ElFormItem>
+          <ElFormItem label="分值设置">
+            <div class="score-switch-row">
+              <ElSwitch v-model="enablePaperScores" />
+              <span>默认不设置；开启后可按题型设置，并用单题分值覆盖。</span>
+            </div>
+          </ElFormItem>
+          <template v-if="enablePaperScores">
+            <ElFormItem label="题型分值">
+              <div class="compose-grid">
+                <label
+                  v-for="item in paperTypeSettings"
+                  :key="`score-${item.type}`"
+                  class="compose-item"
+                >
+                  <span>{{ item.label }}</span>
+                  <ElInputNumber
+                    v-model="item.score"
+                    :min="0"
+                    :max="1000"
+                    :step="0.5"
+                    :precision="2"
+                    controls-position="right"
+                    placeholder="未设置"
+                  />
+                </label>
+              </div>
+            </ElFormItem>
+            <ElFormItem label="单题分值">
+              <div class="question-score-panel" v-loading="paperScoreCandidatesLoading">
+                <div class="question-score-head">
+                  <span>只填写需要覆盖题型分值的题目</span>
+                  <ElButton link type="primary" @click="clearIndividualPaperScores"
+                    >清空单题设置</ElButton
+                  >
+                </div>
+                <ElScrollbar max-height="240px">
+                  <div
+                    v-for="(question, index) in paperScoreQuestions"
+                    :key="question.id"
+                    class="question-score-row"
+                  >
+                    <span class="question-score-index">{{ index + 1 }}</span>
+                    <ElTag size="small" effect="plain">{{ typeLabel(question.type) }}</ElTag>
+                    <span class="question-score-title" :title="questionTitleSummary(question)">
+                      {{ questionTitleSummary(question) }}
+                    </span>
+                    <ElInputNumber
+                      v-model="paperQuestionScores[question.id]"
+                      :min="0"
+                      :max="1000"
+                      :step="0.5"
+                      :precision="2"
+                      controls-position="right"
+                      placeholder="按题型"
+                    />
+                  </div>
+                  <ElEmpty
+                    v-if="!paperScoreCandidatesLoading && paperScoreQuestions.length === 0"
+                    description="当前范围没有题目"
+                  />
+                </ElScrollbar>
+              </div>
+            </ElFormItem>
+          </template>
         </template>
       </ElForm>
       <ElAlert
@@ -513,12 +652,16 @@
   const exporting = ref(false)
   const paperComposeMode = ref<'range' | 'random'>('range')
   const shufflePaperQuestions = ref(true)
+  const enablePaperScores = ref(false)
+  const paperScoreQuestions = ref<Api.Bigo.QuestionItem[]>([])
+  const paperScoreCandidatesLoading = ref(false)
+  const paperQuestionScores = reactive<Record<number, number | undefined>>({})
   const paperTypeSettings = reactive([
-    { type: 'single' as QuestionTypeFilter, label: '单选题', count: 0 },
-    { type: 'multi' as QuestionTypeFilter, label: '多选题', count: 0 },
-    { type: 'judge' as QuestionTypeFilter, label: '判断题', count: 0 },
-    { type: 'blank' as QuestionTypeFilter, label: '填空题', count: 0 },
-    { type: 'open' as QuestionTypeFilter, label: '问答题', count: 0 }
+    { type: 'single' as QuestionTypeFilter, label: '单选题', count: 0, score: 0 },
+    { type: 'multi' as QuestionTypeFilter, label: '多选题', count: 0, score: 0 },
+    { type: 'judge' as QuestionTypeFilter, label: '判断题', count: 0, score: 0 },
+    { type: 'blank' as QuestionTypeFilter, label: '填空题', count: 0, score: 0 },
+    { type: 'open' as QuestionTypeFilter, label: '问答题', count: 0, score: 0 }
   ])
   const paperChapterSettings = ref<Array<{ chapter: string; ratio: number }>>([])
 
@@ -551,13 +694,17 @@
 
   const stats = computed(() => {
     const total = questions.value.length
-    const singleCount = questions.value.filter((item) => normalizeType(item.type) === 'single').length
+    const singleCount = questions.value.filter(
+      (item) => normalizeType(item.type) === 'single'
+    ).length
     const multiCount = questions.value.filter((item) => normalizeType(item.type) === 'multi').length
     const judgeCount = questions.value.filter((item) => normalizeType(item.type) === 'judge').length
     const blankCount = questions.value.filter((item) => normalizeType(item.type) === 'blank').length
     const openCount = questions.value.filter((item) => normalizeType(item.type) === 'open').length
 
-    const answered = questions.value.filter((item) => item.correct === true || item.correct === false).length
+    const answered = questions.value.filter(
+      (item) => item.correct === true || item.correct === false
+    ).length
     const correct = questions.value.filter((item) => item.correct === true).length
     const wrong = questions.value.filter((item) => item.correct === false).length
 
@@ -591,11 +738,23 @@
   })
 
   function normalizeType(type: string | undefined): QuestionTypeFilter {
-    const value = String(type || '').trim().toLowerCase()
+    const value = String(type || '')
+      .trim()
+      .toLowerCase()
     if (['single', 'single_choice', 'single-choice', 'radio', '单选', '单选题'].includes(value)) {
       return 'single'
     }
-    if (['multi', 'multiple', 'multiple_choice', 'multiple-choice', 'checkbox', '多选', '多选题'].includes(value)) {
+    if (
+      [
+        'multi',
+        'multiple',
+        'multiple_choice',
+        'multiple-choice',
+        'checkbox',
+        '多选',
+        '多选题'
+      ].includes(value)
+    ) {
       return 'multi'
     }
     if (['judge', 'boolean', 'true_false', 'judgement', '判断', '判断题'].includes(value)) {
@@ -604,7 +763,20 @@
     if (['blank', 'fill', 'fill_blank', 'fill-in-the-blank', '填空', '填空题'].includes(value)) {
       return 'blank'
     }
-    if (['open', 'qa', 'essay', 'short_answer', 'short-answer', '问答', '问答题', '开放题', '简答', '简答题'].includes(value)) {
+    if (
+      [
+        'open',
+        'qa',
+        'essay',
+        'short_answer',
+        'short-answer',
+        '问答',
+        '问答题',
+        '开放题',
+        '简答',
+        '简答题'
+      ].includes(value)
+    ) {
       return 'open'
     }
     return 'single'
@@ -656,7 +828,8 @@
       .replace(/\s+/g, ' ')
       .trim()
 
-    const summary = normalized || (normalizeType(question.type) === 'open' ? '图文题干' : '未填写题干')
+    const summary =
+      normalized || (normalizeType(question.type) === 'open' ? '图文题干' : '未填写题干')
     return summary.length > 120 ? `${summary.slice(0, 120)}...` : summary
   }
 
@@ -746,7 +919,9 @@
       .filter((item) => item.title || item.answer || item.analysis)
   }
 
-  function cloneSubQuestions(items: Api.Bigo.OpenSubQuestion[] | undefined): Api.Bigo.OpenSubQuestion[] {
+  function cloneSubQuestions(
+    items: Api.Bigo.OpenSubQuestion[] | undefined
+  ): Api.Bigo.OpenSubQuestion[] {
     return (items || []).map((item, index) => ({
       id: item.id || `sub-${index + 1}`,
       title: item.title || '',
@@ -840,7 +1015,8 @@
     createForm.type = normalizeType(question.type)
     createForm.answer = question.answer || ''
     createForm.analysis = question.analysis || ''
-    createForm.subQuestions = normalizeType(question.type) === 'open' ? cloneSubQuestions(question.subQuestions) : []
+    createForm.subQuestions =
+      normalizeType(question.type) === 'open' ? cloneSubQuestions(question.subQuestions) : []
 
     if (isTextAnswerType(createForm.type)) {
       optionInputs.value = []
@@ -861,7 +1037,8 @@
     createForm.type = normalizeType(question.type)
     createForm.answer = question.answer || ''
     createForm.analysis = question.analysis || ''
-    createForm.subQuestions = normalizeType(question.type) === 'open' ? cloneSubQuestions(question.subQuestions) : []
+    createForm.subQuestions =
+      normalizeType(question.type) === 'open' ? cloneSubQuestions(question.subQuestions) : []
 
     if (isTextAnswerType(createForm.type)) {
       optionInputs.value = []
@@ -887,7 +1064,8 @@
       ElMessage.error('选择题或判断题至少需要 2 个选项')
       return
     }
-    const subQuestions = normalizeType(createForm.type) === 'open' ? cleanSubQuestions(createForm.subQuestions) : []
+    const subQuestions =
+      normalizeType(createForm.type) === 'open' ? cleanSubQuestions(createForm.subQuestions) : []
     const invalidSubQuestion = subQuestions.findIndex((item) => !item.title)
     if (invalidSubQuestion >= 0) {
       ElMessage.error(`第 ${invalidSubQuestion + 1} 个小问缺少题干`)
@@ -993,14 +1171,37 @@
     selectedQuestions.value = items
   }
 
-  const openExportDialog = (): void => {
+  const openExportDialog = async (): Promise<void> => {
     if (!currentBankId.value) {
       ElMessage.warning('请先选择题库')
       return
     }
     exportScope.value = selectedQuestions.value.length > 0 ? 'selected' : 'page'
-    syncPaperComposeDefaults(questions.value)
+    enablePaperScores.value = false
+    const source = exportScope.value === 'selected' ? selectedQuestions.value : questions.value
+    syncPaperComposeDefaults(source)
     exportVisible.value = true
+    await refreshPaperScoreQuestions()
+  }
+
+  const refreshPaperScoreQuestions = async (): Promise<void> => {
+    if (!exportVisible.value) {
+      return
+    }
+    paperScoreCandidatesLoading.value = true
+    try {
+      const source = await resolveExportQuestions()
+      paperScoreQuestions.value = source
+      syncPaperComposeDefaults(source)
+    } finally {
+      paperScoreCandidatesLoading.value = false
+    }
+  }
+
+  const clearIndividualPaperScores = (): void => {
+    Object.keys(paperQuestionScores).forEach((key) => {
+      delete paperQuestionScores[Number(key)]
+    })
   }
 
   const exportQuestions = async (): Promise<void> => {
@@ -1096,7 +1297,10 @@
       return shufflePaperQuestions.value ? shuffleQuestions(source) : source
     }
 
-    const requestedTotal = paperTypeSettings.reduce((total, item) => total + Number(item.count || 0), 0)
+    const requestedTotal = paperTypeSettings.reduce(
+      (total, item) => total + Number(item.count || 0),
+      0
+    )
     if (requestedTotal <= 0) {
       ElMessage.warning('请至少设置一道组卷题目')
       return []
@@ -1158,7 +1362,10 @@
     const targets: Record<string, number> = {}
     let assigned = 0
     validSettings.forEach((item, index) => {
-      const count = index === validSettings.length - 1 ? total - assigned : Math.floor((total * Number(item.ratio || 0)) / ratioSum)
+      const count =
+        index === validSettings.length - 1
+          ? total - assigned
+          : Math.floor((total * Number(item.ratio || 0)) / ratioSum)
       targets[item.chapter] = Math.max(0, count)
       assigned += targets[item.chapter]
     })
@@ -1181,13 +1388,19 @@
           return
         }
         const chapterCount = Math.min(chapterTargets[chapter] || 0, count - picked.length)
-        const chapterPool = shuffledPool.filter((question) => normalizePaperChapter(question) === chapter && !picked.some((item) => item.id === question.id))
+        const chapterPool = shuffledPool.filter(
+          (question) =>
+            normalizePaperChapter(question) === chapter &&
+            !picked.some((item) => item.id === question.id)
+        )
         picked.push(...chapterPool.slice(0, chapterCount))
       })
     }
 
     if (picked.length < count) {
-      const fallback = shuffledPool.filter((question) => !picked.some((item) => item.id === question.id))
+      const fallback = shuffledPool.filter(
+        (question) => !picked.some((item) => item.id === question.id)
+      )
       picked.push(...fallback.slice(0, count - picked.length))
     }
 
@@ -1204,7 +1417,9 @@
   }
 
   const normalizePaperChapter = (question: Api.Bigo.QuestionItem): string => {
-    return String(question.chapter || currentChapterName.value || '未设置章节').trim() || '未设置章节'
+    return (
+      String(question.chapter || currentChapterName.value || '未设置章节').trim() || '未设置章节'
+    )
   }
 
   const toExportQuestion = (question: Api.Bigo.QuestionItem) => ({
@@ -1217,10 +1432,18 @@
     subQuestions: cloneSubQuestions(question.subQuestions)
   })
 
-  const buildMarkdownExport = (payload: { format: string; exportedAt: string; questions: any[] }) => {
+  const buildMarkdownExport = (payload: {
+    format: string
+    exportedAt: string
+    questions: any[]
+  }) => {
     const readable = payload.questions
       .map((question, index) => {
-        const lines = [`## ${index + 1}. ${questionTitleForExport(question.title)}`, '', `题型：${typeLabel(question.type)}`]
+        const lines = [
+          `## ${index + 1}. ${questionTitleForExport(question.title)}`,
+          '',
+          `题型：${typeLabel(question.type)}`
+        ]
         if (question.title) {
           lines.push('', '题干：', '', question.title)
         }
@@ -1269,12 +1492,33 @@
     }
     exporting.value = true
     try {
-      const blob = await fetchExportPaperPdf(currentBankId.value, {
+      const typeScores = enablePaperScores.value
+        ? Object.fromEntries(
+            paperTypeSettings
+              .filter((item) => Number(item.score || 0) > 0)
+              .map((item) => [item.type, Number(item.score)])
+          )
+        : undefined
+      const questionScores = enablePaperScores.value
+        ? source
+            .filter((question) => Number(paperQuestionScores[question.id] || 0) > 0)
+            .map((question) => ({
+              questionId: question.id,
+              score: Number(paperQuestionScores[question.id])
+            }))
+        : undefined
+      const result = await fetchExportPaperPdf(currentBankId.value, {
         questionIds: source.map((question) => question.id),
         includeAnswerSheet: includeAnswerSheet.value,
-        includeInlineAnswers: includeInlineAnswers.value
+        includeInlineAnswers: includeInlineAnswers.value,
+        typeScores,
+        questionScores
       })
-      downloadBlobFile(`${sanitizeFilename(currentBankName.value || '试卷')}-${Date.now()}.pdf`, blob)
+      downloadBlobFile(
+        `${sanitizeFilename(currentBankName.value || '试卷')}-${Date.now()}.pdf`,
+        result.blob
+      )
+      ElMessage.success(result.paperCode ? `试卷已导出，编号：${result.paperCode}` : '试卷已导出')
     } finally {
       exporting.value = false
     }
@@ -1571,6 +1815,61 @@
   .chapter-ratio-row em {
     font-style: normal;
     color: var(--el-text-color-secondary);
+  }
+
+  .score-switch-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    color: var(--el-text-color-regular);
+    font-size: 13px;
+  }
+
+  .question-score-panel {
+    width: 100%;
+    padding: 10px 12px;
+    border: 1px solid var(--el-border-color-lighter);
+    border-radius: 8px;
+    background: var(--el-fill-color-extra-light);
+  }
+
+  .question-score-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 8px;
+    color: var(--el-text-color-secondary);
+    font-size: 12px;
+  }
+
+  .question-score-row {
+    display: grid;
+    grid-template-columns: 28px 66px minmax(0, 1fr) 132px;
+    gap: 8px;
+    align-items: center;
+    min-height: 42px;
+    border-top: 1px solid var(--el-border-color-lighter);
+  }
+
+  .question-score-row:first-child {
+    border-top: 0;
+  }
+
+  .question-score-index {
+    color: var(--el-text-color-secondary);
+    text-align: center;
+  }
+
+  .question-score-title {
+    overflow: hidden;
+    color: var(--el-text-color-primary);
+    font-size: 13px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .question-score-row :deep(.el-input-number) {
+    width: 100%;
   }
 
   :deep(.question-markdown) {

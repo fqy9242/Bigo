@@ -18,7 +18,7 @@ func TestBuildPaperPDFEmbedsMarkdownImages(t *testing.T) {
 		Title:   "请根据拓扑图回答。\n\n![网络拓扑图](" + onePixelPNG + ")",
 		Options: []string{"选项一", "选项二"},
 		Answer:  "A",
-	}}, false, false)
+	}}, paperBuildOptions{})
 	if err != nil {
 		t.Fatalf("expected PDF to build: %v", err)
 	}
@@ -102,6 +102,57 @@ func TestBuildPaperQuestionSectionsGroupsByTypeInExamOrder(t *testing.T) {
 				t.Fatalf("section %d question %d expected id %d, got %d", index, questionIndex, id, section.Questions[questionIndex].ID)
 			}
 		}
+	}
+}
+
+func TestResolvePaperQuestionScoresUsesTypeScoreAndQuestionOverride(t *testing.T) {
+	questions := []dto.BankQuestionVO{
+		{ID: 11, Type: "single", Title: "单选一"},
+		{ID: 12, Type: "单选题", Title: "单选二"},
+		{ID: 13, Type: "open", Title: "问答一"},
+	}
+
+	scores, total, configured, err := resolvePaperQuestionScores(
+		questions,
+		map[string]float64{"single": 2, "open": 10},
+		[]dto.PaperQuestionScoreRequest{{QuestionID: 12, Score: 3.5}},
+	)
+	if err != nil {
+		t.Fatalf("expected score settings to be valid: %v", err)
+	}
+	if !configured {
+		t.Fatal("expected scores to be configured")
+	}
+	if scores[11] != 2 || scores[12] != 3.5 || scores[13] != 10 {
+		t.Fatalf("unexpected scores: %#v", scores)
+	}
+	if total != 15.5 {
+		t.Fatalf("expected total 15.5, got %v", total)
+	}
+}
+
+func TestResolvePaperQuestionScoresDefaultsToNoScores(t *testing.T) {
+	scores, total, configured, err := resolvePaperQuestionScores(
+		[]dto.BankQuestionVO{{ID: 1, Type: "single", Title: "题目"}},
+		nil,
+		nil,
+	)
+	if err != nil {
+		t.Fatalf("expected empty score settings to be valid: %v", err)
+	}
+	if configured || total != 0 || len(scores) != 0 {
+		t.Fatalf("expected no configured scores, got configured=%v total=%v scores=%#v", configured, total, scores)
+	}
+}
+
+func TestResolvePaperQuestionScoresRejectsUnknownQuestionOverride(t *testing.T) {
+	_, _, _, err := resolvePaperQuestionScores(
+		[]dto.BankQuestionVO{{ID: 1, Type: "single", Title: "题目"}},
+		nil,
+		[]dto.PaperQuestionScoreRequest{{QuestionID: 99, Score: 2}},
+	)
+	if err == nil {
+		t.Fatal("expected an override for a question outside the paper to fail")
 	}
 }
 

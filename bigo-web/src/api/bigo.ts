@@ -273,8 +273,10 @@ export async function fetchExportPaperPdf(
     questionIds: number[]
     includeAnswerSheet: boolean
     includeInlineAnswers?: boolean
+    typeScores?: Record<string, number>
+    questionScores?: Array<{ questionId: number; score: number }>
   }
-): Promise<Blob> {
+): Promise<{ blob: Blob; paperCode: string }> {
   const userStore = useUserStore()
   const accessToken = userStore.accessToken
   const normalizedToken = accessToken?.startsWith('Bearer ')
@@ -305,7 +307,10 @@ export async function fetchExportPaperPdf(
   if (!response.ok) {
     throw new Error('导出 PDF 失败')
   }
-  return response.blob()
+  return {
+    blob: await response.blob(),
+    paperCode: response.headers.get('x-bigo-paper-code') || ''
+  }
 }
 
 export function fetchSubmitQuestion(

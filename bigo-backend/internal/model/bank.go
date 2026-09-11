@@ -134,3 +134,21 @@ type QuestionNote struct {
 func (QuestionNote) TableName() string {
 	return "question_note"
 }
+
+// PaperExam stores the exact question order and optional scores of an exported paper.
+type PaperExam struct {
+	BaseEntity
+	ID                  int64   `gorm:"primaryKey;autoIncrement" json:"id"`
+	PaperCode           string  `gorm:"column:paper_code;type:varchar(32);not null;uniqueIndex" json:"paperCode"`
+	UserID              int64   `gorm:"column:user_id;not null;index" json:"userId"`
+	BankID              int64   `gorm:"column:bank_id;not null;index" json:"bankId"`
+	Title               string  `gorm:"column:title;type:varchar(128);not null" json:"title"`
+	QuestionIDsJSON     string  `gorm:"column:question_ids_json;type:longtext;not null" json:"-"`
+	QuestionScoresJSON  string  `gorm:"column:question_scores_json;type:longtext;not null" json:"-"`
+	TotalScore          float64 `gorm:"column:total_score;type:decimal(10,2);not null;default:0" json:"totalScore"`
+	HasConfiguredScores bool    `gorm:"column:has_configured_scores;not null;default:false" json:"hasConfiguredScores"`
+}
+
+func (PaperExam) TableName() string {
+	return "paper_exam"
+}

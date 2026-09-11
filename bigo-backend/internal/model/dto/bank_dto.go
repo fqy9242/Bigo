@@ -188,9 +188,16 @@ type ConfirmAIQuestionImportRequest struct {
 }
 
 type ExportPaperPDFRequest struct {
-	QuestionIDs          []int64 `json:"questionIds" binding:"required"`
-	IncludeAnswerSheet   bool    `json:"includeAnswerSheet"`
-	IncludeInlineAnswers bool    `json:"includeInlineAnswers"`
+	QuestionIDs          []int64                     `json:"questionIds" binding:"required"`
+	IncludeAnswerSheet   bool                        `json:"includeAnswerSheet"`
+	IncludeInlineAnswers bool                        `json:"includeInlineAnswers"`
+	TypeScores           map[string]float64          `json:"typeScores"`
+	QuestionScores       []PaperQuestionScoreRequest `json:"questionScores"`
+}
+
+type PaperQuestionScoreRequest struct {
+	QuestionID int64   `json:"questionId"`
+	Score      float64 `json:"score"`
 }
 
 type QuestionAIExplanationVO struct {
