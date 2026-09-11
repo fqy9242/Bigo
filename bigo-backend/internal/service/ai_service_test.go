@@ -1,13 +1,99 @@
 package service
 
 import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
 	"strconv"
 	"strings"
 	"testing"
 
+	"bigo-backend-go/internal/config"
 	"bigo-backend-go/internal/model"
 	"bigo-backend-go/internal/model/dto"
 )
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (fn roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return fn(req)
+}
+
+func TestAIRequestTransportDisablesThinking(t *testing.T) {
+	var captured map[string]interface{}
+	transport := &aiRequestTransport{
+		disableThinking:     true,
+		forceJSONObjectMode: true,
+		base: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			body, err := io.ReadAll(req.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(body, &captured); err != nil {
+				t.Fatal(err)
+			}
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(bytes.NewBufferString(`{}`)),
+				Header:     make(http.Header),
+				Request:    req,
+			}, nil
+		}),
+	}
+	req, err := http.NewRequest(http.MethodPost, "https://api.siliconflow.cn/v1/chat/completions", bytes.NewBufferString(`{"model":"Qwen/Qwen3-VL-32B-Instruct"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := transport.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	if value, ok := captured["enable_thinking"].(bool); !ok || value {
+		t.Fatalf("expected enable_thinking=false, got %#v", captured["enable_thinking"])
+	}
+	responseFormat, ok := captured["response_format"].(map[string]interface{})
+	if !ok || responseFormat["type"] != "json_object" {
+		t.Fatalf("expected JSON object response mode, got %#v", captured["response_format"])
+	}
+}
+
+func TestShouldDisableThinkingOnlyForSiliconFlowQwen3(t *testing.T) {
+	if !shouldDisableThinking(config.AIProviderConfig{
+		Model:   "Qwen/Qwen3-VL-32B",
+		BaseURL: "https://api.siliconflow.cn/v1",
+	}) {
+		t.Fatal("expected SiliconFlow Qwen3 to disable thinking")
+	}
+	if shouldDisableThinking(config.AIProviderConfig{
+		Model:   "Qwen/Qwen3-VL-32B-Instruct",
+		BaseURL: "https://api.siliconflow.cn/v1",
+	}) {
+		t.Fatal("expected explicit Instruct model to reject enable_thinking injection")
+	}
+	if shouldDisableThinking(config.AIProviderConfig{
+		Model:   "deepseek-ai/DeepSeek-V4-Pro",
+		BaseURL: "https://api.siliconflow.cn/v1",
+	}) {
+		t.Fatal("expected non-Qwen3 model to retain provider defaults")
+	}
+}
+
+func TestShouldForceJSONObjectModeForSiliconFlowQwen3(t *testing.T) {
+	if !shouldForceJSONObjectMode(config.AIProviderConfig{
+		Model:   "Qwen/Qwen3-VL-32B-Instruct",
+		BaseURL: "https://api.siliconflow.cn/v1",
+	}) {
+		t.Fatal("expected SiliconFlow Qwen3 to request JSON object output")
+	}
+	if shouldForceJSONObjectMode(config.AIProviderConfig{
+		Model:   "Qwen/Qwen3-VL-32B-Instruct",
+		BaseURL: "https://api.openai.com/v1",
+	}) {
+		t.Fatal("expected non-SiliconFlow provider defaults to remain unchanged")
+	}
+}
 
 func TestBuildQuestionImportBatchesPairsQuestionAndAnswerParts(t *testing.T) {
 	questionParts := makeNamedImportParts("q", 10)

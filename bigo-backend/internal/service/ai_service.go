@@ -1,10 +1,13 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"regexp"
 	"strings"
 	"sync"
@@ -124,12 +127,12 @@ type aiAnswerBatch struct {
 }
 
 func InitAiService(cfg config.AIConfig) error {
-	chatLLM, chatModel, err := newOpenAIModel(cfg.Chat)
+	chatLLM, chatModel, err := newOpenAIModel(cfg.Chat, false)
 	if err != nil {
 		return fmt.Errorf("init chat AI model: %w", err)
 	}
 
-	multimodalLLM, multimodalModel, err := newOpenAIModel(cfg.Multimodal)
+	multimodalLLM, multimodalModel, err := newOpenAIModel(cfg.Multimodal, true)
 	if err != nil {
 		return fmt.Errorf("init multimodal AI model: %w", err)
 	}
@@ -143,13 +146,21 @@ func InitAiService(cfg config.AIConfig) error {
 	return nil
 }
 
-func newOpenAIModel(cfg config.AIProviderConfig) (llms.Model, string, error) {
+func newOpenAIModel(cfg config.AIProviderConfig, structuredOutput bool) (llms.Model, string, error) {
 	modelName := firstNonEmpty(
 		cfg.Model,
 		"gpt-4o-mini",
 	)
 
-	opts := []openai.Option{openai.WithModel(modelName)}
+	httpClient := &http.Client{
+		Timeout: 5 * time.Minute,
+		Transport: &aiRequestTransport{
+			base:                http.DefaultTransport,
+			disableThinking:     structuredOutput && shouldDisableThinking(cfg),
+			forceJSONObjectMode: structuredOutput && shouldForceJSONObjectMode(cfg),
+		},
+	}
+	opts := []openai.Option{openai.WithModel(modelName), openai.WithHTTPClient(httpClient)}
 	if token := strings.TrimSpace(cfg.APIKey); token != "" {
 		opts = append(opts, openai.WithToken(token))
 	}
@@ -162,6 +173,65 @@ func newOpenAIModel(cfg config.AIProviderConfig) (llms.Model, string, error) {
 		return nil, "", err
 	}
 	return llm, modelName, nil
+}
+
+func shouldDisableThinking(cfg config.AIProviderConfig) bool {
+	baseURL := strings.ToLower(cfg.BaseURL)
+	modelName := strings.ToLower(cfg.Model)
+	return strings.Contains(baseURL, "siliconflow") &&
+		strings.Contains(modelName, "qwen3") &&
+		!strings.Contains(modelName, "instruct") &&
+		!strings.Contains(modelName, "thinking")
+}
+
+func shouldForceJSONObjectMode(cfg config.AIProviderConfig) bool {
+	return strings.Contains(strings.ToLower(cfg.BaseURL), "siliconflow") &&
+		strings.Contains(strings.ToLower(cfg.Model), "qwen3")
+}
+
+type aiRequestTransport struct {
+	base                http.RoundTripper
+	disableThinking     bool
+	forceJSONObjectMode bool
+}
+
+func (t *aiRequestTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	base := t.base
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	if (!t.disableThinking && !t.forceJSONObjectMode) || req.Body == nil || req.Method == http.MethodGet {
+		return base.RoundTrip(req)
+	}
+
+	body, err := io.ReadAll(req.Body)
+	if err != nil {
+		return nil, err
+	}
+	_ = req.Body.Close()
+	var payload map[string]interface{}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		req.Body = io.NopCloser(bytes.NewReader(body))
+		return base.RoundTrip(req)
+	}
+	if t.disableThinking {
+		payload["enable_thinking"] = false
+	}
+	if t.forceJSONObjectMode {
+		payload["response_format"] = map[string]interface{}{"type": "json_object"}
+	}
+	updatedBody, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+
+	cloned := req.Clone(req.Context())
+	cloned.Body = io.NopCloser(bytes.NewReader(updatedBody))
+	cloned.ContentLength = int64(len(updatedBody))
+	cloned.GetBody = func() (io.ReadCloser, error) {
+		return io.NopCloser(bytes.NewReader(updatedBody)), nil
+	}
+	return base.RoundTrip(cloned)
 }
 
 func (s *AiService) Chat(userID int64, req dto.AiChatRequest) (*dto.AiChatResponse, error) {
