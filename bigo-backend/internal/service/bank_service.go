@@ -6,17 +6,24 @@ import (
 	"compress/flate"
 	"compress/zlib"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	"image/png"
 	"io"
 	"math"
 	"mime"
 	"mime/multipart"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -39,6 +46,8 @@ var DefaultBankService = &BankService{}
 const (
 	maxAIImportFileSize  = 8 << 20
 	maxAIAnswerFillBatch = 50
+	maxPaperImageSize    = 12 << 20
+	maxPaperImagePixels  = 40_000_000
 )
 
 type bigoQuestionExportPayload struct {
@@ -51,6 +60,32 @@ type paperQuestionSection struct {
 	Label     string
 	Questions []dto.BankQuestionVO
 }
+
+type paperPDFImage struct {
+	name   string
+	width  int
+	height int
+	err    error
+}
+
+type paperPDFRenderer struct {
+	pdf    *gofpdf.Fpdf
+	images map[string]paperPDFImage
+}
+
+var (
+	paperMarkdownImagePattern = regexp.MustCompile(`!\[([^\]]*)\]\(([^)\s]+)(?:\s+["'][^)]*["'])?\)`)
+	paperMarkdownLinkPattern  = regexp.MustCompile(`\[([^\]]+)\]\(([^)]+)\)`)
+	paperImageHTTPClient      = &http.Client{
+		Timeout: 12 * time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 5 {
+				return errors.New("图片重定向次数过多")
+			}
+			return validatePaperImageURL(req.URL)
+		},
+	}
+)
 
 type bankProgressAggregate struct {
 	BankID    int64
@@ -2470,7 +2505,13 @@ func buildPaperPDF(bankName string, chapterName string, questions []dto.BankQues
 	pdf.SetAutoPageBreak(true, 18)
 	pdf.AddUTF8Font("cn", "", fontPath)
 	pdf.SetFont("cn", "", 12)
+	pdf.SetFooterFunc(func() {
+		pdf.SetY(-12)
+		pdf.SetFont("cn", "", 9)
+		pdf.CellFormat(0, 6, fmt.Sprintf("第 %d 页", pdf.PageNo()), "", 0, "C", false, 0, "")
+	})
 	pdf.AddPage()
+	renderer := &paperPDFRenderer{pdf: pdf, images: make(map[string]paperPDFImage)}
 
 	title := strings.TrimSpace(bankName)
 	if title == "" {
@@ -2498,7 +2539,7 @@ func buildPaperPDF(bankName string, chapterName string, questions []dto.BankQues
 	for sectionIndex, section := range sections {
 		writePaperSectionHeader(pdf, sectionIndex+1, section)
 		for _, question := range section.Questions {
-			writeQuestionPDF(pdf, questionIndex, question, includeInlineAnswers)
+			writeQuestionPDF(renderer, questionIndex, question, includeInlineAnswers)
 			questionIndex++
 		}
 	}
@@ -2512,7 +2553,7 @@ func buildPaperPDF(bankName string, chapterName string, questions []dto.BankQues
 		for sectionIndex, section := range sections {
 			writePaperSectionHeader(pdf, sectionIndex+1, section)
 			for _, question := range section.Questions {
-				writeAnswerPDF(pdf, answerIndex, question)
+				writeAnswerPDF(renderer, answerIndex, question)
 				answerIndex++
 			}
 		}
@@ -2586,36 +2627,36 @@ func chineseSectionNumber(index int) string {
 	return fmt.Sprintf("%d", index)
 }
 
-func writeQuestionPDF(pdf *gofpdf.Fpdf, index int, question dto.BankQuestionVO, includeInlineAnswer bool) {
+func writeQuestionPDF(renderer *paperPDFRenderer, index int, question dto.BankQuestionVO, includeInlineAnswer bool) {
+	pdf := renderer.pdf
 	pdf.SetFont("cn", "", 11)
-	title, wroteInlineAnswerInTitle := formatPaperQuestionTitle(index, question, includeInlineAnswer)
-	pdf.MultiCell(0, 7, title, "", "L", false)
+	inlineAnswer, wroteInlineAnswerInTitle := paperInlineAnswer(question, includeInlineAnswer)
+	title := strings.TrimSpace(question.Title)
+	if wroteInlineAnswerInTitle {
+		title += "（" + inlineAnswer + "）"
+	}
+	renderer.writeMarkdown(fmt.Sprintf("%d. ", index), title, 16, 7)
 
 	options := cleanOptionList(question.Options)
 	if len(options) > 0 {
 		for optionIndex, option := range options {
 			label := string(rune('A' + optionIndex))
-			pdf.SetX(24)
-			pdf.MultiCell(0, 6, fmt.Sprintf("%s. %s", label, stripPaperText(option)), "", "L", false)
+			renderer.writeMarkdown(label+". ", option, 24, 6)
 		}
 	}
 
 	if normalizeQuestionType(question.Type) == "open" {
 		for subIndex, sub := range question.SubQuestions {
-			pdf.SetX(24)
-			pdf.MultiCell(0, 6, fmt.Sprintf("小问 %d：%s", subIndex+1, stripPaperText(sub.Title)), "", "L", false)
+			renderer.writeMarkdown(fmt.Sprintf("小问 %d：", subIndex+1), sub.Title, 24, 6)
 			if includeInlineAnswer && strings.TrimSpace(sub.Answer) != "" {
-				pdf.SetX(28)
-				pdf.MultiCell(0, 6, "参考答案："+stripPaperText(sub.Answer), "", "L", false)
+				renderer.writeMarkdown("参考答案：", sub.Answer, 28, 6)
 			}
 			pdf.Ln(10)
 		}
 	}
 	if includeInlineAnswer && !wroteInlineAnswerInTitle {
-		answer := stripPaperText(question.Answer)
-		if answer != "" {
-			pdf.SetX(24)
-			pdf.MultiCell(0, 6, "参考答案："+answer, "", "L", false)
+		if strings.TrimSpace(question.Answer) != "" {
+			renderer.writeMarkdown("参考答案：", question.Answer, 24, 6)
 		}
 	}
 	if normalizeQuestionType(question.Type) == "blank" || normalizeQuestionType(question.Type) == "open" {
@@ -2626,41 +2667,273 @@ func writeQuestionPDF(pdf *gofpdf.Fpdf, index int, question dto.BankQuestionVO, 
 
 func formatPaperQuestionTitle(index int, question dto.BankQuestionVO, includeInlineAnswer bool) (string, bool) {
 	title := fmt.Sprintf("%d. %s", index, stripPaperText(question.Title))
-	if !includeInlineAnswer {
-		return title, false
-	}
-
-	answer := stripPaperText(question.Answer)
-	if answer == "" {
-		return title, false
-	}
-	if countRunes(answer) > 40 || strings.Contains(answer, "\n") {
+	answer, inline := paperInlineAnswer(question, includeInlineAnswer)
+	if !inline {
 		return title, false
 	}
 	return fmt.Sprintf("%s（%s）", title, answer), true
+}
+
+func paperInlineAnswer(question dto.BankQuestionVO, includeInlineAnswer bool) (string, bool) {
+	if !includeInlineAnswer || paperMarkdownImagePattern.MatchString(question.Answer) {
+		return "", false
+	}
+	answer := stripPaperText(question.Answer)
+	if answer == "" || countRunes(answer) > 40 || strings.Contains(answer, "\n") {
+		return "", false
+	}
+	return answer, true
 }
 
 func countRunes(value string) int {
 	return len([]rune(value))
 }
 
-func writeAnswerPDF(pdf *gofpdf.Fpdf, index int, question dto.BankQuestionVO) {
+func writeAnswerPDF(renderer *paperPDFRenderer, index int, question dto.BankQuestionVO) {
+	pdf := renderer.pdf
 	pdf.SetFont("cn", "", 10)
-	pdf.MultiCell(0, 6, fmt.Sprintf("%d. 答案：%s", index, firstNonEmpty(stripPaperText(question.Answer), "-")), "", "L", false)
+	renderer.writeMarkdown(fmt.Sprintf("%d. 答案：", index), firstNonEmpty(question.Answer, "-"), 16, 6)
 	if strings.TrimSpace(question.Analysis) != "" {
-		pdf.SetX(22)
-		pdf.MultiCell(0, 6, "解析："+stripPaperText(question.Analysis), "", "L", false)
+		renderer.writeMarkdown("解析：", question.Analysis, 22, 6)
 	}
 	for subIndex, sub := range question.SubQuestions {
-		answer := firstNonEmpty(stripPaperText(sub.Answer), "-")
-		pdf.SetX(22)
-		pdf.MultiCell(0, 6, fmt.Sprintf("小问 %d 答案：%s", subIndex+1, answer), "", "L", false)
+		answer := firstNonEmpty(sub.Answer, "-")
+		renderer.writeMarkdown(fmt.Sprintf("小问 %d 答案：", subIndex+1), answer, 22, 6)
 		if strings.TrimSpace(sub.Analysis) != "" {
-			pdf.SetX(28)
-			pdf.MultiCell(0, 6, "解析："+stripPaperText(sub.Analysis), "", "L", false)
+			renderer.writeMarkdown("解析：", sub.Analysis, 28, 6)
 		}
 	}
 	pdf.Ln(3)
+}
+
+func (renderer *paperPDFRenderer) writeMarkdown(prefix string, value string, x float64, lineHeight float64) {
+	value = strings.TrimSpace(value)
+	matches := paperMarkdownImagePattern.FindAllStringSubmatchIndex(value, -1)
+	cursor := 0
+	pendingPrefix := prefix
+
+	writeText := func(raw string, force bool) {
+		text := stripPaperText(raw)
+		if text == "" && !force {
+			return
+		}
+		renderer.pdf.SetX(x)
+		renderer.pdf.MultiCell(0, lineHeight, pendingPrefix+text, "", "L", false)
+		pendingPrefix = ""
+	}
+
+	for _, match := range matches {
+		beforeImage := value[cursor:match[0]]
+		alt := strings.TrimSpace(value[match[2]:match[3]])
+		source := strings.TrimSpace(value[match[4]:match[5]])
+		renderer.keepTextWithFollowingImage(pendingPrefix, beforeImage, source, x, lineHeight)
+		writeText(beforeImage, pendingPrefix != "")
+		if err := renderer.writeImage(source, x); err != nil {
+			fallback := "图片"
+			if alt != "" {
+				fallback = "图片：" + stripPaperText(alt)
+			}
+			writeText("（"+fallback+"加载失败）", true)
+		}
+		cursor = match[1]
+	}
+	writeText(value[cursor:], pendingPrefix != "")
+}
+
+func (renderer *paperPDFRenderer) prepareImage(source string) paperPDFImage {
+	item, ok := renderer.images[source]
+	if ok {
+		return item
+	}
+
+	data, width, height, err := loadPaperImage(source)
+	item = paperPDFImage{width: width, height: height, err: err}
+	if err == nil {
+		sum := sha256.Sum256(data)
+		item.name = fmt.Sprintf("paper-image-%x", sum[:12])
+		info := renderer.pdf.RegisterImageOptionsReader(
+			item.name,
+			gofpdf.ImageOptions{ImageType: "PNG", ReadDpi: true},
+			bytes.NewReader(data),
+		)
+		if info == nil {
+			item.err = firstNonNil(renderer.pdf.Error(), errors.New("PDF 图片注册失败"))
+		}
+	}
+	renderer.images[source] = item
+	return item
+}
+
+func (renderer *paperPDFRenderer) paperImageSize(item paperPDFImage, x float64) (float64, float64) {
+	pageWidth, pageHeight := renderer.pdf.GetPageSize()
+	_, top, right, bottom := renderer.pdf.GetMargins()
+	maxWidth := pageWidth - right - x
+	maxHeight := math.Min(105, pageHeight-top-bottom-10)
+	width := math.Max(28, float64(item.width)*0.20)
+	if width > maxWidth {
+		width = maxWidth
+	}
+	height := width * float64(item.height) / float64(item.width)
+	if height > maxHeight {
+		width *= maxHeight / height
+		height = maxHeight
+	}
+	return width, height
+}
+
+func (renderer *paperPDFRenderer) keepTextWithFollowingImage(prefix string, text string, source string, x float64, lineHeight float64) {
+	item := renderer.prepareImage(source)
+	if item.err != nil {
+		return
+	}
+	pageWidth, pageHeight := renderer.pdf.GetPageSize()
+	_, top, right, bottom := renderer.pdf.GetMargins()
+	contentWidth := pageWidth - right - x
+	cleanText := prefix + stripPaperText(text)
+	lineCount := 0
+	for _, line := range strings.Split(cleanText, "\n") {
+		lineCount += int(math.Max(1, math.Ceil(renderer.pdf.GetStringWidth(line)/contentWidth)))
+	}
+	_, imageHeight := renderer.paperImageSize(item, x)
+	requiredHeight := float64(lineCount)*lineHeight + imageHeight + 4
+	if requiredHeight < pageHeight-top-bottom && renderer.pdf.GetY()+requiredHeight > pageHeight-bottom {
+		renderer.pdf.AddPage()
+	}
+}
+
+func (renderer *paperPDFRenderer) writeImage(source string, x float64) error {
+	item := renderer.prepareImage(source)
+	if item.err != nil {
+		return item.err
+	}
+
+	pageWidth, pageHeight := renderer.pdf.GetPageSize()
+	_, _, right, bottom := renderer.pdf.GetMargins()
+	maxWidth := pageWidth - right - x
+	width, height := renderer.paperImageSize(item, x)
+	if renderer.pdf.GetY()+height+4 > pageHeight-bottom {
+		renderer.pdf.AddPage()
+	}
+
+	imageX := x + (maxWidth-width)/2
+	renderer.pdf.ImageOptions(
+		item.name,
+		imageX,
+		renderer.pdf.GetY()+1,
+		width,
+		height,
+		false,
+		gofpdf.ImageOptions{ImageType: "PNG", ReadDpi: true},
+		0,
+		"",
+	)
+	renderer.pdf.SetY(renderer.pdf.GetY() + height + 3)
+	return renderer.pdf.Error()
+}
+
+func loadPaperImage(source string) ([]byte, int, int, error) {
+	source = strings.TrimSpace(source)
+	var data []byte
+	var err error
+	if strings.HasPrefix(strings.ToLower(source), "data:image/") {
+		data, err = decodePaperDataImage(source)
+	} else {
+		data, err = downloadPaperImage(source)
+	}
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	return normalizePaperImage(data)
+}
+
+func decodePaperDataImage(source string) ([]byte, error) {
+	commaIndex := strings.IndexByte(source, ',')
+	if commaIndex <= 0 || !strings.Contains(strings.ToLower(source[:commaIndex]), ";base64") {
+		return nil, errors.New("PDF 图片 data URI 格式不正确")
+	}
+	data, err := base64.StdEncoding.DecodeString(source[commaIndex+1:])
+	if err != nil {
+		return nil, errors.New("PDF 图片 data URI 解码失败")
+	}
+	if len(data) > maxPaperImageSize {
+		return nil, errors.New("PDF 图片大小超过限制")
+	}
+	return data, nil
+}
+
+func downloadPaperImage(source string) ([]byte, error) {
+	parsed, err := url.Parse(source)
+	if err != nil {
+		return nil, errors.New("PDF 图片地址格式不正确")
+	}
+	if err := validatePaperImageURL(parsed); err != nil {
+		return nil, err
+	}
+
+	res, err := paperImageHTTPClient.Get(parsed.String())
+	if err != nil {
+		return nil, fmt.Errorf("下载 PDF 图片失败: %w", err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
+		return nil, fmt.Errorf("下载 PDF 图片失败: HTTP %d", res.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(res.Body, maxPaperImageSize+1))
+	if err != nil {
+		return nil, fmt.Errorf("读取 PDF 图片失败: %w", err)
+	}
+	if len(data) > maxPaperImageSize {
+		return nil, errors.New("PDF 图片大小超过限制")
+	}
+	return data, nil
+}
+
+func validatePaperImageURL(parsed *url.URL) error {
+	if parsed == nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" {
+		return errors.New("PDF 图片仅支持 HTTP 或 HTTPS 地址")
+	}
+	host := strings.TrimSuffix(strings.ToLower(parsed.Hostname()), ".")
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return errors.New("PDF 图片地址不允许访问本机")
+	}
+	ips, err := net.LookupIP(host)
+	if err != nil {
+		return fmt.Errorf("无法解析 PDF 图片地址: %w", err)
+	}
+	for _, ip := range ips {
+		if ip.IsLoopback() || ip.IsPrivate() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() {
+			return errors.New("PDF 图片地址不允许访问内网")
+		}
+	}
+	return nil
+}
+
+func normalizePaperImage(data []byte) ([]byte, int, int, error) {
+	config, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil || config.Width <= 0 || config.Height <= 0 {
+		return nil, 0, 0, errors.New("PDF 图片格式不受支持")
+	}
+	if int64(config.Width)*int64(config.Height) > maxPaperImagePixels {
+		return nil, 0, 0, errors.New("PDF 图片像素尺寸超过限制")
+	}
+	decoded, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, 0, 0, errors.New("PDF 图片解码失败")
+	}
+	var normalized bytes.Buffer
+	if err := png.Encode(&normalized, decoded); err != nil {
+		return nil, 0, 0, errors.New("PDF 图片转换失败")
+	}
+	return normalized.Bytes(), config.Width, config.Height, nil
+}
+
+func firstNonNil(values ...error) error {
+	for _, value := range values {
+		if value != nil {
+			return value
+		}
+	}
+	return nil
 }
 
 func resolvePDFFontPath() (string, error) {
@@ -2674,27 +2947,40 @@ func resolvePDFFontPath() (string, error) {
 		`C:\Windows\Fonts\msyh.ttf`,
 		`C:\Windows\Fonts\simsun.ttf`,
 		"/usr/share/fonts/truetype/noto/NotoSansSC-Regular.ttf",
-		"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-		"/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+		"/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
 	)
 
 	for _, candidate := range candidates {
-		if _, err := os.Stat(candidate); err == nil {
+		if isGofpdfTrueTypeFont(candidate) {
 			return candidate, nil
 		}
 	}
-	return "", errors.New("未找到中文 PDF 字体，请设置 BIGO_PDF_FONT 指向可用的中文 TTF 字体文件")
+	return "", errors.New("未找到兼容的中文 PDF 字体，请设置 BIGO_PDF_FONT 指向 TrueType TTF 字体文件（不支持 TTC）")
+}
+
+func isGofpdfTrueTypeFont(path string) bool {
+	file, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	header := make([]byte, 4)
+	if _, err := io.ReadFull(file, header); err != nil {
+		return false
+	}
+	return bytes.Equal(header, []byte{0x00, 0x01, 0x00, 0x00})
 }
 
 func stripPaperText(value string) string {
 	text := strings.TrimSpace(value)
-	text = regexp.MustCompile(`!\[[^\]]*]\(([^)]+)\)`).ReplaceAllString(text, "（图片：$1）")
-	text = regexp.MustCompile(`\[[^\]]+]\(([^)]+)\)`).ReplaceAllString(text, "$1")
-	text = regexp.MustCompile("(?s)```.*?```").ReplaceAllString(text, "（代码略）")
-	text = strings.ReplaceAll(text, "#", "")
-	text = strings.ReplaceAll(text, "*", "")
-	text = strings.ReplaceAll(text, "`", "")
-	text = strings.ReplaceAll(text, ">", "")
+	text = paperMarkdownImagePattern.ReplaceAllString(text, "（图片：$1）")
+	text = paperMarkdownLinkPattern.ReplaceAllString(text, "$1")
+	text = regexp.MustCompile("(?s)```[^\\n]*\\n?(.*?)```").ReplaceAllString(text, "$1")
+	text = regexp.MustCompile(`(?m)^\s{0,3}#{1,6}\s+`).ReplaceAllString(text, "")
+	text = regexp.MustCompile(`(?m)^\s{0,3}>\s?`).ReplaceAllString(text, "")
+	text = regexp.MustCompile(`\*\*([^*\n]+)\*\*`).ReplaceAllString(text, "$1")
+	text = regexp.MustCompile(`__([^_\n]+)__`).ReplaceAllString(text, "$1")
+	text = regexp.MustCompile("`([^`\\n]+)`").ReplaceAllString(text, "$1")
 	text = regexp.MustCompile(`[ \t]+`).ReplaceAllString(text, " ")
 	return strings.TrimSpace(text)
 }

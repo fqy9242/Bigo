@@ -1,10 +1,57 @@
 package service
 
 import (
+	"bytes"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"bigo-backend-go/internal/model/dto"
 )
+
+func TestBuildPaperPDFEmbedsMarkdownImages(t *testing.T) {
+	const onePixelPNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+
+	data, err := buildPaperPDF("图片试卷", "网络层", []dto.BankQuestionVO{{
+		ID:      1,
+		Type:    "single",
+		Title:   "请根据拓扑图回答。\n\n![网络拓扑图](" + onePixelPNG + ")",
+		Options: []string{"选项一", "选项二"},
+		Answer:  "A",
+	}}, false, false)
+	if err != nil {
+		t.Fatalf("expected PDF to build: %v", err)
+	}
+	if !bytes.Contains(data, []byte("/Subtype /Image")) {
+		t.Fatal("expected Markdown image to be embedded in exported PDF")
+	}
+}
+
+func TestStripPaperTextKeepsOperatorsAndLinkLabels(t *testing.T) {
+	input := "若 a > b 且 p * q，则保留 **重点** 和 [参考资料](https://example.com/doc)。\n\n![拓扑图](https://example.com/topology.png)"
+	expected := "若 a > b 且 p * q，则保留 重点 和 参考资料。\n\n（图片：拓扑图）"
+	if actual := stripPaperText(input); actual != expected {
+		t.Fatalf("expected %q, got %q", expected, actual)
+	}
+}
+
+func TestIsGofpdfTrueTypeFontRejectsCollections(t *testing.T) {
+	ttfPath := filepath.Join(t.TempDir(), "font.ttf")
+	if err := os.WriteFile(ttfPath, []byte{0x00, 0x01, 0x00, 0x00, 0x10}, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !isGofpdfTrueTypeFont(ttfPath) {
+		t.Fatal("expected a TrueType header to be accepted")
+	}
+
+	ttcPath := filepath.Join(t.TempDir(), "font.ttc")
+	if err := os.WriteFile(ttcPath, []byte("ttcf"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if isGofpdfTrueTypeFont(ttcPath) {
+		t.Fatal("expected a TrueType collection to be rejected")
+	}
+}
 
 func TestBuildPaperQuestionSectionsGroupsByTypeInExamOrder(t *testing.T) {
 	questions := []dto.BankQuestionVO{
