@@ -44,6 +44,7 @@ func (h *BankHandler) RegisterRoutes(r *gin.RouterGroup) {
 		bankGroup.GET("/:bankId/questions/:questionId/note", h.GetQuestionNote)
 		bankGroup.PUT("/:bankId/questions/:questionId/note", h.SaveQuestionNote)
 		bankGroup.POST("/:bankId/questions/:questionId/wrong-book", h.AddQuestionToWrongBook)
+		bankGroup.POST("/:bankId/wrong-book/export", h.ExportWrongBookPDF)
 		bankGroup.POST("/:bankId/questions/:questionId/ai-explain", h.GenerateQuestionAIExplanation)
 		bankGroup.POST("/:bankId/questions/ai-fill-answers", h.FillMissingAnswersWithAI)
 		bankGroup.PUT("/:bankId/questions/:questionId", h.UpdateQuestion)
@@ -415,6 +416,29 @@ func (h *BankHandler) ExportPaperPDF(c *gin.Context) {
 	c.Header("Content-Type", "application/pdf")
 	c.Header("Content-Disposition", `attachment; filename="`+filename+`"`)
 	c.Header("X-Bigo-Paper-Code", paperCode)
+	c.Data(200, "application/pdf", data)
+}
+
+func (h *BankHandler) ExportWrongBookPDF(c *gin.Context) {
+	userID := c.GetInt64("userID")
+	bankID, _ := strconv.ParseInt(c.Param("bankId"), 10, 64)
+
+	var req dto.ExportWrongBookPDFRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Error(c, 400, "参数错误")
+		return
+	}
+
+	data, filename, paperCode, questionCount, err := h.bankService.ExportWrongBookPDF(userID, bankID, req)
+	if err != nil {
+		response.Error(c, 500, err.Error())
+		return
+	}
+
+	c.Header("Content-Type", "application/pdf")
+	c.Header("Content-Disposition", `attachment; filename="`+filename+`"`)
+	c.Header("X-Bigo-Paper-Code", paperCode)
+	c.Header("X-Bigo-Question-Count", strconv.Itoa(questionCount))
 	c.Data(200, "application/pdf", data)
 }
 

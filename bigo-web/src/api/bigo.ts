@@ -313,6 +313,44 @@ export async function fetchExportPaperPdf(
   }
 }
 
+export async function fetchExportWrongBookPdf(
+  bankId: number,
+  payload: { includeAnswerSheet: boolean }
+): Promise<{ blob: Blob; paperCode: string; questionCount: number }> {
+  const userStore = useUserStore()
+  const accessToken = userStore.accessToken
+  const normalizedToken = accessToken?.startsWith('Bearer ')
+    ? accessToken
+    : accessToken
+      ? `Bearer ${accessToken}`
+      : ''
+  const response = await fetch(`${import.meta.env.VITE_API_URL}/banks/${bankId}/wrong-book/export`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(normalizedToken ? { Authorization: normalizedToken } : {}),
+      ...(userStore.info?.userId ? { 'X-USER-ID': String(userStore.info.userId) } : {})
+    },
+    body: JSON.stringify(payload)
+  })
+
+  const contentType = response.headers.get('content-type') || ''
+  if (contentType.includes('application/json')) {
+    const result = await response.json()
+    if (result?.code !== 200) {
+      throw new Error(result?.message || '导出错题本失败')
+    }
+  }
+  if (!response.ok) {
+    throw new Error('导出错题本失败')
+  }
+  return {
+    blob: await response.blob(),
+    paperCode: response.headers.get('x-bigo-paper-code') || '',
+    questionCount: Number(response.headers.get('x-bigo-question-count') || 0)
+  }
+}
+
 export function fetchExportedPapers(bankId: number) {
   return request.get<Api.Bigo.PaperExam[]>({
     url: `/banks/${bankId}/papers`

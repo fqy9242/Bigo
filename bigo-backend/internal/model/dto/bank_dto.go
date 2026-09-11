@@ -195,6 +195,10 @@ type ExportPaperPDFRequest struct {
 	QuestionScores       []PaperQuestionScoreRequest `json:"questionScores"`
 }
 
+type ExportWrongBookPDFRequest struct {
+	IncludeAnswerSheet bool `json:"includeAnswerSheet"`
+}
+
 type PaperQuestionScoreRequest struct {
 	QuestionID int64   `json:"questionId"`
 	Score      float64 `json:"score"`

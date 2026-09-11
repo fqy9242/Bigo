@@ -53,6 +53,7 @@ func TestPaperGradingRoutesRegistered(t *testing.T) {
 	wanted := map[string]bool{
 		http.MethodGet + " /api/v1/banks/:bankId/papers":                 false,
 		http.MethodPost + " /api/v1/banks/:bankId/papers/:paperId/grade": false,
+		http.MethodPost + " /api/v1/banks/:bankId/wrong-book/export":     false,
 	}
 	for _, route := range router.Routes() {
 		key := route.Method + " " + route.Path

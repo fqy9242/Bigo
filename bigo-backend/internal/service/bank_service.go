@@ -1027,6 +1027,50 @@ func (s *BankService) ExportPaperPDF(userID int64, bankID int64, req dto.ExportP
 	return data, filename + ".pdf", paperCode, nil
 }
 
+func (s *BankService) ExportWrongBookPDF(
+	userID int64,
+	bankID int64,
+	req dto.ExportWrongBookPDFRequest,
+) ([]byte, string, string, int, error) {
+	bank, err := s.ensureBankReadable(userID, bankID)
+	if err != nil {
+		return nil, "", "", 0, err
+	}
+
+	wrongProgressSubQuery := repository.DB.Model(&model.UserQuestionProgress{}).
+		Select("question_id").
+		Where("user_id = ? AND bank_id = ? AND completed = ? AND correct_flag = ?", userID, bankID, true, false)
+	bookmarkSubQuery := repository.DB.Model(&model.UserWrongQuestionBookmark{}).
+		Select("question_id").
+		Where("user_id = ? AND bank_id = ?", userID, bankID)
+
+	var questionIDs []int64
+	if err := repository.DB.Model(&model.QuestionItem{}).
+		Where("bank_id = ?", bankID).
+		Where("id IN (?) OR id IN (?)", wrongProgressSubQuery, bookmarkSubQuery).
+		Order("sort_no asc, id asc").
+		Pluck("id", &questionIDs).Error; err != nil {
+		return nil, "", "", 0, err
+	}
+	if len(questionIDs) == 0 {
+		return nil, "", "", 0, errors.New("当前题库还没有错题")
+	}
+
+	data, _, paperCode, err := s.ExportPaperPDF(userID, bankID, dto.ExportPaperPDFRequest{
+		QuestionIDs:        questionIDs,
+		IncludeAnswerSheet: req.IncludeAnswerSheet,
+	})
+	if err != nil {
+		return nil, "", "", 0, err
+	}
+
+	filename := sanitizeASCIIFilename(bank.Name + "-wrong-book")
+	if filename == "" {
+		filename = "wrong-book"
+	}
+	return data, filename + ".pdf", paperCode, len(questionIDs), nil
+}
+
 func (s *BankService) ParseQuestionsWithAI(
 	ctx context.Context,
 	userID int64,
