@@ -2503,7 +2503,8 @@ func buildPaperPDF(bankName string, chapterName string, questions []dto.BankQues
 	pdf := gofpdf.New("P", "mm", "A4", "")
 	pdf.SetMargins(16, 18, 16)
 	pdf.SetAutoPageBreak(true, 18)
-	pdf.AddUTF8Font("cn", "", fontPath)
+	pdf.SetFontLocation(filepath.Dir(fontPath))
+	pdf.AddUTF8Font("cn", "", filepath.Base(fontPath))
 	pdf.SetFont("cn", "", 12)
 	pdf.SetFooterFunc(func() {
 		pdf.SetY(-12)
