@@ -35,6 +35,13 @@ func TestStripPaperTextKeepsOperatorsAndLinkLabels(t *testing.T) {
 	}
 }
 
+func TestStripPaperTextRemovesInvisibleFormattingCharacters(t *testing.T) {
+	input := "P 1 \u200b, P 2\ufeff, P 3\u2060"
+	if actual := stripPaperText(input); actual != "P 1 , P 2, P 3" {
+		t.Fatalf("unexpected invisible-character cleanup: %q", actual)
+	}
+}
+
 func TestIsGofpdfTrueTypeFontRejectsCollections(t *testing.T) {
 	ttfPath := filepath.Join(t.TempDir(), "font.ttf")
 	if err := os.WriteFile(ttfPath, []byte{0x00, 0x01, 0x00, 0x00, 0x10}, 0o600); err != nil {

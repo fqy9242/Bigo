@@ -30,6 +30,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf16"
 
 	"bigo-backend-go/internal/model"
@@ -2974,6 +2975,12 @@ func isGofpdfTrueTypeFont(path string) bool {
 
 func stripPaperText(value string) string {
 	text := strings.TrimSpace(value)
+	text = strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return r
+	}, text)
 	text = paperMarkdownImagePattern.ReplaceAllString(text, "（图片：$1）")
 	text = paperMarkdownLinkPattern.ReplaceAllString(text, "$1")
 	text = regexp.MustCompile("(?s)```[^\\n]*\\n?(.*?)```").ReplaceAllString(text, "$1")
