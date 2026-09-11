@@ -344,8 +344,14 @@ func (s *AiService) generateMissingAnswerBatch(
 	if batch.HasImages && len(batch.Questions) == 1 {
 		parts = append(parts, markdownImageParts(batch.Questions[0].Title, aiAnswerMaxImagesPerQuestion)...)
 	}
+	answerLLM := s.chatLLM
+	answerModel := s.chatModel
+	if batch.HasImages {
+		answerLLM = s.multimodalLLM
+		answerModel = s.multimodalModel
+	}
 
-	response, err := s.multimodalLLM.GenerateContent(
+	response, err := answerLLM.GenerateContent(
 		ctx,
 		[]llms.MessageContent{
 			{
@@ -356,7 +362,7 @@ func (s *AiService) generateMissingAnswerBatch(
 			},
 			{Role: schema.ChatMessageTypeHuman, Parts: parts},
 		},
-		llms.WithModel(s.multimodalModel),
+		llms.WithModel(answerModel),
 		llms.WithTemperature(0),
 		llms.WithMaxTokens(aiAnswerMaxTokens),
 	)
@@ -1059,14 +1065,14 @@ func buildMissingAnswerPrompt(questions []aiAnswerQuestion) string {
 	builder.WriteString(`请分析下列题目并生成参考答案。
 
 只返回一个 JSON 对象，格式：
-{"answers":[{"questionId":123,"answer":"B","reason":"可空的简短依据"}]}
+{"answers":[{"questionId":123,"answer":"B","reason":""}]}
 
 规则：
 1. 必须为每个 questionId 返回一条答案，不得修改或省略 questionId。
 2. single/judge 只返回一个选项字母；multi 返回按字母排序并以英文逗号分隔的选项字母。
 3. blank 返回可直接用于判题的标准答案；open 按小问编号给出完整但简洁的参考答案。
 4. 题干可能是 Markdown；如请求附带图片，必须结合图片内容作答。
-5. 不输出解析正文、Markdown 代码块或 JSON 以外的内容。
+5. reason 必须为空字符串；不要输出解析正文、Markdown 代码块或 JSON 以外的内容。
 
 `)
 
