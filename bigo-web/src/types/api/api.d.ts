@@ -202,6 +202,52 @@ declare namespace Api {
       score: number
     }
 
+    interface PaperGradeSummary {
+      earnedScore: number
+      totalScore: number
+      percentage: number
+      gradedAt: string
+    }
+
+    interface PaperExam {
+      id: number
+      paperCode: string
+      title: string
+      questionCount: number
+      totalScore: number
+      hasConfiguredScores: boolean
+      createdAt: string
+      latestGrade?: PaperGradeSummary
+    }
+
+    interface PaperGradeQuestion {
+      questionId: number
+      index: number
+      type: QuestionType
+      title: string
+      recognizedAnswer: string
+      correctAnswer: string
+      awardedScore: number
+      maxScore: number
+      correct: boolean
+      confidence: number
+      feedback: string
+    }
+
+    interface PaperGradeResult {
+      gradeId: number
+      paperId: number
+      paperCode: string
+      scoringMode: 'configured' | 'percentage'
+      hasConfiguredScores: boolean
+      earnedScore: number
+      totalScore: number
+      percentage: number
+      summary: string
+      items: PaperGradeQuestion[]
+      gradedAt: string
+    }
+
     interface QuestionAIExplanation {
       questionId: number
       content: string

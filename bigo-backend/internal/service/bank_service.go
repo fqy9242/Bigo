@@ -366,6 +366,12 @@ func (s *BankService) DeleteCategory(userID int64, categoryID int64) error {
 			return err
 		}
 		if len(bankIDs) > 0 {
+			if err := tx.Unscoped().Where("bank_id IN ?", bankIDs).Delete(&model.PaperGrade{}).Error; err != nil {
+				return err
+			}
+			if err := tx.Unscoped().Where("bank_id IN ?", bankIDs).Delete(&model.PaperExam{}).Error; err != nil {
+				return err
+			}
 			if err := tx.Unscoped().Where("bank_id IN ?", bankIDs).Delete(&model.UserQuestionProgress{}).Error; err != nil {
 				return err
 			}
@@ -984,6 +990,7 @@ func (s *BankService) ExportPaperPDF(userID int64, bankID int64, req dto.ExportP
 	if len(questions) == 0 {
 		return nil, "", "", errors.New("没有可导出的题目")
 	}
+	questions = paperQuestionsInRenderOrder(questions)
 
 	scores, totalScore, hasConfiguredScores, err := resolvePaperQuestionScores(questions, req.TypeScores, req.QuestionScores)
 	if err != nil {
@@ -1009,7 +1016,7 @@ func (s *BankService) ExportPaperPDF(userID int64, bankID int64, req dto.ExportP
 	for _, question := range questions {
 		exportedQuestionIDs = append(exportedQuestionIDs, question.ID)
 	}
-	if err := persistPaperExam(userID, bankID, bank.Name, paperCode, exportedQuestionIDs, scores, totalScore, hasConfiguredScores); err != nil {
+	if err := persistPaperExam(userID, bankID, bank.Name, paperCode, exportedQuestionIDs, questions, scores, totalScore, hasConfiguredScores); err != nil {
 		return nil, "", "", err
 	}
 
@@ -1644,6 +1651,12 @@ func (s *BankService) DeleteBank(userID int64, bankID int64) error {
 		if err := tx.Where("id = ? AND owner_user_id = ?", bankID, userID).
 			First(&model.QuestionBank{}).Error; err != nil {
 			return errors.New("题库不存在或无权限")
+		}
+		if err := tx.Unscoped().Where("bank_id = ?", bankID).Delete(&model.PaperGrade{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Unscoped().Where("bank_id = ?", bankID).Delete(&model.PaperExam{}).Error; err != nil {
+			return err
 		}
 		if err := tx.Unscoped().Where("bank_id = ?", bankID).Delete(&model.UserQuestionProgress{}).Error; err != nil {
 			return err

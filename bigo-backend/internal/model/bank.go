@@ -144,6 +144,7 @@ type PaperExam struct {
 	BankID              int64   `gorm:"column:bank_id;not null;index" json:"bankId"`
 	Title               string  `gorm:"column:title;type:varchar(128);not null" json:"title"`
 	QuestionIDsJSON     string  `gorm:"column:question_ids_json;type:longtext;not null" json:"-"`
+	QuestionsJSON       string  `gorm:"column:questions_json;type:longtext;not null" json:"-"`
 	QuestionScoresJSON  string  `gorm:"column:question_scores_json;type:longtext;not null" json:"-"`
 	TotalScore          float64 `gorm:"column:total_score;type:decimal(10,2);not null;default:0" json:"totalScore"`
 	HasConfiguredScores bool    `gorm:"column:has_configured_scores;not null;default:false" json:"hasConfiguredScores"`
@@ -151,4 +152,22 @@ type PaperExam struct {
 
 func (PaperExam) TableName() string {
 	return "paper_exam"
+}
+
+// PaperGrade stores normalized AI grading results without retaining uploaded answer images.
+type PaperGrade struct {
+	BaseEntity
+	ID          int64   `gorm:"primaryKey;autoIncrement" json:"id"`
+	PaperID     int64   `gorm:"column:paper_id;not null;index" json:"paperId"`
+	UserID      int64   `gorm:"column:user_id;not null;index" json:"userId"`
+	BankID      int64   `gorm:"column:bank_id;not null;index" json:"bankId"`
+	EarnedScore float64 `gorm:"column:earned_score;type:decimal(10,2);not null;default:0" json:"earnedScore"`
+	TotalScore  float64 `gorm:"column:total_score;type:decimal(10,2);not null;default:0" json:"totalScore"`
+	Percentage  float64 `gorm:"column:percentage;type:decimal(6,2);not null;default:0" json:"percentage"`
+	Summary     string  `gorm:"column:summary;type:longtext" json:"summary"`
+	ResultJSON  string  `gorm:"column:result_json;type:longtext;not null" json:"-"`
+}
+
+func (PaperGrade) TableName() string {
+	return "paper_grade"
 }

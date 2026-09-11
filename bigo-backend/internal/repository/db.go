@@ -74,6 +74,7 @@ func autoMigrate() {
 		&model.UserWrongQuestionBookmark{},
 		&model.QuestionNote{},
 		&model.PaperExam{},
+		&model.PaperGrade{},
 		&model.UserBadge{},
 		&model.UserStudyDaily{},
 	)

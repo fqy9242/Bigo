@@ -1,13 +1,18 @@
 package service
 
 import (
+	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
+	"mime/multipart"
 	"strings"
+	"time"
 
 	"bigo-backend-go/internal/model"
 	"bigo-backend-go/internal/model/dto"
@@ -123,11 +128,16 @@ func persistPaperExam(
 	title string,
 	paperCode string,
 	questionIDs []int64,
+	questions []dto.BankQuestionVO,
 	scores map[int64]float64,
 	totalScore float64,
 	hasConfiguredScores bool,
 ) error {
 	questionIDsJSON, err := json.Marshal(questionIDs)
+	if err != nil {
+		return err
+	}
+	questionsJSON, err := json.Marshal(questions)
 	if err != nil {
 		return err
 	}
@@ -142,9 +152,363 @@ func persistPaperExam(
 		BankID:              bankID,
 		Title:               title,
 		QuestionIDsJSON:     string(questionIDsJSON),
+		QuestionsJSON:       string(questionsJSON),
 		QuestionScoresJSON:  string(scoresJSON),
 		TotalScore:          totalScore,
 		HasConfiguredScores: hasConfiguredScores,
 	}
 	return repository.DB.Create(&paper).Error
+}
+
+func (s *BankService) ListExportedPapers(userID int64, bankID int64) ([]dto.PaperExamVO, error) {
+	if _, err := s.ensureBankReadable(userID, bankID); err != nil {
+		return nil, err
+	}
+
+	var papers []model.PaperExam
+	if err := repository.DB.
+		Where("user_id = ? AND bank_id = ?", userID, bankID).
+		Order("created_at desc").
+		Limit(50).
+		Find(&papers).Error; err != nil {
+		return nil, err
+	}
+
+	paperIDs := make([]int64, 0, len(papers))
+	for _, paper := range papers {
+		paperIDs = append(paperIDs, paper.ID)
+	}
+	latestGrades := make(map[int64]model.PaperGrade, len(paperIDs))
+	if len(paperIDs) > 0 {
+		var grades []model.PaperGrade
+		if err := repository.DB.
+			Where("user_id = ? AND paper_id IN ?", userID, paperIDs).
+			Order("created_at desc").
+			Find(&grades).Error; err != nil {
+			return nil, err
+		}
+		for _, grade := range grades {
+			if _, ok := latestGrades[grade.PaperID]; !ok {
+				latestGrades[grade.PaperID] = grade
+			}
+		}
+	}
+
+	result := make([]dto.PaperExamVO, 0, len(papers))
+	for _, paper := range papers {
+		questionIDs := make([]int64, 0)
+		_ = json.Unmarshal([]byte(paper.QuestionIDsJSON), &questionIDs)
+		item := dto.PaperExamVO{
+			ID:                  paper.ID,
+			PaperCode:           paper.PaperCode,
+			Title:               paper.Title,
+			QuestionCount:       len(questionIDs),
+			TotalScore:          roundPaperScore(paper.TotalScore),
+			HasConfiguredScores: paper.HasConfiguredScores,
+			CreatedAt:           paper.CreatedAt.Format("2006-01-02 15:04:05"),
+		}
+		if grade, ok := latestGrades[paper.ID]; ok {
+			item.LatestGrade = &dto.PaperGradeSummaryVO{
+				EarnedScore: roundPaperScore(grade.EarnedScore),
+				TotalScore:  roundPaperScore(grade.TotalScore),
+				Percentage:  roundPaperScore(grade.Percentage),
+				GradedAt:    grade.CreatedAt.Format("2006-01-02 15:04:05"),
+			}
+		}
+		result = append(result, item)
+	}
+	return result, nil
+}
+
+func (s *BankService) GradePaperImages(
+	ctx context.Context,
+	userID int64,
+	bankID int64,
+	paperID int64,
+	confirmExternalAI bool,
+	imageHeaders []*multipart.FileHeader,
+) (*dto.PaperGradeResultVO, error) {
+	if !confirmExternalAI {
+		return nil, errors.New("请先确认允许将答卷图片发送到当前配置的外部 AI 服务")
+	}
+	if _, err := s.ensureBankReadable(userID, bankID); err != nil {
+		return nil, err
+	}
+
+	var paper model.PaperExam
+	if err := repository.DB.
+		Where("id = ? AND user_id = ? AND bank_id = ?", paperID, userID, bankID).
+		First(&paper).Error; err != nil {
+		return nil, errors.New("试卷不存在或无权限")
+	}
+
+	imageParts, err := readPaperAnswerImages(imageHeaders)
+	if err != nil {
+		return nil, err
+	}
+
+	questions, scores, totalScore, hasConfiguredScores, err := decodePaperExam(paper)
+	if err != nil {
+		return nil, err
+	}
+	if len(questions) == 0 {
+		return nil, errors.New("试卷中没有可阅卷题目")
+	}
+	if !hasConfiguredScores || totalScore <= 0 {
+		scores = buildPercentagePaperScores(questions)
+		totalScore = 100
+		hasConfiguredScores = false
+	}
+
+	aiQuestions := make([]aiPaperQuestion, 0, len(questions))
+	for index, question := range questions {
+		aiQuestions = append(aiQuestions, aiPaperQuestion{
+			ID:              question.ID,
+			Index:           index + 1,
+			Type:            normalizeQuestionType(question.Type),
+			Title:           question.Title,
+			Options:         cleanOptionList(question.Options),
+			ReferenceAnswer: question.Answer,
+			Analysis:        question.Analysis,
+			SubQuestions:    question.SubQuestions,
+			MaxScore:        scores[question.ID],
+		})
+	}
+
+	payload, err := DefaultAiService.GradePaperImages(ctx, aiQuestions, imageParts)
+	if err != nil {
+		return nil, err
+	}
+	items, earnedScore := normalizePaperGradeItems(aiQuestions, payload.Items)
+	percentage := 0.0
+	if totalScore > 0 {
+		percentage = roundPaperScore(earnedScore / totalScore * 100)
+	}
+	summary := truncateRunes(payload.Summary, 1000)
+	if summary == "" {
+		summary = buildPaperGradeSummary(items, percentage)
+	}
+
+	result := &dto.PaperGradeResultVO{
+		PaperID:             paper.ID,
+		PaperCode:           paper.PaperCode,
+		ScoringMode:         "configured",
+		HasConfiguredScores: hasConfiguredScores,
+		EarnedScore:         earnedScore,
+		TotalScore:          roundPaperScore(totalScore),
+		Percentage:          percentage,
+		Summary:             summary,
+		Items:               items,
+		GradedAt:            time.Now().Format("2006-01-02 15:04:05"),
+	}
+	if !hasConfiguredScores {
+		result.ScoringMode = "percentage"
+	}
+	resultJSON, err := json.Marshal(result)
+	if err != nil {
+		return nil, err
+	}
+	grade := model.PaperGrade{
+		PaperID:     paper.ID,
+		UserID:      userID,
+		BankID:      bankID,
+		EarnedScore: result.EarnedScore,
+		TotalScore:  result.TotalScore,
+		Percentage:  result.Percentage,
+		Summary:     result.Summary,
+		ResultJSON:  string(resultJSON),
+	}
+	if err := repository.DB.Create(&grade).Error; err != nil {
+		return nil, err
+	}
+	result.GradeID = grade.ID
+	result.GradedAt = grade.CreatedAt.Format("2006-01-02 15:04:05")
+	return result, nil
+}
+
+func readPaperAnswerImages(headers []*multipart.FileHeader) ([]aiImportFilePart, error) {
+	if len(headers) == 0 {
+		return nil, errors.New("请至少上传一张答卷图片")
+	}
+	if len(headers) > 8 {
+		return nil, errors.New("一次最多上传 8 张答卷图片")
+	}
+
+	parts := make([]aiImportFilePart, 0, len(headers))
+	for _, header := range headers {
+		file, err := header.Open()
+		if err != nil {
+			return nil, err
+		}
+		data, readErr := io.ReadAll(io.LimitReader(file, maxAIImportFileSize+1))
+		closeErr := file.Close()
+		if readErr != nil {
+			return nil, readErr
+		}
+		if closeErr != nil {
+			return nil, closeErr
+		}
+		if int64(len(data)) > maxAIImportFileSize {
+			return nil, fmt.Errorf("%s 超过 8MB", header.Filename)
+		}
+		contentType := resolveContentType(header, data)
+		if !strings.HasPrefix(contentType, "image/") {
+			return nil, fmt.Errorf("%s 不是支持的图片文件", header.Filename)
+		}
+		parts = append(parts, aiImportFilePart{
+			Name:    header.Filename,
+			Kind:    "paper-answer",
+			MIME:    contentType,
+			DataURL: fmt.Sprintf("data:%s;base64,%s", contentType, base64.StdEncoding.EncodeToString(data)),
+		})
+	}
+	return parts, nil
+}
+
+func decodePaperExam(paper model.PaperExam) ([]dto.BankQuestionVO, map[int64]float64, float64, bool, error) {
+	var questions []dto.BankQuestionVO
+	if err := json.Unmarshal([]byte(paper.QuestionsJSON), &questions); err != nil {
+		return nil, nil, 0, false, errors.New("试卷题目快照损坏，无法阅卷")
+	}
+	scores := make(map[int64]float64)
+	if strings.TrimSpace(paper.QuestionScoresJSON) != "" {
+		if err := json.Unmarshal([]byte(paper.QuestionScoresJSON), &scores); err != nil {
+			return nil, nil, 0, false, errors.New("试卷分值配置损坏，无法阅卷")
+		}
+	}
+	return questions, scores, roundPaperScore(paper.TotalScore), paper.HasConfiguredScores, nil
+}
+
+func buildPercentagePaperScores(questions []dto.BankQuestionVO) map[int64]float64 {
+	result := make(map[int64]float64, len(questions))
+	if len(questions) == 0 {
+		return result
+	}
+	base := math.Floor((100/float64(len(questions)))*100) / 100
+	assigned := 0.0
+	for index, question := range questions {
+		score := base
+		if index == len(questions)-1 {
+			score = roundPaperScore(100 - assigned)
+		}
+		result[question.ID] = score
+		assigned += score
+	}
+	return result
+}
+
+func paperQuestionsInRenderOrder(questions []dto.BankQuestionVO) []dto.BankQuestionVO {
+	sections := buildPaperQuestionSections(questions)
+	result := make([]dto.BankQuestionVO, 0, len(questions))
+	for _, section := range sections {
+		result = append(result, section.Questions...)
+	}
+	return result
+}
+
+func normalizePaperGradeItems(aiQuestions []aiPaperQuestion, aiItems []aiPaperGradeItem) ([]dto.PaperGradeQuestionVO, float64) {
+	byQuestionID := make(map[int64]aiPaperGradeItem, len(aiItems))
+	for _, item := range aiItems {
+		if _, exists := byQuestionID[item.QuestionID]; !exists {
+			byQuestionID[item.QuestionID] = item
+		}
+	}
+
+	result := make([]dto.PaperGradeQuestionVO, 0, len(aiQuestions))
+	total := 0.0
+	for _, question := range aiQuestions {
+		aiItem, recognized := byQuestionID[question.ID]
+		awarded := clampPaperScore(aiItem.Score, question.MaxScore)
+		correct := aiItem.Correct
+		feedback := truncateRunes(aiItem.Feedback, 500)
+		if !recognized || strings.TrimSpace(aiItem.RecognizedAnswer) == "" {
+			awarded = 0
+			correct = false
+			if feedback == "" {
+				feedback = "AI 未能识别该题作答，请人工核对。"
+			}
+		}
+		if isObjectivePaperQuestion(question.Type) {
+			correct = objectivePaperAnswerMatches(aiItem.RecognizedAnswer, question.ReferenceAnswer)
+			if correct {
+				awarded = question.MaxScore
+			} else {
+				awarded = 0
+			}
+		}
+		if question.MaxScore <= 0 {
+			awarded = 0
+		}
+		if feedback == "" {
+			feedback = "AI 已完成识别和判分。"
+		}
+		confidence := aiItem.Confidence
+		if confidence < 0 {
+			confidence = 0
+		}
+		if confidence > 100 {
+			confidence = 100
+		}
+		item := dto.PaperGradeQuestionVO{
+			QuestionID:       question.ID,
+			Index:            question.Index,
+			Type:             question.Type,
+			Title:            truncateRunes(stripPaperText(question.Title), 120),
+			RecognizedAnswer: truncateRunes(aiItem.RecognizedAnswer, 2000),
+			CorrectAnswer:    truncateRunes(stripPaperText(question.ReferenceAnswer), 1000),
+			AwardedScore:     awarded,
+			MaxScore:         roundPaperScore(question.MaxScore),
+			Correct:          correct,
+			Confidence:       confidence,
+			Feedback:         feedback,
+		}
+		result = append(result, item)
+		total += awarded
+	}
+	return result, roundPaperScore(total)
+}
+
+func clampPaperScore(score float64, maxScore float64) float64 {
+	if math.IsNaN(score) || math.IsInf(score, 0) || score < 0 {
+		return 0
+	}
+	if score > maxScore {
+		score = maxScore
+	}
+	return roundPaperScore(score)
+}
+
+func isObjectivePaperQuestion(questionType string) bool {
+	questionType = normalizeQuestionType(questionType)
+	return questionType == "single" || questionType == "multi" || questionType == "judge"
+}
+
+func objectivePaperAnswerMatches(recognized string, reference string) bool {
+	return normalizeChoiceAnswer(recognized) != "" && normalizeChoiceAnswer(recognized) == normalizeChoiceAnswer(reference)
+}
+
+func buildPaperGradeSummary(items []dto.PaperGradeQuestionVO, percentage float64) string {
+	correct := 0
+	needsReview := 0
+	for _, item := range items {
+		if item.Correct {
+			correct++
+		}
+		if item.Confidence < 60 {
+			needsReview++
+		}
+	}
+	summary := fmt.Sprintf("本次得分率 %s%%，答对或基本答对 %d/%d 题。", formatPaperScore(percentage), correct, len(items))
+	if needsReview > 0 {
+		summary += fmt.Sprintf("其中 %d 题识别置信度较低，建议人工核对。", needsReview)
+	}
+	return summary
+}
+
+func truncateRunes(value string, max int) string {
+	runes := []rune(strings.TrimSpace(value))
+	if len(runes) <= max {
+		return string(runes)
+	}
+	return string(runes[:max]) + "..."
 }

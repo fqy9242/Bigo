@@ -3,6 +3,7 @@ package handler
 import (
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -48,6 +49,8 @@ func (h *BankHandler) RegisterRoutes(r *gin.RouterGroup) {
 		bankGroup.PUT("/:bankId/questions/:questionId", h.UpdateQuestion)
 		bankGroup.DELETE("/:bankId/questions/:questionId", h.DeleteQuestion)
 		bankGroup.POST("/:bankId/questions/export-paper", h.ExportPaperPDF)
+		bankGroup.GET("/:bankId/papers", h.ListExportedPapers)
+		bankGroup.POST("/:bankId/papers/:paperId/grade", h.GradePaperImages)
 		bankGroup.POST("/:bankId/questions/import", h.ImportQuestions)
 		bankGroup.POST("/:bankId/questions/ai-parse", h.ParseQuestionsWithAI)
 		bankGroup.GET("/:bankId/questions/ai-parse", h.ParseQuestionsWithAIRequiresPost)
@@ -413,6 +416,61 @@ func (h *BankHandler) ExportPaperPDF(c *gin.Context) {
 	c.Header("Content-Disposition", `attachment; filename="`+filename+`"`)
 	c.Header("X-Bigo-Paper-Code", paperCode)
 	c.Data(200, "application/pdf", data)
+}
+
+func (h *BankHandler) ListExportedPapers(c *gin.Context) {
+	userID := c.GetInt64("userID")
+	bankID, _ := strconv.ParseInt(c.Param("bankId"), 10, 64)
+
+	res, err := h.bankService.ListExportedPapers(userID, bankID)
+	if err != nil {
+		response.Error(c, 500, err.Error())
+		return
+	}
+	response.Success(c, res)
+}
+
+func (h *BankHandler) GradePaperImages(c *gin.Context) {
+	userID := c.GetInt64("userID")
+	bankID, _ := strconv.ParseInt(c.Param("bankId"), 10, 64)
+	paperID, _ := strconv.ParseInt(c.Param("paperId"), 10, 64)
+	if bankID <= 0 || paperID <= 0 {
+		response.Error(c, 400, "参数错误")
+		return
+	}
+
+	form, err := c.MultipartForm()
+	if err != nil {
+		response.Error(c, 400, "上传答卷图片失败")
+		return
+	}
+	confirmExternalAI := strings.EqualFold(strings.TrimSpace(c.PostForm("confirmExternalAI")), "true")
+	if !confirmExternalAI {
+		response.Error(c, 400, "请先确认允许将答卷图片发送到当前配置的外部 AI 服务")
+		return
+	}
+	if len(form.File["answerImages"]) == 0 {
+		response.Error(c, 400, "请至少上传一张答卷图片")
+		return
+	}
+	if len(form.File["answerImages"]) > 8 {
+		response.Error(c, 400, "一次最多上传 8 张答卷图片")
+		return
+	}
+
+	res, err := h.bankService.GradePaperImages(
+		c.Request.Context(),
+		userID,
+		bankID,
+		paperID,
+		confirmExternalAI,
+		form.File["answerImages"],
+	)
+	if err != nil {
+		response.Error(c, 500, err.Error())
+		return
+	}
+	response.Success(c, res)
 }
 
 func (h *BankHandler) ImportQuestions(c *gin.Context) {

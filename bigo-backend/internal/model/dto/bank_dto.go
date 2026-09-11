@@ -200,6 +200,52 @@ type PaperQuestionScoreRequest struct {
 	Score      float64 `json:"score"`
 }
 
+type PaperGradeSummaryVO struct {
+	EarnedScore float64 `json:"earnedScore"`
+	TotalScore  float64 `json:"totalScore"`
+	Percentage  float64 `json:"percentage"`
+	GradedAt    string  `json:"gradedAt"`
+}
+
+type PaperExamVO struct {
+	ID                  int64                `json:"id"`
+	PaperCode           string               `json:"paperCode"`
+	Title               string               `json:"title"`
+	QuestionCount       int                  `json:"questionCount"`
+	TotalScore          float64              `json:"totalScore"`
+	HasConfiguredScores bool                 `json:"hasConfiguredScores"`
+	CreatedAt           string               `json:"createdAt"`
+	LatestGrade         *PaperGradeSummaryVO `json:"latestGrade,omitempty"`
+}
+
+type PaperGradeQuestionVO struct {
+	QuestionID       int64   `json:"questionId"`
+	Index            int     `json:"index"`
+	Type             string  `json:"type"`
+	Title            string  `json:"title"`
+	RecognizedAnswer string  `json:"recognizedAnswer"`
+	CorrectAnswer    string  `json:"correctAnswer"`
+	AwardedScore     float64 `json:"awardedScore"`
+	MaxScore         float64 `json:"maxScore"`
+	Correct          bool    `json:"correct"`
+	Confidence       int     `json:"confidence"`
+	Feedback         string  `json:"feedback"`
+}
+
+type PaperGradeResultVO struct {
+	GradeID             int64                  `json:"gradeId"`
+	PaperID             int64                  `json:"paperId"`
+	PaperCode           string                 `json:"paperCode"`
+	ScoringMode         string                 `json:"scoringMode"`
+	HasConfiguredScores bool                   `json:"hasConfiguredScores"`
+	EarnedScore         float64                `json:"earnedScore"`
+	TotalScore          float64                `json:"totalScore"`
+	Percentage          float64                `json:"percentage"`
+	Summary             string                 `json:"summary"`
+	Items               []PaperGradeQuestionVO `json:"items"`
+	GradedAt            string                 `json:"gradedAt"`
+}
+
 type QuestionAIExplanationVO struct {
 	QuestionID int64  `json:"questionId"`
 	Content    string `json:"content"`

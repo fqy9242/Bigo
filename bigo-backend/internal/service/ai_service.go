@@ -37,6 +37,9 @@ const (
 	aiAnswerTextQuestionsPerBatch = 8
 	aiAnswerMaxImagesPerQuestion  = 8
 	aiAnswerMaxTokens             = 6000
+	aiPaperGradeQuestionsPerBatch = 25
+	aiPaperGradeMaxTokens         = 7000
+	aiPaperGradeQuestionImages    = 12
 )
 
 type aiImportFilePart struct {
@@ -68,6 +71,32 @@ type aiOpenQuestionGradePayload struct {
 	Score    int    `json:"score"`
 	Correct  bool   `json:"correct"`
 	Feedback string `json:"feedback"`
+}
+
+type aiPaperQuestion struct {
+	ID              int64
+	Index           int
+	Type            string
+	Title           string
+	Options         []string
+	ReferenceAnswer string
+	Analysis        string
+	SubQuestions    []dto.OpenSubQuestionVO
+	MaxScore        float64
+}
+
+type aiPaperGradeItem struct {
+	QuestionID       int64   `json:"questionId"`
+	RecognizedAnswer string  `json:"recognizedAnswer"`
+	Score            float64 `json:"score"`
+	Correct          bool    `json:"correct"`
+	Confidence       int     `json:"confidence"`
+	Feedback         string  `json:"feedback"`
+}
+
+type aiPaperGradePayload struct {
+	Summary string             `json:"summary"`
+	Items   []aiPaperGradeItem `json:"items"`
 }
 
 type aiAnswerQuestion struct {
@@ -387,6 +416,93 @@ func (s *AiService) GradeOpenQuestion(
 		score = 100
 	}
 	return score, payload.Correct || score >= 60, strings.TrimSpace(payload.Feedback), nil
+}
+
+func (s *AiService) GradePaperImages(
+	ctx context.Context,
+	questions []aiPaperQuestion,
+	answerImages []aiImportFilePart,
+) (aiPaperGradePayload, error) {
+	if s == nil || s.multimodalLLM == nil {
+		return aiPaperGradePayload{}, errors.New("AI 服务未初始化")
+	}
+	if len(questions) == 0 {
+		return aiPaperGradePayload{}, errors.New("试卷中没有可阅卷题目")
+	}
+	if len(answerImages) == 0 {
+		return aiPaperGradePayload{}, errors.New("请至少上传一张答卷图片")
+	}
+
+	combined := aiPaperGradePayload{Items: make([]aiPaperGradeItem, 0, len(questions))}
+	summaries := make([]string, 0)
+	for start := 0; start < len(questions); start += aiPaperGradeQuestionsPerBatch {
+		end := minInt(start+aiPaperGradeQuestionsPerBatch, len(questions))
+		payload, err := s.gradePaperImageBatch(ctx, questions[start:end], answerImages)
+		if err != nil {
+			return aiPaperGradePayload{}, fmt.Errorf("第 %d-%d 题 AI 阅卷失败: %w", start+1, end, err)
+		}
+		combined.Items = append(combined.Items, payload.Items...)
+		if summary := strings.TrimSpace(payload.Summary); summary != "" {
+			summaries = append(summaries, summary)
+		}
+	}
+	combined.Summary = strings.Join(summaries, "；")
+	return combined, nil
+}
+
+func (s *AiService) gradePaperImageBatch(
+	ctx context.Context,
+	questions []aiPaperQuestion,
+	answerImages []aiImportFilePart,
+) (aiPaperGradePayload, error) {
+	parts := []llms.ContentPart{llms.TextPart(buildPaperGradePrompt(questions))}
+	parts = append(parts, buildImportContentParts("学生答卷图片（按上传顺序排列）", answerImages)...)
+	questionImageCount := 0
+	for _, question := range questions {
+		if questionImageCount >= aiPaperGradeQuestionImages {
+			break
+		}
+		questionImageMarkdown := question.Title + "\n" + question.ReferenceAnswer + "\n" + question.Analysis
+		for _, subQuestion := range question.SubQuestions {
+			questionImageMarkdown += "\n" + subQuestion.Title + "\n" + subQuestion.Answer + "\n" + subQuestion.Analysis
+		}
+		questionImages := markdownImageParts(
+			questionImageMarkdown,
+			minInt(4, aiPaperGradeQuestionImages-questionImageCount),
+		)
+		if len(questionImages) == 0 {
+			continue
+		}
+		parts = append(parts, llms.TextPart(fmt.Sprintf("\n[第 %d 题题目或参考答案图片]\n", question.Index)))
+		parts = append(parts, questionImages...)
+		questionImageCount += len(questionImages)
+	}
+
+	response, err := s.multimodalLLM.GenerateContent(
+		ctx,
+		[]llms.MessageContent{
+			{
+				Role: schema.ChatMessageTypeSystem,
+				Parts: []llms.ContentPart{
+					llms.TextPart("你是严格、公允的中文试卷阅卷员，负责识别手写答卷并按给定标准判分。只返回合法 JSON，不输出 Markdown。"),
+				},
+			},
+			{
+				Role:  schema.ChatMessageTypeHuman,
+				Parts: parts,
+			},
+		},
+		llms.WithModel(s.multimodalModel),
+		llms.WithTemperature(0),
+		llms.WithMaxTokens(aiPaperGradeMaxTokens),
+	)
+	if err != nil {
+		return aiPaperGradePayload{}, err
+	}
+	if len(response.Choices) == 0 {
+		return aiPaperGradePayload{}, errors.New("AI 未返回阅卷结果")
+	}
+	return parsePaperGradePayload(response.Choices[0].Content)
 }
 
 func (s *AiService) ParseQuestionImport(
@@ -783,6 +899,60 @@ func buildOpenQuestionGradePrompt(
 `, questionMarkdown, referenceAnswer, analysis, userAnswer))
 }
 
+func buildPaperGradePrompt(questions []aiPaperQuestion) string {
+	var builder strings.Builder
+	builder.WriteString(`请识别学生答卷图片中的作答，并按下方试卷题目逐题判分。
+
+只返回一个 JSON 对象，格式如下：
+{
+  "summary": "给学生的中文总体评价，控制在 160 字内",
+  "items": [
+    {
+      "questionId": 123,
+      "recognizedAnswer": "从答卷中识别出的答案；未作答或无法识别时为空字符串",
+      "score": 0,
+      "correct": false,
+      "confidence": 0,
+      "feedback": "本题简短得失分说明"
+    }
+  ]
+}
+
+规则：
+1. 必须为下列每个 questionId 返回且只返回一条结果，不得改写、编造或省略 questionId。
+2. 先依据答卷上的题号匹配作答；图片按上传顺序排列。不要把印刷题干误认为学生答案。
+3. single、multi、judge 按参考答案严格判定；open、blank 可按语义和关键步骤给部分分。
+4. score 必须在 0 到该题 maxScore 之间；maxScore=0 的题不计分，score 必须为 0，但仍需识别答案。
+5. 参考答案只是开放题的评分参考，不要求逐字一致；不得引入题目以外的评分标准。
+6. confidence 是答卷识别置信度整数 0-100；看不清时不要猜，recognizedAnswer 留空并在 feedback 提醒人工核对。
+7. feedback 使用中文，控制在 100 字内；不要输出 JSON 之外的内容。
+
+`)
+
+	for _, question := range questions {
+		builder.WriteString(fmt.Sprintf("[questionId=%d, 试卷题号=%d]\n", question.ID, question.Index))
+		builder.WriteString("题型：" + normalizeQuestionType(question.Type) + "\n")
+		builder.WriteString("满分：" + formatPaperScore(question.MaxScore) + "\n")
+		builder.WriteString("题干：" + truncateRunes(stripPaperText(question.Title), 3000) + "\n")
+		for index, option := range question.Options {
+			builder.WriteString(fmt.Sprintf("%s. %s\n", string(rune('A'+index)), strings.TrimSpace(stripPaperText(option))))
+		}
+		builder.WriteString("参考答案：" + truncateRunes(stripPaperText(question.ReferenceAnswer), 2000) + "\n")
+		if analysis := strings.TrimSpace(stripPaperText(question.Analysis)); analysis != "" {
+			builder.WriteString("解析：" + truncateRunes(analysis, 2000) + "\n")
+		}
+		for index, subQuestion := range question.SubQuestions {
+			builder.WriteString(fmt.Sprintf("小问 %d：%s\n", index+1, truncateRunes(stripPaperText(subQuestion.Title), 1500)))
+			builder.WriteString(fmt.Sprintf("小问 %d 参考答案：%s\n", index+1, truncateRunes(stripPaperText(subQuestion.Answer), 1500)))
+			if analysis := strings.TrimSpace(stripPaperText(subQuestion.Analysis)); analysis != "" {
+				builder.WriteString(fmt.Sprintf("小问 %d 解析：%s\n", index+1, truncateRunes(analysis, 1500)))
+			}
+		}
+		builder.WriteString("\n")
+	}
+	return strings.TrimSpace(builder.String())
+}
+
 func buildAIAnswerBatches(questions []aiAnswerQuestion) []aiAnswerBatch {
 	batches := make([]aiAnswerBatch, 0)
 	textQuestions := make([]aiAnswerQuestion, 0, aiAnswerTextQuestionsPerBatch)
@@ -925,6 +1095,21 @@ func parseOpenQuestionGradePayload(raw string) (aiOpenQuestionGradePayload, erro
 	}
 	if err := json.Unmarshal([]byte(jsonText), &payload); err != nil {
 		return payload, err
+	}
+	return payload, nil
+}
+
+func parsePaperGradePayload(raw string) (aiPaperGradePayload, error) {
+	var payload aiPaperGradePayload
+	jsonText, ok := extractJSONObject(raw)
+	if !ok {
+		return payload, errors.New("AI 阅卷结果不是合法 JSON")
+	}
+	if err := json.Unmarshal([]byte(jsonText), &payload); err != nil {
+		return payload, err
+	}
+	if payload.Items == nil {
+		payload.Items = []aiPaperGradeItem{}
 	}
 	return payload, nil
 }

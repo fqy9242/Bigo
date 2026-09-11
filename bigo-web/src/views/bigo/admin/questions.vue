@@ -6,7 +6,7 @@
           <h3>题目资产中心</h3>
           <p>集中管理题库题目，支持筛选检索、详情审阅、批量导入与快速新增。</p>
         </div>
-        <ElSpace>
+        <ElSpace wrap>
           <ElButton @click="refresh" :loading="loading">刷新</ElButton>
           <ElPopconfirm
             :title="`确认删除题库“${currentBankName || ''}”吗？删除后不可恢复。`"
@@ -17,6 +17,9 @@
             </template>
           </ElPopconfirm>
           <ElButton :disabled="!currentBankId" @click="openExportDialog">导出题目/试卷</ElButton>
+          <ElButton type="primary" plain :disabled="!currentBankId" @click="openPaperGradeDialog">
+            AI 图片阅卷
+          </ElButton>
           <ElButton
             type="warning"
             plain
@@ -565,6 +568,127 @@
         <ElButton type="primary" :loading="exporting" @click="exportQuestions">导出</ElButton>
       </template>
     </ElDialog>
+
+    <ElDialog v-model="paperGradeVisible" title="AI 图片阅卷" width="920px" destroy-on-close>
+      <ElAlert
+        type="info"
+        show-icon
+        :closable="false"
+        title="先选择从本题库导出的试卷，再按页码顺序上传写完的答卷照片。未设置分值的试卷将按 100 分等权评分。"
+      />
+
+      <ElForm class="paper-grade-form" label-width="100px">
+        <ElFormItem label="对应试卷">
+          <ElSelect
+            v-model="selectedPaperId"
+            filterable
+            :loading="paperListLoading"
+            placeholder="请选择已导出的试卷"
+            style="width: 100%"
+          >
+            <ElOption
+              v-for="paper in exportedPapers"
+              :key="paper.id"
+              :label="paperOptionLabel(paper)"
+              :value="paper.id"
+            />
+          </ElSelect>
+        </ElFormItem>
+        <ElFormItem label="答卷图片">
+          <ElUpload
+            class="paper-grade-upload"
+            drag
+            multiple
+            accept="image/*"
+            :auto-upload="false"
+            :limit="8"
+            :file-list="paperGradeFileList"
+            @change="handlePaperGradeFileChange"
+            @remove="handlePaperGradeFileRemove"
+            @exceed="handlePaperGradeFileExceed"
+          >
+            <div class="el-upload__text"
+              >按页码顺序选择或拖入答卷图片，最多 8 张，每张不超过 8MB</div
+            >
+          </ElUpload>
+        </ElFormItem>
+        <ElFormItem label="外部 AI 授权">
+          <ElCheckbox v-model="paperGradeConsent">
+            我确认允许将该试卷的题干、题图、参考答案和本次答卷图片发送到当前配置的外部 AI
+            服务进行阅卷
+          </ElCheckbox>
+        </ElFormItem>
+      </ElForm>
+
+      <template v-if="paperGradeResult">
+        <ElDivider />
+        <div class="paper-grade-overview">
+          <div class="paper-grade-score">
+            <strong>{{ formatPaperScoreValue(paperGradeResult.earnedScore) }}</strong>
+            <span>/ {{ formatPaperScoreValue(paperGradeResult.totalScore) }} 分</span>
+          </div>
+          <div class="paper-grade-summary">
+            <div>
+              <ElTag type="success"
+                >得分率 {{ formatPaperScoreValue(paperGradeResult.percentage) }}%</ElTag
+              >
+              <ElTag class="ml-2" effect="plain">试卷编号 {{ paperGradeResult.paperCode }}</ElTag>
+              <ElTag class="ml-2" type="info" effect="plain">
+                {{ paperGradeResult.hasConfiguredScores ? '按自定义分值' : '按 100 分等权' }}
+              </ElTag>
+            </div>
+            <p>{{ paperGradeResult.summary }}</p>
+          </div>
+        </div>
+
+        <ElTable :data="paperGradeResult.items" border max-height="420" class="paper-grade-table">
+          <ElTableColumn prop="index" label="题号" width="64" align="center" />
+          <ElTableColumn label="题目" min-width="190">
+            <template #default="scope">
+              <div class="grade-question-title">{{ scope.row.title }}</div>
+              <ElTag size="small" effect="plain">{{ typeLabel(scope.row.type) }}</ElTag>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn label="识别作答" min-width="150">
+            <template #default="scope">{{
+              scope.row.recognizedAnswer || '未识别/未作答'
+            }}</template>
+          </ElTableColumn>
+          <ElTableColumn label="参考答案" min-width="150">
+            <template #default="scope">{{ scope.row.correctAnswer || '未设置' }}</template>
+          </ElTableColumn>
+          <ElTableColumn label="得分" width="100" align="center">
+            <template #default="scope">
+              {{ formatPaperScoreValue(scope.row.awardedScore) }} /
+              {{ formatPaperScoreValue(scope.row.maxScore) }}
+            </template>
+          </ElTableColumn>
+          <ElTableColumn label="置信度" width="88" align="center">
+            <template #default="scope">{{ scope.row.confidence }}%</template>
+          </ElTableColumn>
+          <ElTableColumn prop="feedback" label="阅卷反馈" min-width="210" />
+        </ElTable>
+        <ElAlert
+          class="mt-3"
+          type="warning"
+          show-icon
+          :closable="false"
+          title="AI 阅卷可能受字迹、拍摄角度和图片清晰度影响；低置信度或关键考试结果请人工复核。"
+        />
+      </template>
+
+      <template #footer>
+        <ElButton @click="paperGradeVisible = false">关闭</ElButton>
+        <ElButton
+          type="primary"
+          :loading="paperGrading"
+          :disabled="!selectedPaperId || paperGradeFileList.length === 0 || !paperGradeConsent"
+          @click="submitPaperGrade"
+        >
+          上传并开始阅卷
+        </ElButton>
+      </template>
+    </ElDialog>
   </div>
 </template>
 
@@ -575,7 +699,9 @@
     fetchDeleteBank,
     fetchDeleteQuestion,
     fetchExportPaperPdf,
+    fetchExportedPapers,
     fetchFillMissingAnswers,
+    fetchGradePaperImages,
     fetchImportQuestions,
     fetchQuestionPage,
     fetchUpdateQuestion,
@@ -664,6 +790,14 @@
     { type: 'open' as QuestionTypeFilter, label: '问答题', count: 0, score: 0 }
   ])
   const paperChapterSettings = ref<Array<{ chapter: string; ratio: number }>>([])
+  const paperGradeVisible = ref(false)
+  const paperListLoading = ref(false)
+  const paperGrading = ref(false)
+  const exportedPapers = ref<Api.Bigo.PaperExam[]>([])
+  const selectedPaperId = ref<number>()
+  const paperGradeFileList = ref<UploadUserFile[]>([])
+  const paperGradeConsent = ref(false)
+  const paperGradeResult = ref<Api.Bigo.PaperGradeResult>()
 
   const rules = reactive<FormRules>({
     title: [{ required: true, message: '请输入题干', trigger: 'blur' }],
@@ -1202,6 +1336,98 @@
     Object.keys(paperQuestionScores).forEach((key) => {
       delete paperQuestionScores[Number(key)]
     })
+  }
+
+  const openPaperGradeDialog = async (): Promise<void> => {
+    if (!currentBankId.value) {
+      ElMessage.warning('请先选择题库')
+      return
+    }
+    paperGradeVisible.value = true
+    paperGradeConsent.value = false
+    paperGradeFileList.value = []
+    paperGradeResult.value = undefined
+    await loadExportedPapers()
+  }
+
+  const loadExportedPapers = async (): Promise<void> => {
+    if (!currentBankId.value) {
+      return
+    }
+    paperListLoading.value = true
+    try {
+      exportedPapers.value = await fetchExportedPapers(currentBankId.value)
+      if (!exportedPapers.value.some((paper) => paper.id === selectedPaperId.value)) {
+        selectedPaperId.value = exportedPapers.value[0]?.id
+      }
+      if (exportedPapers.value.length === 0) {
+        ElMessage.info('当前题库还没有可阅卷的导出试卷，请先导出一次试卷 PDF')
+      }
+    } finally {
+      paperListLoading.value = false
+    }
+  }
+
+  const paperOptionLabel = (paper: Api.Bigo.PaperExam): string => {
+    const score = paper.hasConfiguredScores
+      ? `${formatPaperScoreValue(paper.totalScore)} 分`
+      : '100 分等权'
+    const latest = paper.latestGrade
+      ? ` · 最近 ${formatPaperScoreValue(paper.latestGrade.percentage)}%`
+      : ''
+    return `${paper.paperCode} · ${paper.questionCount} 题 · ${score} · ${paper.createdAt}${latest}`
+  }
+
+  const handlePaperGradeFileChange = (_file: UploadFile, fileList: UploadUserFile[]): void => {
+    paperGradeFileList.value = fileList
+    paperGradeResult.value = undefined
+  }
+
+  const handlePaperGradeFileRemove = (_file: UploadFile, fileList: UploadUserFile[]): void => {
+    paperGradeFileList.value = fileList
+  }
+
+  const handlePaperGradeFileExceed = (): void => {
+    ElMessage.warning('一次最多上传 8 张答卷图片')
+  }
+
+  const submitPaperGrade = async (): Promise<void> => {
+    const bankId = currentBankId.value
+    const paperId = selectedPaperId.value
+    if (!bankId || !paperId) {
+      ElMessage.warning('请选择对应试卷')
+      return
+    }
+    const images = paperGradeFileList.value.reduce<File[]>((result, file) => {
+      if (file.raw) {
+        result.push(file.raw)
+      }
+      return result
+    }, [])
+    if (images.length === 0) {
+      ElMessage.warning('请上传答卷图片')
+      return
+    }
+    if (!paperGradeConsent.value) {
+      ElMessage.warning('请先确认外部 AI 阅卷授权')
+      return
+    }
+
+    paperGrading.value = true
+    try {
+      paperGradeResult.value = await fetchGradePaperImages(bankId, paperId, images)
+      ElMessage.success('AI 阅卷完成，请核对低置信度题目')
+      await loadExportedPapers()
+    } finally {
+      paperGrading.value = false
+    }
+  }
+
+  const formatPaperScoreValue = (value: number): string => {
+    const normalized = Number(value || 0)
+    return Number.isInteger(normalized)
+      ? String(normalized)
+      : normalized.toFixed(2).replace(/0+$/, '').replace(/\.$/, '')
   }
 
   const exportQuestions = async (): Promise<void> => {
@@ -1870,6 +2096,63 @@
 
   .question-score-row :deep(.el-input-number) {
     width: 100%;
+  }
+
+  .paper-grade-form {
+    margin-top: 18px;
+  }
+
+  .paper-grade-upload {
+    width: 100%;
+  }
+
+  .paper-grade-upload :deep(.el-upload),
+  .paper-grade-upload :deep(.el-upload-dragger) {
+    width: 100%;
+  }
+
+  .paper-grade-overview {
+    display: grid;
+    grid-template-columns: 180px minmax(0, 1fr);
+    gap: 20px;
+    align-items: center;
+    padding: 18px;
+    border: 1px solid var(--el-color-primary-light-7);
+    border-radius: 12px;
+    background: var(--el-color-primary-light-9);
+  }
+
+  .paper-grade-score {
+    text-align: center;
+  }
+
+  .paper-grade-score strong {
+    display: block;
+    color: var(--el-color-primary);
+    font-size: 42px;
+    line-height: 1;
+  }
+
+  .paper-grade-score span {
+    display: block;
+    margin-top: 8px;
+    color: var(--el-text-color-secondary);
+  }
+
+  .paper-grade-summary p {
+    margin: 12px 0 0;
+    color: var(--el-text-color-primary);
+    line-height: 1.7;
+  }
+
+  .paper-grade-table {
+    margin-top: 16px;
+  }
+
+  .grade-question-title {
+    margin-bottom: 6px;
+    color: var(--el-text-color-primary);
+    line-height: 1.5;
   }
 
   :deep(.question-markdown) {

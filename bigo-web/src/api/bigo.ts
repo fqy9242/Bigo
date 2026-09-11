@@ -313,6 +313,29 @@ export async function fetchExportPaperPdf(
   }
 }
 
+export function fetchExportedPapers(bankId: number) {
+  return request.get<Api.Bigo.PaperExam[]>({
+    url: `/banks/${bankId}/papers`
+  })
+}
+
+export function fetchGradePaperImages(bankId: number, paperId: number, images: File[]) {
+  const formData = new FormData()
+  images.forEach((image) => {
+    formData.append('answerImages', image)
+  })
+  formData.append('confirmExternalAI', 'true')
+
+  return request.post<Api.Bigo.PaperGradeResult>({
+    url: `/banks/${bankId}/papers/${paperId}/grade`,
+    data: formData,
+    timeout: 600000,
+    headers: {
+      'Content-Type': 'multipart/form-data'
+    }
+  })
+}
+
 export function fetchSubmitQuestion(
   bankId: number,
   questionId: number,
