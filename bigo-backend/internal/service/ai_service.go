@@ -39,7 +39,9 @@ const (
 	aiImportMaxTokens             = 12000
 	aiAnswerTextQuestionsPerBatch = 8
 	aiAnswerMaxImagesPerQuestion  = 8
-	aiAnswerMaxTokens             = 6000
+	aiAnswerChoiceBaseMaxTokens   = 256
+	aiAnswerChoiceTokensPerItem   = 64
+	aiAnswerOpenMaxTokens         = 2000
 	aiPaperGradeQuestionsPerBatch = 25
 	aiPaperGradeMaxTokens         = 7000
 	aiPaperGradeQuestionImages    = 12
@@ -364,7 +366,7 @@ func (s *AiService) generateMissingAnswerBatch(
 		},
 		llms.WithModel(answerModel),
 		llms.WithTemperature(0),
-		llms.WithMaxTokens(aiAnswerMaxTokens),
+		llms.WithMaxTokens(answerBatchMaxTokens(batch)),
 	)
 	if err != nil {
 		return nil, err
@@ -1050,6 +1052,11 @@ func buildAIAnswerBatches(questions []aiAnswerQuestion) []aiAnswerBatch {
 			})
 			continue
 		}
+		if !isCompactAnswerQuestion(question) {
+			flushTextQuestions()
+			batches = append(batches, aiAnswerBatch{Questions: []aiAnswerQuestion{question}})
+			continue
+		}
 
 		textQuestions = append(textQuestions, question)
 		if len(textQuestions) >= aiAnswerTextQuestionsPerBatch {
@@ -1058,6 +1065,24 @@ func buildAIAnswerBatches(questions []aiAnswerQuestion) []aiAnswerBatch {
 	}
 	flushTextQuestions()
 	return batches
+}
+
+func isCompactAnswerQuestion(question aiAnswerQuestion) bool {
+	switch normalizeQuestionType(question.Type) {
+	case "single", "multi", "judge":
+		return true
+	default:
+		return false
+	}
+}
+
+func answerBatchMaxTokens(batch aiAnswerBatch) int {
+	for _, question := range batch.Questions {
+		if !isCompactAnswerQuestion(question) {
+			return aiAnswerOpenMaxTokens
+		}
+	}
+	return aiAnswerChoiceBaseMaxTokens + len(batch.Questions)*aiAnswerChoiceTokensPerItem
 }
 
 func buildMissingAnswerPrompt(questions []aiAnswerQuestion) string {

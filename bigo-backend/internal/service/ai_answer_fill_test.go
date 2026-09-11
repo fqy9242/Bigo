@@ -33,6 +33,36 @@ func TestBuildAIAnswerBatchesCapsTextBatchSize(t *testing.T) {
 	}
 }
 
+func TestBuildAIAnswerBatchesIsolatesOpenQuestions(t *testing.T) {
+	questions := []aiAnswerQuestion{
+		{ID: 1, Type: "single", Title: "选择题"},
+		{ID: 2, Type: "open", Title: "综合题"},
+		{ID: 3, Type: "single", Title: "另一道选择题"},
+	}
+
+	batches := buildAIAnswerBatches(questions)
+	if len(batches) != 3 {
+		t.Fatalf("expected 3 batches, got %d", len(batches))
+	}
+	if len(batches[1].Questions) != 1 || batches[1].Questions[0].ID != 2 {
+		t.Fatalf("open question was not isolated: %#v", batches[1])
+	}
+	if tokens := answerBatchMaxTokens(batches[1]); tokens != aiAnswerOpenMaxTokens {
+		t.Fatalf("expected open-question token limit %d, got %d", aiAnswerOpenMaxTokens, tokens)
+	}
+}
+
+func TestAnswerBatchMaxTokensKeepsChoiceOutputShort(t *testing.T) {
+	batch := aiAnswerBatch{Questions: []aiAnswerQuestion{
+		{ID: 1, Type: "single"},
+		{ID: 2, Type: "multi"},
+	}}
+	expected := aiAnswerChoiceBaseMaxTokens + 2*aiAnswerChoiceTokensPerItem
+	if tokens := answerBatchMaxTokens(batch); tokens != expected {
+		t.Fatalf("expected choice token limit %d, got %d", expected, tokens)
+	}
+}
+
 func TestParseAIAnswerPayloadAcceptsFencedJSON(t *testing.T) {
 	payload, err := parseAIAnswerPayload("```json\n{\"answers\":[{\"questionId\":7,\"answer\":\"B\"}]}\n```")
 	if err != nil {
