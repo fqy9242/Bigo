@@ -1080,6 +1080,10 @@ func answerBatchMaxTokens(batch aiAnswerBatch) int {
 }
 
 func buildMissingAnswerPrompt(questions []aiAnswerQuestion) string {
+	if len(questions) == 1 && !isCompactAnswerQuestion(questions[0]) {
+		return buildDetailedAnswerPrompt(questions[0])
+	}
+
 	var builder strings.Builder
 	builder.WriteString(`请分析下列题目并生成参考答案。
 
@@ -1089,9 +1093,7 @@ func buildMissingAnswerPrompt(questions []aiAnswerQuestion) string {
 规则：
 1. 必须为每个 questionId 返回一条答案，不得修改或省略 questionId。
 2. single/judge 只返回一个选项字母；multi 返回按字母排序并以英文逗号分隔的选项字母。
-3. blank 返回可直接用于判题的标准答案；open 按小问编号给出完整但简洁的参考答案，控制在 1200 个汉字以内。
-4. 题干可能是 Markdown；如请求附带图片，必须结合图片内容作答。
-5. reason 必须为空字符串；不要输出解析正文、Markdown 代码块或 JSON 以外的内容。
+3. reason 必须为空字符串；不要输出解析正文、Markdown 代码块或 JSON 以外的内容。
 
 `)
 
@@ -1109,6 +1111,25 @@ func buildMissingAnswerPrompt(questions []aiAnswerQuestion) string {
 			builder.WriteString(fmt.Sprintf("小问 %d：%s\n", index+1, strings.TrimSpace(subQuestion.Title)))
 		}
 		builder.WriteString("\n")
+	}
+	return strings.TrimSpace(builder.String())
+}
+
+func buildDetailedAnswerPrompt(question aiAnswerQuestion) string {
+	var builder strings.Builder
+	builder.WriteString("请分析下列题目并生成参考答案。\n")
+	builder.WriteString(fmt.Sprintf(
+		"只返回 JSON 对象：{\"answers\":[{\"questionId\":%d,\"answer\":\"完整但简洁的参考答案\",\"reason\":\"\"}]}\n",
+		question.ID,
+	))
+	builder.WriteString("必须只返回这一条记录；reason 必须为空字符串；答案控制在 1200 个汉字以内。\n")
+	builder.WriteString("题型：" + normalizeQuestionType(question.Type) + "\n")
+	if strings.TrimSpace(question.Chapter) != "" {
+		builder.WriteString("章节：" + strings.TrimSpace(question.Chapter) + "\n")
+	}
+	builder.WriteString("题干：" + stripMarkdownImagesForPrompt(question.Title) + "\n")
+	for index, subQuestion := range question.SubQuestions {
+		builder.WriteString(fmt.Sprintf("小问 %d：%s\n", index+1, strings.TrimSpace(subQuestion.Title)))
 	}
 	return strings.TrimSpace(builder.String())
 }
