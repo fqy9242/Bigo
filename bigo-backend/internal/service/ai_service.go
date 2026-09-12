@@ -43,7 +43,7 @@ const (
 	aiAnswerMaxImagesPerQuestion  = 8
 	aiAnswerChoiceBaseMaxTokens   = 256
 	aiAnswerChoiceTokensPerItem   = 64
-	aiAnswerOpenMaxTokens         = 6000
+	aiAnswerOpenMaxTokens         = 12000
 	aiPaperGradeQuestionsPerBatch = 25
 	aiPaperGradeMaxTokens         = 7000
 	aiPaperGradeQuestionImages    = 12
@@ -1226,7 +1226,7 @@ func buildDetailedAnswerPrompt(question aiAnswerQuestion) string {
 		"只返回 JSON 对象：{\"answers\":[{\"questionId\":%d,\"answer\":\"完整但简洁的参考答案\",\"reason\":\"\"}]}\n",
 		question.ID,
 	))
-	builder.WriteString("必须只返回这一条记录；reason 必须为空字符串；答案控制在 1200 个汉字以内。\n")
+	builder.WriteString("必须只返回这一条记录；reason 必须为空字符串；答案控制在 1200 个汉字以内。只写最终结论和必要计算式，严禁复述题干、长篇解释或重复内容。\n")
 	builder.WriteString("题型：" + normalizeQuestionType(question.Type) + "\n")
 	if strings.TrimSpace(question.Chapter) != "" {
 		builder.WriteString("章节：" + strings.TrimSpace(question.Chapter) + "\n")
