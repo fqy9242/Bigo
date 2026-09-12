@@ -1089,7 +1089,7 @@ func buildMissingAnswerPrompt(questions []aiAnswerQuestion) string {
 规则：
 1. 必须为每个 questionId 返回一条答案，不得修改或省略 questionId。
 2. single/judge 只返回一个选项字母；multi 返回按字母排序并以英文逗号分隔的选项字母。
-3. blank 返回可直接用于判题的标准答案；open 按小问编号给出完整但简洁的参考答案。
+3. blank 返回可直接用于判题的标准答案；open 按小问编号给出完整但简洁的参考答案，控制在 1200 个汉字以内。
 4. 题干可能是 Markdown；如请求附带图片，必须结合图片内容作答。
 5. reason 必须为空字符串；不要输出解析正文、Markdown 代码块或 JSON 以外的内容。
 
@@ -1101,7 +1101,7 @@ func buildMissingAnswerPrompt(questions []aiAnswerQuestion) string {
 		if strings.TrimSpace(question.Chapter) != "" {
 			builder.WriteString("章节：" + strings.TrimSpace(question.Chapter) + "\n")
 		}
-		builder.WriteString("题干：" + strings.TrimSpace(question.Title) + "\n")
+		builder.WriteString("题干：" + stripMarkdownImagesForPrompt(question.Title) + "\n")
 		for index, option := range question.Options {
 			builder.WriteString(fmt.Sprintf("%s. %s\n", string(rune('A'+index)), strings.TrimSpace(option)))
 		}
@@ -1111,6 +1111,11 @@ func buildMissingAnswerPrompt(questions []aiAnswerQuestion) string {
 		builder.WriteString("\n")
 	}
 	return strings.TrimSpace(builder.String())
+}
+
+func stripMarkdownImagesForPrompt(value string) string {
+	cleaned := regexp.MustCompile(`!\[[^\]]*\]\([^)]+\)`).ReplaceAllString(value, "[题图已附]")
+	return strings.TrimSpace(cleaned)
 }
 
 func parseAIAnswerPayload(raw string) (aiAnswerPayload, error) {

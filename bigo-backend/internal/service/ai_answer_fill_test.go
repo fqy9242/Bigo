@@ -1,6 +1,9 @@
 package service
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestBuildAIAnswerBatchesIsolatesImageQuestions(t *testing.T) {
 	questions := []aiAnswerQuestion{
@@ -60,6 +63,20 @@ func TestAnswerBatchMaxTokensKeepsChoiceOutputShort(t *testing.T) {
 	expected := aiAnswerChoiceBaseMaxTokens + 2*aiAnswerChoiceTokensPerItem
 	if tokens := answerBatchMaxTokens(batch); tokens != expected {
 		t.Fatalf("expected choice token limit %d, got %d", expected, tokens)
+	}
+}
+
+func TestBuildMissingAnswerPromptOmitsImageURLAndBoundsOpenAnswer(t *testing.T) {
+	prompt := buildMissingAnswerPrompt([]aiAnswerQuestion{{
+		ID:    7,
+		Type:  "open",
+		Title: "观察下图 ![题图](https://example.com/question.png)",
+	}})
+	if strings.Contains(prompt, "https://example.com/question.png") {
+		t.Fatal("expected image URL to be removed from text prompt")
+	}
+	if !strings.Contains(prompt, "[题图已附]") || !strings.Contains(prompt, "1200 个汉字以内") {
+		t.Fatalf("expected image marker and open-answer length bound, got: %s", prompt)
 	}
 }
 
