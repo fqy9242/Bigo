@@ -27,6 +27,19 @@ func TestBuildPaperPDFEmbedsMarkdownImages(t *testing.T) {
 	}
 }
 
+func TestPaperCandidateFieldsOmitClass(t *testing.T) {
+	fields := paperCandidateFields()
+	expected := []string{"姓名", "得分"}
+	if len(fields) != len(expected) {
+		t.Fatalf("expected %d candidate fields, got %d: %#v", len(expected), len(fields), fields)
+	}
+	for index, field := range expected {
+		if fields[index] != field {
+			t.Fatalf("candidate field %d expected %q, got %q", index, field, fields[index])
+		}
+	}
+}
+
 func TestStripPaperTextKeepsOperatorsAndLinkLabels(t *testing.T) {
 	input := "若 a > b 且 p * q，则保留 **重点** 和 [参考资料](https://example.com/doc)。\n\n![拓扑图](https://example.com/topology.png)"
 	expected := "若 a > b 且 p * q，则保留 重点 和 参考资料。\n\n（图片：拓扑图）"

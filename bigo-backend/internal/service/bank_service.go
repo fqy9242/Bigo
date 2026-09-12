@@ -2580,52 +2580,73 @@ func buildPaperPDF(bankName string, chapterName string, questions []dto.BankQues
 	if err != nil {
 		return nil, err
 	}
+	boldFontPath := resolvePDFBoldFontPath(fontPath)
 	sections := buildPaperQuestionSections(questions)
-
-	pdf := gofpdf.New("P", "mm", "A4", "")
-	pdf.SetMargins(16, 18, 16)
-	pdf.SetAutoPageBreak(true, 18)
-	pdf.SetFontLocation(filepath.Dir(fontPath))
-	pdf.AddUTF8Font("cn", "", filepath.Base(fontPath))
-	pdf.SetFont("cn", "", 12)
-	pdf.SetFooterFunc(func() {
-		pdf.SetY(-12)
-		pdf.SetFont("cn", "", 9)
-		pdf.CellFormat(0, 6, fmt.Sprintf("第 %d 页", pdf.PageNo()), "", 0, "C", false, 0, "")
-	})
-	pdf.AddPage()
-	renderer := &paperPDFRenderer{pdf: pdf, images: make(map[string]paperPDFImage)}
-
 	title := strings.TrimSpace(bankName)
 	if title == "" {
 		title = "试卷"
 	}
+	generatedAt := time.Now()
 
-	pdf.SetFont("cn", "", 18)
-	pdf.CellFormat(0, 10, title, "", 1, "C", false, 0, "")
-	pdf.SetFont("cn", "", 10)
-	meta := fmt.Sprintf("题量：%d 题    生成时间：%s", len(questions), time.Now().Format("2006-01-02 15:04"))
-	if strings.TrimSpace(chapterName) != "" {
-		meta = "章节：" + strings.TrimSpace(chapterName) + "    " + meta
-	}
-	pdf.CellFormat(0, 7, meta, "", 1, "C", false, 0, "")
-	codeMeta := "试卷编号：" + strings.TrimSpace(options.PaperCode)
-	if options.HasConfiguredScores {
-		codeMeta += "    总分：" + formatPaperScore(options.TotalScore) + " 分"
-	}
-	pdf.CellFormat(0, 7, codeMeta, "", 1, "C", false, 0, "")
-	pdf.Line(16, pdf.GetY()+2, 194, pdf.GetY()+2)
-	pdf.Ln(8)
+	pdf := gofpdf.New("P", "mm", "A4", "")
+	pdf.SetMargins(18, 18, 18)
+	pdf.SetAutoPageBreak(true, 18)
+	pdf.SetFontLocation(filepath.Dir(fontPath))
+	pdf.AddUTF8Font("cn", "", filepath.Base(fontPath))
+	pdf.SetFontLocation(filepath.Dir(boldFontPath))
+	pdf.AddUTF8Font("cn", "B", filepath.Base(boldFontPath))
+	pdf.SetTitle(title, true)
+	pdf.SetAuthor("Bigo", true)
+	pdf.SetCreator("Bigo 智能题库", true)
+	pdf.AliasNbPages("")
+	pdf.SetHeaderFuncMode(func() {
+		if pdf.PageNo() <= 1 {
+			return
+		}
+		pdf.SetY(8)
+		pdf.SetTextColor(100, 110, 122)
+		pdf.SetFont("cn", "", 8.5)
+		pdf.CellFormat(116, 5, fitPaperText(pdf, title, 112), "", 0, "L", false, 0, "")
+		paperCode := strings.TrimSpace(options.PaperCode)
+		if paperCode != "" {
+			pdf.CellFormat(58, 5, "试卷编号："+paperCode, "", 1, "R", false, 0, "")
+		} else {
+			pdf.Ln(5)
+		}
+		pdf.SetDrawColor(211, 217, 225)
+		pdf.SetLineWidth(0.25)
+		pdf.Line(18, 14.5, 192, 14.5)
+		pdf.SetY(18)
+		resetPaperPDFColors(pdf)
+	}, true)
+	pdf.SetFooterFunc(func() {
+		pdf.SetDrawColor(221, 225, 230)
+		pdf.SetLineWidth(0.2)
+		pdf.Line(18, 282.5, 192, 282.5)
+		pdf.SetY(-13)
+		pdf.SetTextColor(112, 120, 130)
+		pdf.SetFont("cn", "", 8.5)
+		pdf.CellFormat(0, 6, fmt.Sprintf("第 %d / {nb} 页", pdf.PageNo()), "", 0, "C", false, 0, "")
+		resetPaperPDFColors(pdf)
+	})
+	pdf.AddPage()
+	renderer := &paperPDFRenderer{pdf: pdf, images: make(map[string]paperPDFImage)}
 
-	pdf.SetFont("cn", "", 11)
-	pdf.CellFormat(55, 8, "姓名：", "B", 0, "", false, 0, "")
-	pdf.CellFormat(55, 8, "班级：", "B", 0, "", false, 0, "")
-	pdf.CellFormat(55, 8, "得分：", "B", 1, "", false, 0, "")
-	pdf.Ln(8)
+	writePaperCover(pdf, title, chapterName, len(questions), generatedAt, options)
 
 	questionIndex := 1
 	for sectionIndex, section := range sections {
-		writePaperSectionHeader(pdf, sectionIndex+1, section, options.QuestionScores)
+		firstQuestion := section.Questions[0]
+		firstPrefix, firstTitle := paperQuestionHeading(questionIndex, firstQuestion, options.IncludeInlineAnswers, options.QuestionScores[firstQuestion.ID])
+		firstQuestionHeight := estimatePaperQuestionLeadHeight(
+			pdf,
+			firstQuestion,
+			firstPrefix,
+			firstTitle,
+			options.IncludeInlineAnswers,
+			options.QuestionScores[firstQuestion.ID],
+		)
+		writePaperSectionHeader(pdf, sectionIndex+1, section, options.QuestionScores, firstQuestionHeight)
 		for _, question := range section.Questions {
 			writeQuestionPDF(renderer, questionIndex, question, options.IncludeInlineAnswers, options.QuestionScores[question.ID])
 			questionIndex++
@@ -2634,12 +2655,10 @@ func buildPaperPDF(bankName string, chapterName string, questions []dto.BankQues
 
 	if options.IncludeAnswerSheet {
 		pdf.AddPage()
-		pdf.SetFont("cn", "", 16)
-		pdf.CellFormat(0, 10, "参考答案与解析", "", 1, "C", false, 0, "")
-		pdf.Ln(4)
+		writePaperAnswerTitle(pdf, title, options.PaperCode)
 		answerIndex := 1
 		for sectionIndex, section := range sections {
-			writePaperSectionHeader(pdf, sectionIndex+1, section, options.QuestionScores)
+			writePaperSectionHeader(pdf, sectionIndex+1, section, options.QuestionScores, 24)
 			for _, question := range section.Questions {
 				writeAnswerPDF(renderer, answerIndex, question)
 				answerIndex++
@@ -2652,6 +2671,119 @@ func buildPaperPDF(bankName string, chapterName string, questions []dto.BankQues
 		return nil, err
 	}
 	return buf.Bytes(), nil
+}
+
+func writePaperCover(
+	pdf *gofpdf.Fpdf,
+	title string,
+	chapterName string,
+	questionCount int,
+	generatedAt time.Time,
+	options paperBuildOptions,
+) {
+	pdf.SetY(23)
+	pdf.SetTextColor(26, 35, 48)
+	pdf.SetFont("cn", "B", 20)
+	pdf.MultiCell(0, 10, title, "", "C", false)
+	pdf.Ln(1)
+
+	metaParts := make([]string, 0, 4)
+	if chapter := strings.TrimSpace(chapterName); chapter != "" {
+		metaParts = append(metaParts, "范围："+chapter)
+	}
+	metaParts = append(metaParts, fmt.Sprintf("共 %d 题", questionCount))
+	if options.HasConfiguredScores {
+		metaParts = append(metaParts, "满分 "+formatPaperScore(options.TotalScore)+" 分")
+	}
+	metaParts = append(metaParts, "生成日期 "+generatedAt.Format("2006-01-02"))
+
+	meta := strings.Join(metaParts, "    ·    ")
+	pdf.SetFont("cn", "", 9.5)
+	metaLineCount := math.Max(1, float64(len(pdf.SplitText(meta, 166))))
+	boxY := pdf.GetY() + 3
+	boxHeight := math.Max(14, metaLineCount*5+6)
+	if strings.TrimSpace(options.PaperCode) != "" {
+		boxHeight = math.Max(20, metaLineCount*5+11)
+	}
+	pdf.SetFillColor(246, 248, 251)
+	pdf.Rect(18, boxY, 174, boxHeight, "F")
+	pdf.SetXY(22, boxY+3)
+	pdf.SetTextColor(78, 88, 102)
+	pdf.MultiCell(166, 5, meta, "", "C", false)
+	if paperCode := strings.TrimSpace(options.PaperCode); paperCode != "" {
+		pdf.SetTextColor(100, 110, 122)
+		pdf.SetFont("cn", "", 8.5)
+		pdf.SetX(22)
+		pdf.CellFormat(166, 5, "试卷编号："+paperCode, "", 1, "C", false, 0, "")
+	}
+
+	fieldsY := boxY + boxHeight + 9
+	fields := paperCandidateFields()
+	gap := 12.0
+	fieldWidth := (174 - gap) / float64(len(fields))
+	for index, field := range fields {
+		x := 18 + float64(index)*(fieldWidth+gap)
+		writePaperCandidateField(pdf, x, fieldsY, fieldWidth, field)
+	}
+	pdf.SetY(fieldsY + 15)
+	resetPaperPDFColors(pdf)
+}
+
+func paperCandidateFields() []string {
+	return []string{"姓名", "得分"}
+}
+
+func writePaperCandidateField(pdf *gofpdf.Fpdf, x float64, y float64, width float64, label string) {
+	pdf.SetXY(x, y)
+	pdf.SetTextColor(45, 55, 72)
+	pdf.SetFont("cn", "B", 10.5)
+	labelText := label + "："
+	labelWidth := pdf.GetStringWidth(labelText) + 1.5
+	pdf.CellFormat(labelWidth, 8, labelText, "", 0, "L", false, 0, "")
+	pdf.SetDrawColor(119, 128, 141)
+	pdf.SetLineWidth(0.35)
+	pdf.Line(x+labelWidth, y+7, x+width, y+7)
+}
+
+func writePaperAnswerTitle(pdf *gofpdf.Fpdf, title string, paperCode string) {
+	pdf.SetY(23)
+	pdf.SetTextColor(26, 35, 48)
+	pdf.SetFont("cn", "B", 18)
+	pdf.CellFormat(0, 10, "参考答案与解析", "", 1, "C", false, 0, "")
+	pdf.SetTextColor(100, 110, 122)
+	pdf.SetFont("cn", "", 9)
+	subtitle := title
+	if code := strings.TrimSpace(paperCode); code != "" {
+		subtitle += "    ·    试卷编号：" + code
+	}
+	pdf.CellFormat(0, 6, fitPaperText(pdf, subtitle, 170), "", 1, "C", false, 0, "")
+	pdf.SetDrawColor(211, 217, 225)
+	pdf.SetLineWidth(0.3)
+	pdf.Line(18, pdf.GetY()+2, 192, pdf.GetY()+2)
+	pdf.Ln(8)
+	resetPaperPDFColors(pdf)
+}
+
+func resetPaperPDFColors(pdf *gofpdf.Fpdf) {
+	pdf.SetTextColor(26, 35, 48)
+	pdf.SetDrawColor(26, 35, 48)
+	pdf.SetFillColor(255, 255, 255)
+}
+
+func fitPaperText(pdf *gofpdf.Fpdf, value string, maxWidth float64) string {
+	value = strings.TrimSpace(value)
+	if value == "" || pdf.GetStringWidth(value) <= maxWidth {
+		return value
+	}
+	runes := []rune(value)
+	for len(runes) > 0 {
+		candidate := strings.TrimSpace(string(runes)) + "…"
+		if pdf.GetStringWidth(candidate) <= maxWidth {
+			return candidate
+		}
+		runes = runes[:len(runes)-1]
+	}
+	return "…"
 }
 
 func buildPaperQuestionSections(questions []dto.BankQuestionVO) []paperQuestionSection {
@@ -2698,7 +2830,13 @@ func buildPaperQuestionSections(questions []dto.BankQuestionVO) []paperQuestionS
 	return result
 }
 
-func writePaperSectionHeader(pdf *gofpdf.Fpdf, sectionIndex int, section paperQuestionSection, scores map[int64]float64) {
+func writePaperSectionHeader(
+	pdf *gofpdf.Fpdf,
+	sectionIndex int,
+	section paperQuestionSection,
+	scores map[int64]float64,
+	leadingContentHeight float64,
+) {
 	if len(section.Questions) == 0 {
 		return
 	}
@@ -2710,9 +2848,19 @@ func writePaperSectionHeader(pdf *gofpdf.Fpdf, sectionIndex int, section paperQu
 	if sectionScore > 0 {
 		header = fmt.Sprintf("%s、%s（共 %d 题，共 %s 分）", chineseSectionNumber(sectionIndex), section.Label, len(section.Questions), formatPaperScore(sectionScore))
 	}
-	pdf.SetFont("cn", "", 13)
-	pdf.CellFormat(0, 8, header, "", 1, "L", false, 0, "")
-	pdf.Ln(2)
+	ensurePaperVerticalSpace(pdf, 12.5+leadingContentHeight)
+	x := 18.0
+	y := pdf.GetY()
+	pdf.SetFillColor(240, 244, 248)
+	pdf.Rect(x, y, 174, 9.5, "F")
+	pdf.SetFillColor(71, 85, 105)
+	pdf.Rect(x, y, 1.4, 9.5, "F")
+	pdf.SetXY(x+4, y)
+	pdf.SetTextColor(37, 48, 64)
+	pdf.SetFont("cn", "B", 12)
+	pdf.CellFormat(170, 9.5, header, "", 1, "L", false, 0, "")
+	pdf.Ln(3)
+	resetPaperPDFColors(pdf)
 }
 
 func chineseSectionNumber(index int) string {
@@ -2725,7 +2873,43 @@ func chineseSectionNumber(index int) string {
 
 func writeQuestionPDF(renderer *paperPDFRenderer, index int, question dto.BankQuestionVO, includeInlineAnswer bool, score float64) {
 	pdf := renderer.pdf
-	pdf.SetFont("cn", "", 11)
+	prefix, title := paperQuestionHeading(index, question, includeInlineAnswer, score)
+	_, wroteInlineAnswerInTitle := paperInlineAnswer(question, includeInlineAnswer)
+	ensurePaperVerticalSpace(pdf, estimatePaperQuestionLeadHeight(pdf, question, prefix, title, includeInlineAnswer, score))
+	renderer.writeLabeledMarkdown(prefix, title, 18, 6.5, 10.5)
+	pdf.Ln(1)
+
+	options := cleanOptionList(question.Options)
+	if len(options) > 0 {
+		writePaperOptions(renderer, options)
+	}
+
+	if normalizeQuestionType(question.Type) == "open" {
+		for subIndex, sub := range question.SubQuestions {
+			pdf.SetFont("cn", "", 10)
+			renderer.writeLabeledMarkdown(fmt.Sprintf("（%d）", subIndex+1), sub.Title, 24, 6.2, 10)
+			if includeInlineAnswer && strings.TrimSpace(sub.Answer) != "" {
+				renderer.writeLabeledMarkdown("参考答案：", sub.Answer, 28, 6, 9.5)
+			} else {
+				writePaperAnswerArea(pdf, 18)
+			}
+		}
+	}
+	if includeInlineAnswer && !wroteInlineAnswerInTitle {
+		if strings.TrimSpace(question.Answer) != "" {
+			renderer.writeLabeledMarkdown("参考答案：", question.Answer, 24, 6, 9.5)
+		}
+	}
+	questionType := normalizeQuestionType(question.Type)
+	if questionType == "open" && len(question.SubQuestions) == 0 && !includeInlineAnswer {
+		writePaperAnswerArea(pdf, paperOpenAnswerHeight(score))
+	} else if questionType == "blank" && !includeInlineAnswer {
+		pdf.Ln(6)
+	}
+	pdf.Ln(4)
+}
+
+func paperQuestionHeading(index int, question dto.BankQuestionVO, includeInlineAnswer bool, score float64) (string, string) {
 	inlineAnswer, wroteInlineAnswerInTitle := paperInlineAnswer(question, includeInlineAnswer)
 	title := strings.TrimSpace(question.Title)
 	if wroteInlineAnswerInTitle {
@@ -2735,34 +2919,149 @@ func writeQuestionPDF(renderer *paperPDFRenderer, index int, question dto.BankQu
 	if score > 0 {
 		prefix = fmt.Sprintf("%d. （%s 分） ", index, formatPaperScore(score))
 	}
-	renderer.writeMarkdown(prefix, title, 16, 7)
+	return prefix, title
+}
+
+func (renderer *paperPDFRenderer) writeLabeledMarkdown(prefix string, value string, x float64, lineHeight float64, fontSize float64) {
+	pdf := renderer.pdf
+	y := pdf.GetY()
+	pdf.SetFont("cn", "B", fontSize)
+	prefixWidth := pdf.GetStringWidth(prefix) + 1
+	pdf.SetXY(x, y)
+	pdf.CellFormat(prefixWidth, lineHeight, prefix, "", 0, "L", false, 0, "")
+	pdf.SetFont("cn", "", fontSize)
+	pdf.SetXY(x+prefixWidth, y)
+	renderer.writeMarkdown("", value, x+prefixWidth, lineHeight)
+}
+
+func writePaperOptions(renderer *paperPDFRenderer, options []string) {
+	pdf := renderer.pdf
+	pdf.SetFont("cn", "", 10)
+	const (
+		x          = 27.0
+		lineHeight = 6.2
+		gap        = 6.0
+	)
+	pageWidth, _ := pdf.GetPageSize()
+	_, _, right, _ := pdf.GetMargins()
+	contentWidth := pageWidth - right - x
+	columnWidth := (contentWidth - gap) / 2
+	twoColumns := paperOptionsUseTwoColumns(pdf, options, columnWidth)
+
+	if !twoColumns {
+		for optionIndex, option := range options {
+			label := string(rune('A' + optionIndex))
+			renderer.writeMarkdown(label+". ", option, x, lineHeight)
+		}
+		return
+	}
+
+	for optionIndex, option := range options {
+		column := optionIndex % 2
+		if column == 0 {
+			pdf.SetX(x)
+		}
+		label := string(rune('A'+optionIndex)) + ". "
+		pdf.CellFormat(columnWidth, lineHeight, label+stripPaperText(option), "", 0, "L", false, 0, "")
+		if column == 0 {
+			pdf.SetX(x + columnWidth + gap)
+		} else {
+			pdf.Ln(lineHeight)
+		}
+	}
+	if len(options)%2 != 0 {
+		pdf.Ln(lineHeight)
+	}
+}
+
+func paperOptionsUseTwoColumns(pdf *gofpdf.Fpdf, options []string, columnWidth float64) bool {
+	if len(options) < 2 {
+		return false
+	}
+	for optionIndex, option := range options {
+		if paperMarkdownImagePattern.MatchString(option) || strings.Contains(option, "\n") {
+			return false
+		}
+		label := string(rune('A'+optionIndex)) + ". "
+		if pdf.GetStringWidth(label+stripPaperText(option)) > columnWidth-2 {
+			return false
+		}
+	}
+	return true
+}
+
+func estimatePaperQuestionLeadHeight(
+	pdf *gofpdf.Fpdf,
+	question dto.BankQuestionVO,
+	prefix string,
+	title string,
+	includeInlineAnswer bool,
+	score float64,
+) float64 {
+	pdf.SetFont("cn", "B", 10.5)
+	prefixWidth := pdf.GetStringWidth(prefix) + 1
+	pdf.SetFont("cn", "", 10.5)
+	pageWidth, _ := pdf.GetPageSize()
+	_, _, right, _ := pdf.GetMargins()
+	lines := pdf.SplitText(stripPaperText(title), pageWidth-right-18-prefixWidth)
+	height := math.Max(1, float64(len(lines)))*6.5 + 3
 
 	options := cleanOptionList(question.Options)
 	if len(options) > 0 {
-		for optionIndex, option := range options {
-			label := string(rune('A' + optionIndex))
-			renderer.writeMarkdown(label+". ", option, 24, 6)
+		contentWidth := pageWidth - right - 27
+		columnWidth := (contentWidth - 6) / 2
+		optionRows := float64(len(options))
+		if paperOptionsUseTwoColumns(pdf, options, columnWidth) {
+			optionRows = math.Ceil(float64(len(options)) / 2)
 		}
+		height += optionRows * 6.2
 	}
-
-	if normalizeQuestionType(question.Type) == "open" {
-		for subIndex, sub := range question.SubQuestions {
-			renderer.writeMarkdown(fmt.Sprintf("小问 %d：", subIndex+1), sub.Title, 24, 6)
-			if includeInlineAnswer && strings.TrimSpace(sub.Answer) != "" {
-				renderer.writeMarkdown("参考答案：", sub.Answer, 28, 6)
+	questionType := normalizeQuestionType(question.Type)
+	if questionType == "open" && !includeInlineAnswer {
+		if len(question.SubQuestions) == 0 {
+			height += paperOpenAnswerHeight(score)
+		} else {
+			pdf.SetFont("cn", "", 10)
+			for _, sub := range question.SubQuestions {
+				subLines := pdf.SplitText(stripPaperText(sub.Title), pageWidth-right-36)
+				height += math.Max(1, float64(len(subLines)))*6.2 + 18
 			}
-			pdf.Ln(10)
 		}
+	} else if questionType == "blank" && !includeInlineAnswer {
+		height += 6
 	}
-	if includeInlineAnswer && !wroteInlineAnswerInTitle {
-		if strings.TrimSpace(question.Answer) != "" {
-			renderer.writeMarkdown("参考答案：", question.Answer, 24, 6)
-		}
+	return height + 5
+}
+
+func paperOpenAnswerHeight(score float64) float64 {
+	if score <= 0 {
+		return 24
 	}
-	if normalizeQuestionType(question.Type) == "blank" || normalizeQuestionType(question.Type) == "open" {
-		pdf.Ln(10)
+	return math.Min(40, math.Max(24, score*2.4))
+}
+
+func writePaperAnswerArea(pdf *gofpdf.Fpdf, height float64) {
+	if height <= 0 {
+		return
 	}
-	pdf.Ln(3)
+	ensurePaperVerticalSpace(pdf, height+2)
+	startY := pdf.GetY() + 1
+	pdf.SetDrawColor(210, 216, 224)
+	pdf.SetLineWidth(0.18)
+	for y := startY + 7; y <= startY+height; y += 7 {
+		pdf.Line(24, y, 192, y)
+	}
+	pdf.SetY(startY + height)
+	resetPaperPDFColors(pdf)
+}
+
+func ensurePaperVerticalSpace(pdf *gofpdf.Fpdf, requiredHeight float64) {
+	_, pageHeight := pdf.GetPageSize()
+	_, top, _, bottom := pdf.GetMargins()
+	availableHeight := pageHeight - top - bottom
+	if requiredHeight < availableHeight && pdf.GetY()+requiredHeight > pageHeight-bottom {
+		pdf.AddPage()
+	}
 }
 
 func formatPaperScore(score float64) string {
@@ -2795,19 +3094,25 @@ func countRunes(value string) int {
 
 func writeAnswerPDF(renderer *paperPDFRenderer, index int, question dto.BankQuestionVO) {
 	pdf := renderer.pdf
-	pdf.SetFont("cn", "", 10)
-	renderer.writeMarkdown(fmt.Sprintf("%d. 答案：", index), firstNonEmpty(question.Answer, "-"), 16, 6)
+	ensurePaperVerticalSpace(pdf, 24)
+	pdf.SetFont("cn", "", 9.5)
+	renderer.writeLabeledMarkdown(fmt.Sprintf("%d. 答案：", index), firstNonEmpty(question.Answer, "-"), 18, 6.2, 9.5)
 	if strings.TrimSpace(question.Analysis) != "" {
-		renderer.writeMarkdown("解析：", question.Analysis, 22, 6)
+		renderer.writeLabeledMarkdown("解析：", question.Analysis, 24, 6, 9.2)
 	}
 	for subIndex, sub := range question.SubQuestions {
 		answer := firstNonEmpty(sub.Answer, "-")
-		renderer.writeMarkdown(fmt.Sprintf("小问 %d 答案：", subIndex+1), answer, 22, 6)
+		renderer.writeLabeledMarkdown(fmt.Sprintf("小问 %d 答案：", subIndex+1), answer, 24, 6, 9.2)
 		if strings.TrimSpace(sub.Analysis) != "" {
-			renderer.writeMarkdown("解析：", sub.Analysis, 28, 6)
+			renderer.writeLabeledMarkdown("解析：", sub.Analysis, 28, 6, 9.2)
 		}
 	}
+	pdf.Ln(2)
+	pdf.SetDrawColor(229, 232, 236)
+	pdf.SetLineWidth(0.18)
+	pdf.Line(18, pdf.GetY(), 192, pdf.GetY())
 	pdf.Ln(3)
+	resetPaperPDFColors(pdf)
 }
 
 func (renderer *paperPDFRenderer) writeMarkdown(prefix string, value string, x float64, lineHeight float64) {
@@ -3060,6 +3365,28 @@ func resolvePDFFontPath() (string, error) {
 		}
 	}
 	return "", errors.New("未找到兼容的中文 PDF 字体，请设置 BIGO_PDF_FONT 指向 TrueType TTF 字体文件（不支持 TTC）")
+}
+
+func resolvePDFBoldFontPath(regularFontPath string) string {
+	candidates := make([]string, 0, 8)
+	if envPath := strings.TrimSpace(os.Getenv("BIGO_PDF_BOLD_FONT")); envPath != "" {
+		candidates = append(candidates, envPath)
+	}
+	regularDir := filepath.Dir(regularFontPath)
+	candidates = append(candidates,
+		filepath.Join(regularDir, "NotoSansSC-SemiBold.ttf"),
+		filepath.Join(regularDir, "NotoSansSC-Bold.ttf"),
+		`C:\Windows\Fonts\阿里巴巴普惠体 M.ttf`,
+		`C:\Windows\Fonts\simhei.ttf`,
+		"/opt/bigo/fonts/NotoSansSC-SemiBold.ttf",
+		"/usr/share/fonts/truetype/noto/NotoSansSC-Medium.ttf",
+	)
+	for _, candidate := range candidates {
+		if isGofpdfTrueTypeFont(candidate) {
+			return candidate
+		}
+	}
+	return regularFontPath
 }
 
 func isGofpdfTrueTypeFont(path string) bool {
