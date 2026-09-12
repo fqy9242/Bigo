@@ -529,6 +529,27 @@ export function fetchTestWrongBookReminder(bookId: number) {
   return request.post<boolean>({ url: `/wrong-books/${bookId}/test-reminder` })
 }
 
+export function fetchWrongBookAIHistory(bookId: number) {
+  return request.get<Api.Bigo.WrongBookAIMessage[]>({
+    url: `/wrong-books/${bookId}/ai/history`
+  })
+}
+
+export function fetchWrongBookAIAdd(bookId: number, message: string, files: File[]) {
+  const formData = new FormData()
+  formData.append('message', message)
+  files.forEach((file) => formData.append('files', file))
+
+  return request.post<Api.Bigo.WrongBookAIAddResult>({
+    url: `/wrong-books/${bookId}/ai-add`,
+    data: formData,
+    timeout: 600000,
+    headers: {
+      'Content-Type': 'multipart/form-data'
+    }
+  })
+}
+
 export function fetchAiCurrentSession(contextBankId?: number) {
   return request.get<Api.Bigo.AiChatSession | null>({
     url: '/ai/chat/current',

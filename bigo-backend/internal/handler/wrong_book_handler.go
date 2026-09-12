@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"net/http"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
@@ -30,7 +31,47 @@ func (h *WrongBookHandler) RegisterRoutes(r *gin.RouterGroup) {
 		group.DELETE("/:bookId/items/:itemId", h.DeleteItem)
 		group.POST("/:bookId/items/:itemId/review", h.ReviewItem)
 		group.POST("/:bookId/test-reminder", h.TestReminder)
+		group.GET("/:bookId/ai/history", h.AIHistory)
+		group.POST("/:bookId/ai-add", h.AIAdd)
 	}
+}
+
+func (h *WrongBookHandler) AIHistory(c *gin.Context) {
+	bookID, ok := positivePathID(c, "bookId")
+	if !ok {
+		return
+	}
+	result, err := h.service.AIHistory(c.GetInt64("userID"), bookID)
+	if err != nil {
+		response.Error(c, 500, err.Error())
+		return
+	}
+	response.Success(c, result)
+}
+
+func (h *WrongBookHandler) AIAdd(c *gin.Context) {
+	bookID, ok := positivePathID(c, "bookId")
+	if !ok {
+		return
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 50<<20)
+	form, err := c.MultipartForm()
+	if err != nil {
+		response.Error(c, 400, "请求内容错误")
+		return
+	}
+	result, err := h.service.AIAdd(
+		c.Request.Context(),
+		c.GetInt64("userID"),
+		bookID,
+		c.PostForm("message"),
+		form.File["files"],
+	)
+	if err != nil {
+		response.Error(c, 500, err.Error())
+		return
+	}
+	response.Success(c, result)
 }
 
 func (h *WrongBookHandler) TestReminder(c *gin.Context) {

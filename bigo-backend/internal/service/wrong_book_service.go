@@ -1,9 +1,11 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"mime/multipart"
 	"net/mail"
 	"sort"
 	"strings"
@@ -15,6 +17,8 @@ import (
 	"bigo-backend-go/internal/model/dto"
 	"bigo-backend-go/internal/repository"
 )
+
+const wrongBookAIHistoryLimit = 12
 
 const (
 	wrongBookSourceAutomatic = "automatic"
@@ -281,6 +285,144 @@ func (s *WrongBookService) AddQuestionToDefault(userID, bankID, questionID int64
 	}
 	_, err = s.upsertLinkedQuestion(repository.DB, userID, *book, question, wrongBookSourceManual, true)
 	return err
+}
+
+func (s *WrongBookService) AIHistory(userID, bookID int64) ([]dto.WrongBookAIMessageVO, error) {
+	if _, err := s.ensureBookOwner(userID, bookID); err != nil {
+		return nil, err
+	}
+	var messages []model.WrongBookAIMessage
+	if err := repository.DB.Where("wrong_book_id = ? AND user_id = ?", bookID, userID).
+		Order("created_at asc, id asc").Find(&messages).Error; err != nil {
+		return nil, err
+	}
+	result := make([]dto.WrongBookAIMessageVO, 0, len(messages))
+	for _, message := range messages {
+		result = append(result, dto.WrongBookAIMessageVO{
+			ID:        message.ID,
+			Role:      strings.ToLower(message.RoleType),
+			Content:   message.Content,
+			ImageURLs: parseStringSlice(message.ImageURLsJSON),
+			CreatedAt: message.CreatedAt.Format("2006-01-02 15:04:05"),
+		})
+	}
+	return result, nil
+}
+
+func (s *WrongBookService) AIAdd(
+	ctx context.Context,
+	userID, bookID int64,
+	message string,
+	files []*multipart.FileHeader,
+) (*dto.WrongBookAIAddVO, error) {
+	book, err := s.ensureBookOwner(userID, bookID)
+	if err != nil {
+		return nil, err
+	}
+	message = strings.TrimSpace(message)
+	if message == "" && len(files) == 0 {
+		return nil, errors.New("请输入错题内容或上传题图")
+	}
+	if len(files) > 6 {
+		return nil, errors.New("每次最多上传 6 张题图")
+	}
+	imageParts, warnings, err := readAIImportFiles(files, "question")
+	if err != nil {
+		return nil, err
+	}
+	for _, part := range imageParts {
+		if !strings.HasPrefix(part.MIME, "image/") {
+			return nil, errors.New("AI 错题录入仅支持图片附件")
+		}
+	}
+	if message == "" && len(imageParts) == 0 {
+		return nil, errors.New("没有可识别的题图")
+	}
+
+	var history []model.WrongBookAIMessage
+	if err := repository.DB.Where("wrong_book_id = ? AND user_id = ?", bookID, userID).
+		Order("id desc").Limit(wrongBookAIHistoryLimit).Find(&history).Error; err != nil {
+		return nil, err
+	}
+	for left, right := 0, len(history)-1; left < right; left, right = left+1, right-1 {
+		history[left], history[right] = history[right], history[left]
+	}
+	questions, err := DefaultAiService.ParseWrongBookQuestions(ctx, message, imageParts, history)
+	if err != nil {
+		return nil, err
+	}
+
+	imageURLs := make([]string, 0, len(files))
+	for _, file := range files {
+		uploaded, err := DefaultStorageService.UploadImage(userID, file)
+		if err != nil {
+			return nil, fmt.Errorf("题图保存失败: %w", err)
+		}
+		imageURLs = append(imageURLs, uploaded.URL)
+	}
+	imageJSON := marshalStringSlice(imageURLs)
+	userContent := message
+	if userContent == "" {
+		userContent = fmt.Sprintf("上传了 %d 张题图，请帮我记录错题。", len(imageURLs))
+	}
+
+	created := make([]model.WrongBookItem, 0, len(questions))
+	reply := buildWrongBookAIReply(questions, warnings)
+	if err := repository.DB.Transaction(func(tx *gorm.DB) error {
+		userMessage := model.WrongBookAIMessage{WrongBookID: bookID, UserID: userID, RoleType: "user", Content: userContent, ImageURLsJSON: imageJSON}
+		if err := tx.Create(&userMessage).Error; err != nil {
+			return err
+		}
+		for _, question := range questions {
+			item := model.WrongBookItem{
+				WrongBookID:     bookID,
+				UserID:          userID,
+				SourceType:      wrongBookSourceAI,
+				QuestionTitle:   strings.TrimSpace(question.Title),
+				QuestionType:    normalizeQuestionType(question.Type),
+				QuestionChapter: strings.TrimSpace(question.Chapter),
+				OptionsJSON:     marshalStringSlice(question.Options),
+				Answer:          strings.TrimSpace(question.Answer),
+				Analysis:        strings.TrimSpace(question.Analysis),
+				ImageURLsJSON:   imageJSON,
+				NextReviewAt:    firstWrongBookReviewAt(*book, time.Now()),
+			}
+			if err := tx.Create(&item).Error; err != nil {
+				return err
+			}
+			created = append(created, item)
+		}
+		assistantMessage := model.WrongBookAIMessage{WrongBookID: bookID, UserID: userID, RoleType: "assistant", Content: reply}
+		return tx.Create(&assistantMessage).Error
+	}); err != nil {
+		return nil, err
+	}
+
+	createdVOs := make([]dto.WrongBookItemVO, 0, len(created))
+	for _, item := range created {
+		vo, err := s.buildItemVO(item, time.Now())
+		if err != nil {
+			return nil, err
+		}
+		createdVOs = append(createdVOs, *vo)
+	}
+	return &dto.WrongBookAIAddVO{Reply: reply, CreatedItems: createdVOs}, nil
+}
+
+func buildWrongBookAIReply(questions []dto.AIQuestionDraftVO, warnings []string) string {
+	lines := []string{fmt.Sprintf("已识别并收录 **%d 道错题**。", len(questions))}
+	for index, question := range questions {
+		lines = append(lines, fmt.Sprintf("%d. %s", index+1, truncateWrongBookRunes(strings.TrimSpace(question.Title), 80)))
+	}
+	if len(warnings) > 0 {
+		lines = append(lines, "", "提示："+strings.Join(warnings, "；"))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func marshalStringSlice(values []string) string {
+	data, _ := json.Marshal(values)
+	return string(data)
 }
 
 func (s *WrongBookService) ensureDefaultBook(userID int64) (*model.WrongBook, error) {

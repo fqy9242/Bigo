@@ -916,6 +916,61 @@ func (s *AiService) ParseQuestionImport(
 	return buildAIQuestionParseResult(payload.Questions, raw, append(fileWarnings, payload.Warnings...)), nil
 }
 
+func (s *AiService) ParseWrongBookQuestions(
+	ctx context.Context,
+	message string,
+	imageParts []aiImportFilePart,
+	history []model.WrongBookAIMessage,
+) ([]dto.AIQuestionDraftVO, error) {
+	if s == nil || s.multimodalLLM == nil {
+		return nil, errors.New("AI 服务未初始化")
+	}
+
+	messages := []llms.MessageContent{llms.TextParts(
+		schema.ChatMessageTypeSystem,
+		`你是 Bigo 的错题录入助手。请只根据用户本次发送的文字和题图提取需要收录的题目；历史对话仅用于理解用户的补充说明，不得重复提取历史题目。
+必须返回 JSON 对象：{"questions":[{"title":"题干 Markdown","type":"single|multi|judge|blank|open","chapter":"章节，可空","options":["A. ..."],"answer":"答案，可空","analysis":"解析，可空","subQuestions":[]}],"warnings":[]}。
+图片中有多道题时全部提取；看不清的内容应在 warnings 说明，不得臆造。即使用户只描述了一道错题，也要整理为一条 question。不要输出 JSON 之外的文字。`,
+	)}
+	for _, historyMessage := range history {
+		role := schema.ChatMessageTypeHuman
+		if strings.EqualFold(historyMessage.RoleType, "assistant") {
+			role = schema.ChatMessageTypeAI
+		}
+		messages = append(messages, llms.TextParts(role, truncateChatMemoryText(historyMessage.Content)))
+	}
+
+	currentParts := []llms.ContentPart{llms.TextPart("本次用户说明：\n" + strings.TrimSpace(message))}
+	for _, part := range imageParts {
+		if part.DataURL != "" {
+			currentParts = append(currentParts, llms.ImageURLPart(part.DataURL))
+		}
+	}
+	messages = append(messages, llms.MessageContent{Role: schema.ChatMessageTypeHuman, Parts: currentParts})
+	response, err := s.multimodalLLM.GenerateContent(
+		ctx,
+		messages,
+		llms.WithModel(s.multimodalModel),
+		llms.WithTemperature(0),
+		llms.WithMaxTokens(6000),
+	)
+	if err != nil {
+		return nil, err
+	}
+	if response == nil || len(response.Choices) == 0 || response.Choices[0] == nil {
+		return nil, errors.New("AI 未返回错题识别结果")
+	}
+	payload, err := parseAIQuestionPayload(response.Choices[0].Content)
+	if err != nil {
+		return nil, fmt.Errorf("AI 错题格式错误: %w", err)
+	}
+	questions := normalizeAIQuestionDrafts(payload.Questions)
+	if len(questions) == 0 {
+		return nil, errors.New("没有识别到可以收录的题目，请补充题干或上传更清晰的题图")
+	}
+	return questions, nil
+}
+
 func (s *AiService) parseQuestionImportBatches(
 	ctx context.Context,
 	batches []aiQuestionImportBatch,

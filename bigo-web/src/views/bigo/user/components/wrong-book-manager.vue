@@ -82,6 +82,12 @@
       </main>
     </div>
 
+    <WrongBookAiRecorder
+      :books="books"
+      :initial-book-id="selectedBookId"
+      @recorded="handleAIRecorded"
+    />
+
     <ElDialog v-model="dialogVisible" :title="editingBook ? '错题本设置' : '新建错题本'" width="520px">
       <ElForm label-position="top">
         <ElFormItem label="名称" required><ElInput v-model="bookForm.name" maxlength="64" show-word-limit /></ElFormItem>
@@ -116,6 +122,7 @@
   } from '@/api/bigo'
   import { Notebook, Plus } from '@element-plus/icons-vue'
   import { renderQuestionMarkdown } from '@/utils/bigo/markdown'
+  import WrongBookAiRecorder from './wrong-book-ai-recorder.vue'
   import '@/assets/styles/core/md.scss'
 
   const router = useRouter()
@@ -215,6 +222,10 @@
     if (item.reminderDue) return `第 ${item.reviewStage + 1} 阶段已到期`
     if (item.nextReviewAt) return `第 ${item.reviewStage + 1} 阶段 · ${item.nextReviewAt} 复习`
     return '未启用定期复习'
+  }
+  async function handleAIRecorded(bookId: number): Promise<void> {
+    await loadBooks()
+    if (selectedBookId.value === bookId) await loadItems()
   }
   watch([selectedBookId, includeMastered], () => void loadItems())
   onMounted(() => void loadBooks())
