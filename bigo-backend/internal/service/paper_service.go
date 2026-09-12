@@ -231,7 +231,8 @@ func (s *BankService) GradePaperImages(
 	if !confirmExternalAI {
 		return nil, errors.New("请先确认允许将答卷图片发送到当前配置的外部 AI 服务")
 	}
-	if _, err := s.ensureBankReadable(userID, bankID); err != nil {
+	bank, err := s.ensureBankReadable(userID, bankID)
+	if err != nil {
 		return nil, err
 	}
 
@@ -259,10 +260,14 @@ func (s *BankService) GradePaperImages(
 		totalScore = 100
 		hasConfiguredScores = false
 	}
+	gradingRules, subjectName, err := loadGradingRulesForBank(bank)
+	if err != nil {
+		return nil, err
+	}
 
 	aiQuestions := make([]aiPaperQuestion, 0, len(questions))
 	for index, question := range questions {
-		aiQuestions = append(aiQuestions, aiPaperQuestion{
+		aiQuestion := aiPaperQuestion{
 			ID:              question.ID,
 			Index:           index + 1,
 			Type:            normalizeQuestionType(question.Type),
@@ -272,7 +277,15 @@ func (s *BankService) GradePaperImages(
 			Analysis:        question.Analysis,
 			SubQuestions:    question.SubQuestions,
 			MaxScore:        scores[question.ID],
+		}
+		aiQuestion.GradingRules = matchGradingRules(gradingRules, gradingRuleContext{
+			SubjectName:  subjectName,
+			BankName:     bank.Name,
+			QuestionType: aiQuestion.Type,
+			QuestionText: gradingRuleQuestionText(question),
+			MaxScore:     aiQuestion.MaxScore,
 		})
+		aiQuestions = append(aiQuestions, aiQuestion)
 	}
 
 	payload, err := DefaultAiService.GradePaperImages(ctx, aiQuestions, imageParts)
@@ -461,11 +474,24 @@ func normalizePaperGradeItems(aiQuestions []aiPaperQuestion, aiItems []aiPaperGr
 			Correct:          correct,
 			Confidence:       confidence,
 			Feedback:         feedback,
+			AppliedRules:     appliedGradingRuleVOs(question.GradingRules),
 		}
 		result = append(result, item)
 		total += awarded
 	}
 	return result, roundPaperScore(total)
+}
+
+func gradingRuleQuestionText(question dto.BankQuestionVO) string {
+	var builder strings.Builder
+	builder.WriteString(stripPaperText(question.Title))
+	builder.WriteString("\n")
+	builder.WriteString(stripPaperText(question.Chapter))
+	for _, subQuestion := range question.SubQuestions {
+		builder.WriteString("\n")
+		builder.WriteString(stripPaperText(subQuestion.Title))
+	}
+	return builder.String()
 }
 
 func clampPaperScore(score float64, maxScore float64) float64 {

@@ -232,6 +232,46 @@ declare namespace Api {
       correct: boolean
       confidence: number
       feedback: string
+      appliedRules: AppliedGradingRule[]
+    }
+
+    interface AppliedGradingRule {
+      id: number
+      name: string
+      builtIn: boolean
+      priority: number
+    }
+
+    interface GradingRule {
+      id: number
+      name: string
+      description?: string
+      subjectPattern?: string
+      bankPattern?: string
+      questionType: QuestionType | 'any'
+      questionPattern?: string
+      minFullScore: number
+      maxFullScore: number
+      priority: number
+      instruction: string
+      enabled: boolean
+      builtIn: boolean
+      createdAt: string
+      updatedAt: string
+    }
+
+    interface SaveGradingRulePayload {
+      name: string
+      description?: string
+      subjectPattern?: string
+      bankPattern?: string
+      questionType: QuestionType | 'any'
+      questionPattern?: string
+      minFullScore: number
+      maxFullScore: number
+      priority: number
+      instruction: string
+      enabled: boolean
     }
 
     interface PaperGradeResult {

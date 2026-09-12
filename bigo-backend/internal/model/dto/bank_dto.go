@@ -223,17 +223,18 @@ type PaperExamVO struct {
 }
 
 type PaperGradeQuestionVO struct {
-	QuestionID       int64   `json:"questionId"`
-	Index            int     `json:"index"`
-	Type             string  `json:"type"`
-	Title            string  `json:"title"`
-	RecognizedAnswer string  `json:"recognizedAnswer"`
-	CorrectAnswer    string  `json:"correctAnswer"`
-	AwardedScore     float64 `json:"awardedScore"`
-	MaxScore         float64 `json:"maxScore"`
-	Correct          bool    `json:"correct"`
-	Confidence       int     `json:"confidence"`
-	Feedback         string  `json:"feedback"`
+	QuestionID       int64                  `json:"questionId"`
+	Index            int                    `json:"index"`
+	Type             string                 `json:"type"`
+	Title            string                 `json:"title"`
+	RecognizedAnswer string                 `json:"recognizedAnswer"`
+	CorrectAnswer    string                 `json:"correctAnswer"`
+	AwardedScore     float64                `json:"awardedScore"`
+	MaxScore         float64                `json:"maxScore"`
+	Correct          bool                   `json:"correct"`
+	Confidence       int                    `json:"confidence"`
+	Feedback         string                 `json:"feedback"`
+	AppliedRules     []AppliedGradingRuleVO `json:"appliedRules"`
 }
 
 type PaperGradeResultVO struct {

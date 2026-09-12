@@ -90,6 +90,7 @@ type aiPaperQuestion struct {
 	Analysis        string
 	SubQuestions    []dto.OpenSubQuestionVO
 	MaxScore        float64
+	GradingRules    []appliedGradingRule
 }
 
 type aiPaperGradeItem struct {
@@ -1123,6 +1124,18 @@ func buildPaperGradePrompt(questions []aiPaperQuestion) string {
 			if analysis := strings.TrimSpace(stripPaperText(subQuestion.Analysis)); analysis != "" {
 				builder.WriteString(fmt.Sprintf("小问 %d 解析：%s\n", index+1, truncateRunes(analysis, 1500)))
 			}
+		}
+		if len(question.GradingRules) > 0 {
+			builder.WriteString("本题适用的阅卷规则（已由系统按科目、题库、题型、题干和满分自动匹配）：\n")
+			for _, rule := range question.GradingRules {
+				builder.WriteString(fmt.Sprintf(
+					"- [优先级 %d] %s：%s\n",
+					rule.Priority,
+					truncateRunes(stripPaperText(rule.Name), 120),
+					truncateRunes(stripPaperText(rule.Instruction), 2000),
+				))
+			}
+			builder.WriteString("如规则之间存在冲突，以优先级更高、匹配条件更具体的规则为准。条件式规则仅在学生作答满足其条件时使用。\n")
 		}
 		builder.WriteString("\n")
 	}

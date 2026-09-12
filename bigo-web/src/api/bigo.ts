@@ -324,15 +324,18 @@ export async function fetchExportWrongBookPdf(
     : accessToken
       ? `Bearer ${accessToken}`
       : ''
-  const response = await fetch(`${import.meta.env.VITE_API_URL}/banks/${bankId}/wrong-book/export`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(normalizedToken ? { Authorization: normalizedToken } : {}),
-      ...(userStore.info?.userId ? { 'X-USER-ID': String(userStore.info.userId) } : {})
-    },
-    body: JSON.stringify(payload)
-  })
+  const response = await fetch(
+    `${import.meta.env.VITE_API_URL}/banks/${bankId}/wrong-book/export`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(normalizedToken ? { Authorization: normalizedToken } : {}),
+        ...(userStore.info?.userId ? { 'X-USER-ID': String(userStore.info.userId) } : {})
+      },
+      body: JSON.stringify(payload)
+    }
+  )
 
   const contentType = response.headers.get('content-type') || ''
   if (contentType.includes('application/json')) {
@@ -371,6 +374,35 @@ export function fetchGradePaperImages(bankId: number, paperId: number, images: F
     headers: {
       'Content-Type': 'multipart/form-data'
     }
+  })
+}
+
+export function fetchGradingRules() {
+  return request.get<Api.Bigo.GradingRule[]>({
+    url: '/grading-rules'
+  })
+}
+
+export function fetchCreateGradingRule(payload: Api.Bigo.SaveGradingRulePayload) {
+  return request.post<Api.Bigo.GradingRule>({
+    url: '/grading-rules',
+    params: payload,
+    showSuccessMessage: true
+  })
+}
+
+export function fetchUpdateGradingRule(ruleId: number, payload: Api.Bigo.SaveGradingRulePayload) {
+  return request.put<Api.Bigo.GradingRule>({
+    url: `/grading-rules/${ruleId}`,
+    params: payload,
+    showSuccessMessage: true
+  })
+}
+
+export function fetchDeleteGradingRule(ruleId: number) {
+  return request.del<boolean>({
+    url: `/grading-rules/${ruleId}`,
+    showSuccessMessage: true
   })
 }
 

@@ -74,6 +74,7 @@ func autoMigrate() {
 		&model.UserWrongQuestionBookmark{},
 		&model.QuestionNote{},
 		&model.PaperExam{},
+		&model.GradingRule{},
 		&model.PaperGrade{},
 		&model.UserBadge{},
 		&model.UserStudyDaily{},
@@ -81,7 +82,58 @@ func autoMigrate() {
 	if err != nil {
 		log.Fatalf("auto migrate failed: %v", err)
 	}
+	seedDefaultGradingRules()
 	log.Println("Database migration completed.")
+}
+
+func seedDefaultGradingRules() {
+	defaults := []model.GradingRule{
+		{
+			Name:         "默认阅卷规则",
+			Description:  "所有题型的基础评分边界与人工复核要求",
+			QuestionType: "any",
+			Priority:     0,
+			Instruction:  "严格依据题干、参考答案和满分评分；不因措辞不同扣分，不得给出超过满分或低于 0 分的分数。答案无法识别、题号无法对应或关键信息含糊时给 0 分并明确提示人工复核，不得猜测学生作答。",
+			Enabled:      true,
+			BuiltIn:      true,
+		},
+		{
+			Name:         "默认主观题分档规则",
+			Description:  "问答题、算法题与综合题的通用分步评分规则",
+			QuestionType: "open",
+			Priority:     10,
+			Instruction:  "开放题按核心结论、关键步骤、推导完整性和最终结果分步给分。方法与参考答案不同但逻辑正确时应正常得分；结论正确但缺少关键过程时不应直接给满分；局部错误只扣除受影响部分，不重复扣分。",
+			Enabled:      true,
+			BuiltIn:      true,
+		},
+		{
+			Name:           "408 数据结构暴力解评分规则",
+			Description:    "15 分数据结构算法题中，正确暴力解的分档标准",
+			SubjectPattern: "数据结构",
+			QuestionType:   "open",
+			MinFullScore:   15,
+			MaxFullScore:   15,
+			Priority:       100,
+			Instruction:    "当题目属于算法或程序设计且学生采用暴力解时：若算法逻辑、边界处理和结果没有实质错误，不因复杂度非最优而判零分；满分 15 分时给 10-13 分。只有核心思路正确或复杂度分析缺失时给 10-11 分，步骤完整、边界清晰且可正确执行时给 12-13 分。达到题目要求的较优复杂度且完整正确可给 14-15 分。若暴力解存在逻辑错误、遗漏情况或结果错误，仍应按实际错误扣分，不设置保底分。",
+			Enabled:        true,
+			BuiltIn:        true,
+		},
+	}
+
+	for _, rule := range defaults {
+		var count int64
+		if err := DB.Model(&model.GradingRule{}).
+			Where("owner_user_id = ? AND built_in = ? AND name = ?", 0, true, rule.Name).
+			Count(&count).Error; err != nil {
+			log.Printf("failed to check default grading rule %q: %v", rule.Name, err)
+			continue
+		}
+		if count == 0 {
+			if err := DB.Create(&rule).Error; err != nil {
+				log.Printf("failed to seed default grading rule %q: %v", rule.Name, err)
+			}
+		}
+	}
 }
 
 func parseLogLevel(value string) logger.LogLevel {

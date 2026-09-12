@@ -70,8 +70,14 @@ func TestBuildPaperGradePromptContainsStableQuestionIDsAndScores(t *testing.T) {
 		ReferenceAnswer: "B",
 		SubQuestions:    []dto.OpenSubQuestionVO{{Title: "小问题干", Answer: "小问答案"}},
 		MaxScore:        2.5,
+		GradingRules: []appliedGradingRule{{
+			ID:          9,
+			Name:        "算法分档",
+			Instruction: "正确暴力解给部分分",
+			Priority:    80,
+		}},
 	}})
-	for _, expected := range []string{"questionId=42", "试卷题号=3", "满分：2.5", "参考答案：B", "小问答案"} {
+	for _, expected := range []string{"questionId=42", "试卷题号=3", "满分：2.5", "参考答案：B", "小问答案", "算法分档", "正确暴力解给部分分"} {
 		if !strings.Contains(prompt, expected) {
 			t.Fatalf("expected prompt to contain %q", expected)
 		}

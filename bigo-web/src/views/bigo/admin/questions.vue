@@ -20,6 +20,7 @@
           <ElButton type="primary" plain :disabled="!currentBankId" @click="openPaperGradeDialog">
             AI 图片阅卷
           </ElButton>
+          <ElButton @click="router.push({ name: 'AdminGradingRules' })">阅卷规则</ElButton>
           <ElButton
             type="warning"
             plain
@@ -569,12 +570,12 @@
       </template>
     </ElDialog>
 
-    <ElDialog v-model="paperGradeVisible" title="AI 图片阅卷" width="920px" destroy-on-close>
+    <ElDialog v-model="paperGradeVisible" title="AI 图片阅卷" width="1100px" destroy-on-close>
       <ElAlert
         type="info"
         show-icon
         :closable="false"
-        title="先选择从本题库导出的试卷，再按页码顺序上传写完的答卷照片。未设置分值的试卷将按 100 分等权评分。"
+        title="先选择从本题库导出的试卷，再按页码顺序上传写完的答卷照片。系统会按科目、题库、题型、题干和满分自动匹配阅卷规则。"
       />
 
       <ElForm class="paper-grade-form" label-width="100px">
@@ -663,6 +664,22 @@
               {{ formatPaperScoreValue(scope.row.maxScore) }}
             </template>
           </ElTableColumn>
+          <ElTableColumn label="命中规则" min-width="180">
+            <template #default="scope">
+              <ElSpace v-if="scope.row.appliedRules?.length" wrap :size="4">
+                <ElTag
+                  v-for="rule in scope.row.appliedRules"
+                  :key="rule.id"
+                  size="small"
+                  :type="rule.builtIn ? 'info' : 'primary'"
+                  effect="plain"
+                >
+                  {{ rule.name }}
+                </ElTag>
+              </ElSpace>
+              <span v-else class="text-gray-400">严格答案判定</span>
+            </template>
+          </ElTableColumn>
           <ElTableColumn label="置信度" width="88" align="center">
             <template #default="scope">{{ scope.row.confidence }}%</template>
           </ElTableColumn>
@@ -726,6 +743,7 @@
   type QuestionSort = 'id_desc' | 'id_asc' | 'wrong_first' | 'unanswered_first'
 
   const route = useRoute()
+  const router = useRouter()
   const loading = ref(false)
   const tableLoading = ref(false)
   const aiFilling = ref(false)
@@ -950,7 +968,7 @@
     return (question.options || [])
       .map((item) => String(item || '').trim())
       .filter(Boolean)
-      .map((item) => item.replace(/^[A-Ha-h][\.、\s]+/, '').trim())
+      .map((item) => item.replace(/^[A-Ha-h][.、\s]+/, '').trim())
   }
 
   function questionTitleSummary(question: Api.Bigo.QuestionItem): string {
@@ -958,7 +976,7 @@
     const normalized = rawTitle
       .replace(/!\[[^\]]*]\([^)]+\)/g, '[图片]')
       .replace(/```[\s\S]*?```/g, '[代码]')
-      .replace(/[#>*_`~\[\]()]/g, '')
+      .replace(/[#>*_`~[\]()]/g, '')
       .replace(/\s+/g, ' ')
       .trim()
 
@@ -1026,7 +1044,7 @@
     return optionInputs.value
       .map((item) => String(item || '').trim())
       .filter(Boolean)
-      .map((item) => item.replace(/^[A-Ha-h][\.、\s]+/, '').trim())
+      .map((item) => item.replace(/^[A-Ha-h][.、\s]+/, '').trim())
   }
 
   function addSubQuestion(): void {

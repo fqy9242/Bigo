@@ -81,6 +81,10 @@ func main() {
 			// 注册题库路由
 			bankHandler := handler.NewBankHandler()
 			bankHandler.RegisterRoutes(protectedV1)
+
+			// 注册 AI 阅卷规则管理路由
+			gradingRuleHandler := handler.NewGradingRuleHandler()
+			gradingRuleHandler.RegisterRoutes(protectedV1)
 		}
 	}
 

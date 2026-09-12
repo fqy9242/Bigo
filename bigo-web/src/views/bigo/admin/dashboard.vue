@@ -10,6 +10,7 @@
             <ElButton type="primary" @click="refresh" :loading="loading">刷新数据</ElButton>
             <ElButton @click="router.push({ name: 'AdminBanks' })">题库管理</ElButton>
             <ElButton @click="router.push({ name: 'AdminQuestions' })">题目管理</ElButton>
+            <ElButton @click="router.push({ name: 'AdminGradingRules' })">阅卷规则</ElButton>
           </ElSpace>
         </div>
         <div class="hero-status">
@@ -58,12 +59,28 @@
               </template>
             </ElTableColumn>
             <ElTableColumn label="题量" width="120">
-              <template #default="scope">{{ scope.row.studiedCount || 0 }}/{{ scope.row.totalCount || 0 }}</template>
+              <template #default="scope"
+                >{{ scope.row.studiedCount || 0 }}/{{ scope.row.totalCount || 0 }}</template
+              >
             </ElTableColumn>
             <ElTableColumn label="状态" width="110">
               <template #default="scope">
-                <ElTag :type="scope.row.progress >= 100 ? 'success' : scope.row.progress >= 60 ? 'warning' : 'info'">
-                  {{ scope.row.progress >= 100 ? '完成' : scope.row.progress >= 60 ? '推进中' : '待强化' }}
+                <ElTag
+                  :type="
+                    scope.row.progress >= 100
+                      ? 'success'
+                      : scope.row.progress >= 60
+                        ? 'warning'
+                        : 'info'
+                  "
+                >
+                  {{
+                    scope.row.progress >= 100
+                      ? '完成'
+                      : scope.row.progress >= 60
+                        ? '推进中'
+                        : '待强化'
+                  }}
                 </ElTag>
               </template>
             </ElTableColumn>
@@ -143,11 +160,15 @@
 
   const summary = computed(() => {
     const bankCount = banks.value.length
-    const questionCount = details.value.reduce((sum, item) => sum + (item.detail.questions?.length || 0), 0)
+    const questionCount = details.value.reduce(
+      (sum, item) => sum + (item.detail.questions?.length || 0),
+      0
+    )
     const completedBanks = banks.value.filter((item) => (item.progress || 0) >= 100).length
-    const avgProgress = bankCount > 0
-      ? banks.value.reduce((sum, item) => sum + (item.progress || 0), 0) / bankCount
-      : 0
+    const avgProgress =
+      bankCount > 0
+        ? banks.value.reduce((sum, item) => sum + (item.progress || 0), 0) / bankCount
+        : 0
 
     let answered = 0
     let correct = 0
@@ -229,7 +250,9 @@
     }
 
     const normalizeType = (type: string | undefined) => {
-      const value = String(type || '').trim().toLowerCase()
+      const value = String(type || '')
+        .trim()
+        .toLowerCase()
       if (['single', 'single_choice', 'single-choice', 'radio'].includes(value)) {
         return 'single'
       }
@@ -297,11 +320,15 @@
     return [
       {
         type: lowProgress > 0 ? 'warning' : 'success',
-        text: lowProgress > 0 ? `${lowProgress} 个题库进度低于 40%，建议安排专项推进。` : '所有题库进度整体良好。'
+        text:
+          lowProgress > 0
+            ? `${lowProgress} 个题库进度低于 40%，建议安排专项推进。`
+            : '所有题库进度整体良好。'
       },
       {
         type: noQuestion > 0 ? 'danger' : 'success',
-        text: noQuestion > 0 ? `${noQuestion} 个题库暂无题目，请及时导入。` : '所有题库均已配置题目。'
+        text:
+          noQuestion > 0 ? `${noQuestion} 个题库暂无题目，请及时导入。` : '所有题库均已配置题目。'
       },
       {
         type: 'primary',

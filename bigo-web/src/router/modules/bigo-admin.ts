@@ -42,6 +42,17 @@ export const bigoAdminRoutes: AppRouteRecord = {
         keepAlive: true,
         roles: ['R_ADMIN', 'R_SUPER']
       }
+    },
+    {
+      path: 'grading-rules',
+      name: 'AdminGradingRules',
+      component: '/bigo/admin/grading-rules',
+      meta: {
+        title: '阅卷规则',
+        icon: 'ri:scales-3-line',
+        keepAlive: true,
+        roles: ['R_ADMIN', 'R_SUPER']
+      }
     }
   ]
 }

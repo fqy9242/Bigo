@@ -154,6 +154,30 @@ func (PaperExam) TableName() string {
 	return "paper_exam"
 }
 
+// GradingRule stores reusable AI paper-grading instructions. Built-in rules use
+// owner_user_id=0, while custom rules belong to the owner of a question bank.
+type GradingRule struct {
+	BaseEntity
+	ID              int64   `gorm:"primaryKey;autoIncrement" json:"id"`
+	OwnerUserID     int64   `gorm:"column:owner_user_id;not null;default:0;index" json:"ownerUserId"`
+	Name            string  `gorm:"column:name;type:varchar(128);not null" json:"name"`
+	Description     string  `gorm:"column:description;type:varchar(512)" json:"description"`
+	SubjectPattern  string  `gorm:"column:subject_pattern;type:varchar(128)" json:"subjectPattern"`
+	BankPattern     string  `gorm:"column:bank_pattern;type:varchar(128)" json:"bankPattern"`
+	QuestionType    string  `gorm:"column:question_type;type:varchar(32);not null;default:'any'" json:"questionType"`
+	QuestionPattern string  `gorm:"column:question_pattern;type:varchar(512)" json:"questionPattern"`
+	MinFullScore    float64 `gorm:"column:min_full_score;type:decimal(10,2);not null;default:0" json:"minFullScore"`
+	MaxFullScore    float64 `gorm:"column:max_full_score;type:decimal(10,2);not null;default:0" json:"maxFullScore"`
+	Priority        int     `gorm:"column:priority;not null;default:0;index" json:"priority"`
+	Instruction     string  `gorm:"column:instruction;type:longtext;not null" json:"instruction"`
+	Enabled         bool    `gorm:"column:enabled;not null;index" json:"enabled"`
+	BuiltIn         bool    `gorm:"column:built_in;not null;default:false;index" json:"builtIn"`
+}
+
+func (GradingRule) TableName() string {
+	return "grading_rule"
+}
+
 // PaperGrade stores normalized AI grading results without retaining uploaded answer images.
 type PaperGrade struct {
 	BaseEntity
