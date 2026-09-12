@@ -18,9 +18,12 @@ type LoginResponse struct {
 }
 
 type LoginUserVO struct {
-	ID        int64    `json:"id"`
-	Account   string   `json:"account"`
-	Nickname  string   `json:"nickname"`
-	AvatarUrl string   `json:"avatarUrl"`
-	Roles     []string `json:"roles"`
+	ID          int64    `json:"id"`
+	Account     string   `json:"account"`
+	Name        string   `json:"name"`
+	Nickname    string   `json:"nickname"`
+	Avatar      string   `json:"avatar"`
+	AvatarURL   string   `json:"avatarUrl"`
+	Roles       []string `json:"roles"`
+	Permissions []string `json:"permissions"`
 }

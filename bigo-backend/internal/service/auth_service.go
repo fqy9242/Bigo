@@ -2,6 +2,7 @@ package service
 
 import (
 	"errors"
+	"sort"
 	"time"
 
 	"gorm.io/gorm"
@@ -45,17 +46,77 @@ func (s *AuthService) Login(req dto.LoginRequest) (*dto.LoginResponse, error) {
 	}
 	repository.DB.Create(&session)
 
+	loginUser, err := s.buildLoginUser(user)
+	if err != nil {
+		return nil, err
+	}
+
 	return &dto.LoginResponse{
 		Token:     token,
 		ExpiresIn: 7 * 24 * 3600,
-		User: dto.LoginUserVO{
-			ID:        user.ID,
-			Account:   user.Account,
-			Nickname:  user.Nickname,
-			AvatarUrl: user.AvatarURL,
-			Roles:     []string{"ROLE_USER"}, // TODO: 查询真实角色
-		},
+		User:      *loginUser,
 	}, nil
+}
+
+func (s *AuthService) CurrentUser(userID int64) (*dto.LoginUserVO, error) {
+	var user model.UserAccount
+	if err := repository.DB.First(&user, userID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, errors.New("用户不存在")
+		}
+		return nil, err
+	}
+	return s.buildLoginUser(user)
+}
+
+func (s *AuthService) buildLoginUser(user model.UserAccount) (*dto.LoginUserVO, error) {
+	roles := make([]string, 0)
+	err := repository.DB.Table("sys_role AS r").
+		Distinct("r.role_code").
+		Joins("JOIN sys_user_role AS ur ON ur.role_id = r.id AND ur.deleted_at IS NULL").
+		Where("ur.user_id = ? AND r.enabled = ? AND r.deleted_at IS NULL", user.ID, true).
+		Pluck("r.role_code", &roles).Error
+	if err != nil {
+		return nil, err
+	}
+	if len(roles) == 0 {
+		roles = []string{defaultRoleForAccount(user.Account)}
+	}
+
+	permissions := make([]string, 0)
+	err = repository.DB.Table("sys_permission AS p").
+		Distinct("p.permission_code").
+		Joins("JOIN sys_role_permission AS rp ON rp.permission_id = p.id AND rp.deleted_at IS NULL").
+		Joins("JOIN sys_user_role AS ur ON ur.role_id = rp.role_id AND ur.deleted_at IS NULL").
+		Joins("JOIN sys_role AS r ON r.id = ur.role_id AND r.deleted_at IS NULL AND r.enabled = ?", true).
+		Where("ur.user_id = ? AND p.deleted_at IS NULL", user.ID).
+		Pluck("p.permission_code", &permissions).Error
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(roles)
+	sort.Strings(permissions)
+	return &dto.LoginUserVO{
+		ID:          user.ID,
+		Account:     user.Account,
+		Name:        user.Nickname,
+		Nickname:    user.Nickname,
+		Avatar:      user.AvatarURL,
+		AvatarURL:   user.AvatarURL,
+		Roles:       roles,
+		Permissions: permissions,
+	}, nil
+}
+
+func defaultRoleForAccount(account string) string {
+	switch account {
+	case "admin":
+		return "R_ADMIN"
+	case "root":
+		return "R_SUPER"
+	default:
+		return "R_USER"
+	}
 }
 
 func (s *AuthService) Register(req dto.RegisterRequest) (*dto.LoginResponse, error) {
@@ -79,6 +140,10 @@ func (s *AuthService) Register(req dto.RegisterRequest) (*dto.LoginResponse, err
 
 	if err := repository.DB.Create(&user).Error; err != nil {
 		return nil, err
+	}
+	var role model.SysRole
+	if err := repository.DB.Where("role_code = ? AND enabled = ?", "R_USER", true).First(&role).Error; err == nil {
+		_ = repository.DB.Create(&model.SysUserRole{UserID: user.ID, RoleID: role.ID}).Error
 	}
 
 	// 自动登录

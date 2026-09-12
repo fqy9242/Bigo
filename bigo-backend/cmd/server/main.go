@@ -56,17 +56,7 @@ func main() {
 		protectedV1 := apiV1.Group("")
 		protectedV1.Use(middleware.JWTAuthMiddleware())
 		{
-			// 测试自身信息
-			protectedV1.GET("/auth/me", func(c *gin.Context) {
-				userID := c.GetInt64("userID")
-				c.JSON(200, gin.H{
-					"code":    200,
-					"message": "success",
-					"data": gin.H{
-						"userId": userID,
-					},
-				})
-			})
+			protectedV1.GET("/auth/me", authHandler.Me)
 
 			// 注册用户路由
 			userHandler := handler.NewUserHandler()

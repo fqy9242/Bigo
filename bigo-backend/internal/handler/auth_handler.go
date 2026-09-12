@@ -58,3 +58,12 @@ func (h *AuthHandler) Register(c *gin.Context) {
 
 	response.Success(c, res)
 }
+
+func (h *AuthHandler) Me(c *gin.Context) {
+	result, err := h.authService.CurrentUser(c.GetInt64("userID"))
+	if err != nil {
+		response.Error(c, 500, err.Error())
+		return
+	}
+	response.Success(c, result)
+}
