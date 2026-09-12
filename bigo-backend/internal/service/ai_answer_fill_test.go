@@ -1,8 +1,15 @@
 package service
 
 import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
+
+	"bigo-backend-go/internal/config"
 )
 
 func TestBuildAIAnswerBatchesIsolatesImageQuestions(t *testing.T) {
@@ -77,6 +84,54 @@ func TestBuildMissingAnswerPromptOmitsImageURLAndBoundsOpenAnswer(t *testing.T) 
 	}
 	if !strings.Contains(prompt, "[题图已附]") || !strings.Contains(prompt, "1200 个汉字以内") {
 		t.Fatalf("expected image marker and open-answer length bound, got: %s", prompt)
+	}
+}
+
+func TestGenerateMissingAnswerBatchDirectUsesStructuredVisionRequest(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Header.Get("Authorization") != "Bearer test-key" {
+			t.Fatalf("unexpected authorization header")
+		}
+		var payload directChatRequest
+		if err := json.NewDecoder(request.Body).Decode(&payload); err != nil {
+			t.Fatal(err)
+		}
+		if payload.ResponseFormat["type"] != "json_object" || len(payload.Messages) != 2 {
+			t.Fatalf("unexpected structured request: %#v", payload)
+		}
+		if _, ok := payload.Messages[0].Content.(string); !ok {
+			t.Fatalf("expected plain system content, got %#v", payload.Messages[0].Content)
+		}
+		if _, ok := payload.Messages[1].Content.([]interface{}); !ok {
+			t.Fatalf("expected multimodal user content, got %#v", payload.Messages[1].Content)
+		}
+		writer.Header().Set("Content-Type", "application/json")
+		_, _ = writer.Write([]byte(`{"choices":[{"message":{"content":"{\"answers\":[{\"questionId\":7,\"answer\":\"B\",\"reason\":\"\"}]}"},"finish_reason":"stop"}]}`))
+	}))
+	defer server.Close()
+
+	service := &AiService{
+		multimodalModel: "Qwen/Qwen3-VL-32B-Instruct",
+		multimodalConfig: config.AIProviderConfig{
+			BaseURL: server.URL,
+			APIKey:  "test-key",
+		},
+		multimodalHTTPClient: &http.Client{Timeout: time.Second},
+	}
+	answers, err := service.generateMissingAnswerBatchDirect(context.Background(), aiAnswerBatch{
+		HasImages: true,
+		Questions: []aiAnswerQuestion{{
+			ID:      7,
+			Type:    "single",
+			Title:   "观察图片 ![题图](https://example.com/question.png)",
+			Options: []string{"甲", "乙"},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(answers) != 1 || answers[0].QuestionID != 7 || answers[0].Answer != "B" {
+		t.Fatalf("unexpected answers: %#v", answers)
 	}
 }
 

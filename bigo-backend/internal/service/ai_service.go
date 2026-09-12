@@ -24,10 +24,12 @@ import (
 )
 
 type AiService struct {
-	chatLLM         llms.Model
-	chatModel       string
-	multimodalLLM   llms.Model
-	multimodalModel string
+	chatLLM              llms.Model
+	chatModel            string
+	multimodalLLM        llms.Model
+	multimodalModel      string
+	multimodalConfig     config.AIProviderConfig
+	multimodalHTTPClient *http.Client
 }
 
 var DefaultAiService *AiService
@@ -140,10 +142,12 @@ func InitAiService(cfg config.AIConfig) error {
 	}
 
 	DefaultAiService = &AiService{
-		chatLLM:         chatLLM,
-		chatModel:       chatModel,
-		multimodalLLM:   multimodalLLM,
-		multimodalModel: multimodalModel,
+		chatLLM:              chatLLM,
+		chatModel:            chatModel,
+		multimodalLLM:        multimodalLLM,
+		multimodalModel:      multimodalModel,
+		multimodalConfig:     cfg.Multimodal,
+		multimodalHTTPClient: &http.Client{Timeout: 5 * time.Minute},
 	}
 	return nil
 }
@@ -342,6 +346,10 @@ func (s *AiService) generateMissingAnswerBatch(
 	ctx context.Context,
 	batch aiAnswerBatch,
 ) ([]aiAnswerSuggestion, error) {
+	if shouldForceJSONObjectMode(s.multimodalConfig) {
+		return s.generateMissingAnswerBatchDirect(ctx, batch)
+	}
+
 	parts := []llms.ContentPart{llms.TextPart(buildMissingAnswerPrompt(batch.Questions))}
 	if batch.HasImages && len(batch.Questions) == 1 {
 		parts = append(parts, markdownImageParts(batch.Questions[0].Title, aiAnswerMaxImagesPerQuestion)...)
@@ -374,6 +382,102 @@ func (s *AiService) generateMissingAnswerBatch(
 		return nil, fmt.Errorf("AI 答案格式错误: %w", err)
 	}
 	return payload.Answers, nil
+}
+
+type directChatMessage struct {
+	Role    string      `json:"role"`
+	Content interface{} `json:"content"`
+}
+
+type directChatRequest struct {
+	Model          string              `json:"model"`
+	Messages       []directChatMessage `json:"messages"`
+	Temperature    float64             `json:"temperature"`
+	MaxTokens      int                 `json:"max_tokens"`
+	ResponseFormat map[string]string   `json:"response_format"`
+}
+
+type directChatResponse struct {
+	Choices []struct {
+		Message struct {
+			Content string `json:"content"`
+		} `json:"message"`
+		FinishReason string `json:"finish_reason"`
+	} `json:"choices"`
+}
+
+func (s *AiService) generateMissingAnswerBatchDirect(
+	ctx context.Context,
+	batch aiAnswerBatch,
+) ([]aiAnswerSuggestion, error) {
+	prompt := buildMissingAnswerPrompt(batch.Questions)
+	var userContent interface{} = prompt
+	if batch.HasImages && len(batch.Questions) == 1 {
+		parts := []map[string]interface{}{{"type": "text", "text": prompt}}
+		for _, imageURL := range markdownImageURLs(batch.Questions[0].Title, aiAnswerMaxImagesPerQuestion) {
+			parts = append(parts, map[string]interface{}{
+				"type":      "image_url",
+				"image_url": map[string]string{"url": imageURL},
+			})
+		}
+		userContent = parts
+	}
+
+	payload := directChatRequest{
+		Model: s.multimodalModel,
+		Messages: []directChatMessage{
+			{Role: "system", Content: "你是严谨的题库答案生成助手。只返回合法 JSON，不输出 Markdown 代码块。"},
+			{Role: "user", Content: userContent},
+		},
+		Temperature:    0,
+		MaxTokens:      answerBatchMaxTokens(batch),
+		ResponseFormat: map[string]string{"type": "json_object"},
+	}
+	requestBody, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	endpoint := strings.TrimRight(strings.TrimSpace(s.multimodalConfig.BaseURL), "/") + "/chat/completions"
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(requestBody))
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("Content-Type", "application/json")
+	if apiKey := strings.TrimSpace(s.multimodalConfig.APIKey); apiKey != "" {
+		request.Header.Set("Authorization", "Bearer "+apiKey)
+	}
+	client := s.multimodalHTTPClient
+	if client == nil {
+		client = &http.Client{Timeout: 5 * time.Minute}
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
+		body, _ := io.ReadAll(io.LimitReader(response.Body, 1024))
+		return nil, fmt.Errorf("API returned unexpected status code: %d: %s", response.StatusCode, strings.TrimSpace(string(body)))
+	}
+
+	var decoded directChatResponse
+	if err := json.NewDecoder(response.Body).Decode(&decoded); err != nil {
+		return nil, err
+	}
+	if len(decoded.Choices) == 0 {
+		return nil, errors.New("AI 未返回答案")
+	}
+	content := decoded.Choices[0].Message.Content
+	parsed, err := parseAIAnswerPayload(content)
+	if err != nil {
+		return nil, fmt.Errorf(
+			"AI 答案格式错误（finish_reason=%s，字符数=%d）: %w",
+			decoded.Choices[0].FinishReason,
+			len([]rune(content)),
+			err,
+		)
+	}
+	return parsed.Answers, nil
 }
 
 func (s *AiService) History(userID int64, page, limit int) (*dto.AiChatHistoryVO, error) {
@@ -1236,12 +1340,20 @@ func parsePaperGradePayload(raw string) (aiPaperGradePayload, error) {
 }
 
 func markdownImageParts(markdown string, limit int) []llms.ContentPart {
+	urls := markdownImageURLs(markdown, limit)
+	parts := make([]llms.ContentPart, 0, len(urls))
+	for _, url := range urls {
+		parts = append(parts, llms.ImageURLPart(url))
+	}
+	return parts
+}
+
+func markdownImageURLs(markdown string, limit int) []string {
 	if limit <= 0 {
 		return nil
 	}
-
 	matches := regexp.MustCompile(`!\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)`).FindAllStringSubmatch(markdown, -1)
-	parts := make([]llms.ContentPart, 0, minInt(len(matches), limit))
+	urls := make([]string, 0, minInt(len(matches), limit))
 	seen := make(map[string]bool)
 	for _, match := range matches {
 		if len(match) < 2 {
@@ -1252,12 +1364,12 @@ func markdownImageParts(markdown string, limit int) []llms.ContentPart {
 			continue
 		}
 		seen[url] = true
-		parts = append(parts, llms.ImageURLPart(url))
-		if len(parts) >= limit {
+		urls = append(urls, url)
+		if len(urls) >= limit {
 			break
 		}
 	}
-	return parts
+	return urls
 }
 
 func isSupportedAIImageURL(value string) bool {
