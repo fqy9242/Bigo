@@ -483,3 +483,10 @@ export function fetchAiHistory(page: number = 1, limit: number = 20) {
     }
   })
 }
+
+export function fetchAiCurrentSession(contextBankId?: number) {
+  return request.get<Api.Bigo.AiChatSession | null>({
+    url: '/ai/chat/current',
+    params: contextBankId ? { contextBankId } : undefined
+  })
+}

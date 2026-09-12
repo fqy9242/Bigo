@@ -3,10 +3,12 @@ package model
 // AiChatSession 对应 ai_chat_session 表
 type AiChatSession struct {
 	BaseEntity
-	ID            int64  `gorm:"primaryKey;autoIncrement" json:"id"`
-	UserID        int64  `gorm:"column:user_id;not null;index" json:"userId"`
-	Title         string `gorm:"column:title;type:varchar(128);not null" json:"title"`
-	ContextBankID *int64 `gorm:"column:context_bank_id" json:"contextBankId"`
+	ID            int64   `gorm:"primaryKey;autoIncrement" json:"id"`
+	UserID        int64   `gorm:"column:user_id;not null;index;uniqueIndex:uk_ai_chat_scope,priority:1" json:"userId"`
+	Title         string  `gorm:"column:title;type:varchar(128);not null" json:"title"`
+	ContextBankID *int64  `gorm:"column:context_bank_id;index" json:"contextBankId"`
+	ScopeType     string  `gorm:"column:scope_type;type:varchar(16);uniqueIndex:uk_ai_chat_scope,priority:2" json:"scopeType"`
+	ScopeKey      *string `gorm:"column:scope_key;type:varchar(128);uniqueIndex:uk_ai_chat_scope,priority:3" json:"scopeKey"`
 }
 
 func (AiChatSession) TableName() string {

@@ -13,9 +13,11 @@
         <div class="ai-header">
           <div>
             <span class="text-base font-medium">AI 助教</span>
-            <div class="mt-1.5 flex-c gap-1">
+            <div class="mt-1.5 flex-c gap-1 text-xs text-g-600">
               <div class="h-2 w-2 rounded-full" :class="isOnline ? 'bg-success/100' : 'bg-danger/100'"></div>
-              <span class="text-xs text-g-600">{{ isOnline ? '在线' : '离线' }}</span>
+              <span>{{ isOnline ? '在线' : '离线' }}</span>
+              <span class="memory-divider">·</span>
+              <span>{{ memoryHint }}</span>
             </div>
           </div>
           <ElIcon class="c-p" :size="20" @click="closeChat">
@@ -31,7 +33,7 @@
           <div class="practice-context-title">{{ practiceContext?.title }}</div>
         </div>
 
-        <div class="ai-body">
+        <div v-loading="loadingHistory" class="ai-body">
           <div ref="messageContainer" class="message-list">
             <template v-for="message in messages" :key="message.id">
               <div :class="['message-row', message.isMe ? 'is-me' : 'is-ai']">
@@ -61,7 +63,7 @@
             />
             <div class="message-actions">
               <div class="context-hint">
-                <span v-if="hasPracticeContext">已关联当前题目</span>
+                <span>{{ hasPracticeContext ? '已关联当前题目，并按题库保留记忆' : '当天内持续保留会话记忆' }}</span>
               </div>
               <ElButton type="primary" :loading="sending" @click="sendMessage" v-ripple>发送</ElButton>
             </div>
@@ -74,7 +76,7 @@
 
 <script setup lang="ts">
   import { Close } from '@element-plus/icons-vue'
-  import { fetchAiChat } from '@/api/bigo'
+  import { fetchAiChat, fetchAiCurrentSession } from '@/api/bigo'
   import '@/assets/styles/core/md.scss'
   import { renderQuestionMarkdown } from '@/utils/bigo/markdown'
   import { mittBus } from '@/utils/sys'
@@ -104,31 +106,107 @@
   const isDrawerVisible = ref(false)
   const isOnline = ref(true)
   const sending = ref(false)
-  const sessionId = ref<number>()
+  const loadingHistory = ref(false)
   const practiceContext = ref<AiPracticeContextPayload>()
+  let historyLoadSequence = 0
 
   const messageText = ref('')
   const messageId = ref(1)
   const messageContainer = ref<HTMLElement | null>(null)
 
-  const hasPracticeContext = computed(() => Boolean(practiceContext.value?.questionId && practiceContext.value?.title))
+  const hasPracticeContext = computed(() => Boolean(practiceContext.value?.bankId && practiceContext.value?.questionId))
+  const contextBankId = computed(() => (hasPracticeContext.value ? practiceContext.value?.bankId : undefined))
+  const currentScopeIdentity = computed(() =>
+    contextBankId.value ? `bank:${contextBankId.value}` : `daily:${formatCurrentDate()}`
+  )
+  const memoryHint = computed(() =>
+    contextBankId.value
+      ? `题库会话 · ${practiceContext.value?.bankName || '当前题库'}`
+      : `今日会话 · ${formatCurrentDate()}`
+  )
 
-  const messages = ref<ChatMessage[]>([
-    {
-      id: messageId.value++,
-      sender: BOT_NAME,
-      content: '你好，我是 AI 助教。你可以直接提问。',
-      time: formatCurrentTime(),
-      isMe: false,
-      avatar: aiAvatar
-    }
-  ])
+  const messages = ref<ChatMessage[]>(createGreetingMessages())
+
+  function formatCurrentDate(): string {
+    const now = new Date()
+    const year = now.getFullYear()
+    const month = String(now.getMonth() + 1).padStart(2, '0')
+    const day = String(now.getDate()).padStart(2, '0')
+    return `${year}-${month}-${day}`
+  }
 
   function formatCurrentTime(): string {
     return new Date().toLocaleTimeString([], {
       hour: '2-digit',
       minute: '2-digit'
     })
+  }
+
+  function formatMessageTime(value?: string): string {
+    if (!value) {
+      return formatCurrentTime()
+    }
+    const parsed = new Date(value.replace(' ', 'T'))
+    if (Number.isNaN(parsed.getTime())) {
+      return value.slice(11, 16) || value
+    }
+    return parsed.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  }
+
+  function createGreetingMessages(): ChatMessage[] {
+    const content = contextBankId.value
+      ? '你好，我会记住你在这个题库里的问题。切换题目后，也可以继续追问。'
+      : '你好，我是 AI 助教。今天在站内的提问会保留在同一个会话中。'
+    return [
+      {
+        id: messageId.value++,
+        sender: BOT_NAME,
+        content,
+        time: formatCurrentTime(),
+        isMe: false,
+        avatar: aiAvatar
+      }
+    ]
+  }
+
+  function applySessionMessages(session: Api.Bigo.AiChatSession | null): void {
+    const sessionMessages = (session?.messages || []).filter((item) => item.role !== 'system')
+    if (!sessionMessages.length) {
+      messages.value = createGreetingMessages()
+      return
+    }
+    messages.value = sessionMessages.map((item) => {
+      const isMe = item.role === 'user'
+      return {
+        id: item.id,
+        sender: isMe ? USER_NAME : BOT_NAME,
+        content: item.content,
+        time: formatMessageTime(item.createdAt),
+        isMe,
+        avatar: isMe ? meAvatar : aiAvatar
+      }
+    })
+  }
+
+  async function loadCurrentSession(): Promise<void> {
+    const sequence = ++historyLoadSequence
+    loadingHistory.value = true
+    try {
+      const session = await fetchAiCurrentSession(contextBankId.value)
+      if (sequence !== historyLoadSequence) {
+        return
+      }
+      applySessionMessages(session)
+      scrollToBottom()
+    } catch {
+      if (sequence === historyLoadSequence) {
+        messages.value = createGreetingMessages()
+      }
+    } finally {
+      if (sequence === historyLoadSequence) {
+        loadingHistory.value = false
+      }
+    }
   }
 
   function scrollToBottom(): void {
@@ -162,25 +240,32 @@
     appendMessage(text, true)
     messageText.value = ''
     sending.value = true
+    const requestScope = currentScopeIdentity.value
 
     try {
       const result = await fetchAiChat({
-        message: buildPromptWithContext(text),
-        sessionId: sessionId.value
+        message: text,
+        contextBankId: contextBankId.value,
+        context: buildPracticeContext()
       })
-      sessionId.value = result.sessionId
-      appendMessage(result.reply || result.content || '暂无返回内容', false)
+      if (requestScope === currentScopeIdentity.value) {
+        appendMessage(result.reply || result.content || '暂无返回内容', false)
+      } else {
+        await loadCurrentSession()
+      }
     } catch (error: any) {
-      appendMessage(error?.message || 'AI 请求失败，请稍后重试。', false)
+      if (requestScope === currentScopeIdentity.value) {
+        appendMessage(error?.message || 'AI 请求失败，请稍后重试。', false)
+      }
     } finally {
       sending.value = false
     }
   }
 
-  function buildPromptWithContext(text: string): string {
+  function buildPracticeContext(): string | undefined {
     const context = practiceContext.value
     if (!hasPracticeContext.value || !context) {
-      return text
+      return undefined
     }
 
     const lines = [
@@ -204,13 +289,12 @@
       lines.push(`已有解析：${context.analysis}`)
     }
 
-    lines.push(`用户问题：${text}`)
     return lines.join('\n')
   }
 
   function openChat(): void {
     isDrawerVisible.value = true
-    scrollToBottom()
+    void loadCurrentSession()
   }
 
   function closeChat(): void {
@@ -218,7 +302,11 @@
   }
 
   function setPracticeContext(payload?: AiPracticeContextPayload): void {
+    const previousBankId = contextBankId.value
     practiceContext.value = payload?.questionId ? payload : undefined
+    if (previousBankId !== contextBankId.value && isDrawerVisible.value) {
+      void loadCurrentSession()
+    }
   }
 
   onMounted(() => {

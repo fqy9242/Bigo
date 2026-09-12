@@ -344,10 +344,14 @@ declare namespace Api {
       imageUrl?: string
       contextBankId?: number
       sessionId?: number
+      context?: string
     }
 
     interface AiChatResponse {
       sessionId: number
+      title: string
+      scopeType: 'bank' | 'daily'
+      scopeKey: string
       reply?: string
       content?: string
       messageId?: string
@@ -359,16 +363,25 @@ declare namespace Api {
       suggestedQuestions?: string[]
     }
 
-    interface AiHistoryItem {
+    interface AiChatMessage {
+      id: number
       role: string
       content: string
       createdAt: string
     }
 
+    interface AiChatSession {
+      sessionId: number
+      title: string
+      scopeType: 'bank' | 'daily' | ''
+      scopeKey: string
+      contextBankId?: number
+      messages: AiChatMessage[]
+      updatedAt: string
+    }
+
     interface AiHistory {
-      list: AiHistoryItem[]
-      page: number
-      limit: number
+      sessions: AiChatSession[]
       total: number
     }
   }

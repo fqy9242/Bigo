@@ -8,6 +8,10 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/tmc/langchaingo/llms"
+	"github.com/tmc/langchaingo/schema"
 
 	"bigo-backend-go/internal/config"
 	"bigo-backend-go/internal/model"
@@ -161,6 +165,68 @@ func TestClientChatRoleUsesClientFriendlyValues(t *testing.T) {
 		if got := clientChatRole(role); got != expected {
 			t.Fatalf("expected %s to normalize to %q, got %q", role, expected, got)
 		}
+	}
+}
+
+func TestBuildDailyChatScopeUsesShanghaiCalendarDay(t *testing.T) {
+	now := time.Date(2026, time.September, 11, 16, 30, 0, 0, time.UTC)
+
+	scope := buildDailyChatScope(now)
+
+	if scope.ScopeType != aiChatScopeDaily {
+		t.Fatalf("expected daily scope, got %q", scope.ScopeType)
+	}
+	if scope.ScopeKey != "daily:2026-09-12" {
+		t.Fatalf("expected Shanghai day in scope key, got %q", scope.ScopeKey)
+	}
+	if scope.ContextBankID != nil {
+		t.Fatalf("expected daily scope without bank, got %v", *scope.ContextBankID)
+	}
+}
+
+func TestBuildBankChatScopeIsStablePerBank(t *testing.T) {
+	scope := buildBankChatScope(408, "数据结构")
+
+	if scope.ScopeType != aiChatScopeBank || scope.ScopeKey != "bank:408" {
+		t.Fatalf("unexpected bank scope: %#v", scope)
+	}
+	if scope.ContextBankID == nil || *scope.ContextBankID != 408 {
+		t.Fatalf("expected bank id 408, got %#v", scope.ContextBankID)
+	}
+	if scope.Title != "数据结构 · 刷题问答" {
+		t.Fatalf("unexpected title: %q", scope.Title)
+	}
+}
+
+func TestBuildChatMemoryMessagesKeepsHistoryAndSeparatesCurrentContext(t *testing.T) {
+	history := []model.AiChatMessage{
+		{RoleType: model.RoleUser, Content: "前一个问题"},
+		{RoleType: model.RoleAssistant, Content: "前一个回答"},
+	}
+
+	messages := buildChatMemoryMessages(
+		buildBankChatScope(1, "计算机网络"),
+		history,
+		"题目：TCP 为什么需要三次握手？",
+		"再简单解释一下",
+	)
+
+	if len(messages) != 4 {
+		t.Fatalf("expected system, two history messages and current message, got %d", len(messages))
+	}
+	if messages[0].Role != schema.ChatMessageTypeSystem || messages[1].Role != schema.ChatMessageTypeHuman || messages[2].Role != schema.ChatMessageTypeAI || messages[3].Role != schema.ChatMessageTypeHuman {
+		t.Fatalf("unexpected message roles: %#v", messages)
+	}
+	currentPart, ok := messages[3].Parts[0].(llms.TextContent)
+	if !ok {
+		t.Fatalf("expected text content, got %T", messages[3].Parts[0])
+	}
+	if !strings.Contains(currentPart.Text, "【当前题目上下文】") || !strings.Contains(currentPart.Text, "再简单解释一下") {
+		t.Fatalf("current prompt did not include separated context and question: %q", currentPart.Text)
+	}
+	previousPart := messages[1].Parts[0].(llms.TextContent)
+	if previousPart.Text != "前一个问题" {
+		t.Fatalf("expected persisted history to remain clean, got %q", previousPart.Text)
 	}
 }
 

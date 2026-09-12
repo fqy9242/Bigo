@@ -1,12 +1,17 @@
 package dto
 
 type AiChatRequest struct {
-	SessionID *int64 `json:"sessionId"`
-	Message   string `json:"message" binding:"required"`
+	SessionID     *int64 `json:"sessionId"`
+	ContextBankID *int64 `json:"contextBankId"`
+	Message       string `json:"message" binding:"required"`
+	Context       string `json:"context"`
 }
 
 type AiChatResponse struct {
 	SessionID int64  `json:"sessionId"`
+	Title     string `json:"title"`
+	ScopeType string `json:"scopeType"`
+	ScopeKey  string `json:"scopeKey"`
 	Reply     string `json:"reply"`
 }
 
@@ -18,10 +23,13 @@ type AiChatMessageVO struct {
 }
 
 type AiChatSessionVO struct {
-	SessionID int64             `json:"sessionId"`
-	Title     string            `json:"title"`
-	Messages  []AiChatMessageVO `json:"messages"`
-	UpdatedAt string            `json:"updatedAt"`
+	SessionID     int64             `json:"sessionId"`
+	Title         string            `json:"title"`
+	ScopeType     string            `json:"scopeType"`
+	ScopeKey      string            `json:"scopeKey"`
+	ContextBankID *int64            `json:"contextBankId"`
+	Messages      []AiChatMessageVO `json:"messages"`
+	UpdatedAt     string            `json:"updatedAt"`
 }
 
 type AiChatHistoryVO struct {

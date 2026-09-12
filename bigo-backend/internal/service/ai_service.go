@@ -16,6 +16,7 @@ import (
 	"github.com/tmc/langchaingo/llms"
 	"github.com/tmc/langchaingo/llms/openai"
 	"github.com/tmc/langchaingo/schema"
+	"gorm.io/gorm"
 
 	"bigo-backend-go/internal/config"
 	"bigo-backend-go/internal/model"
@@ -47,7 +48,20 @@ const (
 	aiPaperGradeQuestionsPerBatch = 25
 	aiPaperGradeMaxTokens         = 7000
 	aiPaperGradeQuestionImages    = 12
+	aiChatMemoryMessageLimit      = 24
+	aiChatMemoryMessageMaxRunes   = 8000
+	aiChatScopeBank               = "bank"
+	aiChatScopeDaily              = "daily"
 )
+
+var aiChatLocation = time.FixedZone("Asia/Shanghai", 8*60*60)
+
+type aiChatScope struct {
+	ScopeType     string
+	ScopeKey      string
+	Title         string
+	ContextBankID *int64
+}
 
 type aiImportFilePart struct {
 	Name    string
@@ -241,54 +255,203 @@ func (t *aiRequestTransport) RoundTrip(req *http.Request) (*http.Response, error
 	return base.RoundTrip(cloned)
 }
 
-func (s *AiService) Chat(userID int64, req dto.AiChatRequest) (*dto.AiChatResponse, error) {
-	var session model.AiChatSession
-	if req.SessionID == nil || *req.SessionID == 0 {
-		// 创建新会话
-		title := "AI Chat " + time.Now().Format("2006-01-02 15:04:05")
-		session = model.AiChatSession{
-			UserID: userID,
-			Title:  title,
-		}
-		if err := repository.DB.Create(&session).Error; err != nil {
-			return nil, err
-		}
-	} else {
-		if err := repository.DB.Where("id = ? AND user_id = ?", *req.SessionID, userID).First(&session).Error; err != nil {
-			return nil, errors.New("会话不存在或无权限")
-		}
+func (s *AiService) Chat(ctx context.Context, userID int64, req dto.AiChatRequest) (*dto.AiChatResponse, error) {
+	if s == nil || s.chatLLM == nil {
+		return nil, errors.New("AI 服务未初始化")
+	}
+	message := strings.TrimSpace(req.Message)
+	if message == "" {
+		return nil, errors.New("请输入问题")
 	}
 
-	// 保存用户消息
-	userMsg := model.AiChatMessage{
-		SessionID: session.ID,
-		RoleType:  model.RoleUser,
-		Content:   req.Message,
+	scope, err := s.resolveChatScope(userID, req.ContextBankID, time.Now())
+	if err != nil {
+		return nil, err
 	}
-	repository.DB.Create(&userMsg)
-
-	// 调用 Langchain-Go 进行聊天 (这里做简单的单次对话，若需历史记录，可以查出近期记录拼接)
-	ctx := context.Background()
-	completion, err := llms.GenerateFromSinglePrompt(ctx, s.chatLLM, req.Message, llms.WithModel(s.chatModel))
+	session, err := findOrCreateScopedChatSession(userID, scope)
 	if err != nil {
 		return nil, err
 	}
 
-	// 保存 AI 响应
-	aiMsg := model.AiChatMessage{
-		SessionID: session.ID,
-		RoleType:  model.RoleAssistant,
-		Content:   completion,
+	history, err := loadRecentChatMessages(session.ID, aiChatMemoryMessageLimit)
+	if err != nil {
+		return nil, err
 	}
-	repository.DB.Create(&aiMsg)
+	messages := buildChatMemoryMessages(scope, history, req.Context, message)
+	result, err := s.chatLLM.GenerateContent(ctx, messages, llms.WithModel(s.chatModel))
+	if err != nil {
+		return nil, err
+	}
+	if result == nil || len(result.Choices) == 0 || result.Choices[0] == nil {
+		return nil, errors.New("AI 未返回有效内容")
+	}
+	completion := strings.TrimSpace(result.Choices[0].Content)
+	if completion == "" {
+		return nil, errors.New("AI 未返回有效内容")
+	}
 
-	// 更新 Session 更新时间
-	repository.DB.Model(&session).Update("updated_at", aiMsg.CreatedAt)
+	err = repository.DB.Transaction(func(tx *gorm.DB) error {
+		userMessage := model.AiChatMessage{
+			SessionID: session.ID,
+			RoleType:  model.RoleUser,
+			Content:   message,
+		}
+		if err := tx.Create(&userMessage).Error; err != nil {
+			return err
+		}
+		assistantMessage := model.AiChatMessage{
+			SessionID: session.ID,
+			RoleType:  model.RoleAssistant,
+			Content:   completion,
+		}
+		if err := tx.Create(&assistantMessage).Error; err != nil {
+			return err
+		}
+		return tx.Model(&session).Update("updated_at", assistantMessage.CreatedAt).Error
+	})
+	if err != nil {
+		return nil, err
+	}
 
 	return &dto.AiChatResponse{
 		SessionID: session.ID,
+		Title:     session.Title,
+		ScopeType: scope.ScopeType,
+		ScopeKey:  scope.ScopeKey,
 		Reply:     completion,
 	}, nil
+}
+
+func (s *AiService) resolveChatScope(userID int64, contextBankID *int64, now time.Time) (aiChatScope, error) {
+	if contextBankID != nil {
+		if *contextBankID <= 0 {
+			return aiChatScope{}, errors.New("题库参数错误")
+		}
+		bank, err := DefaultBankService.ensureBankReadable(userID, *contextBankID)
+		if err != nil {
+			return aiChatScope{}, err
+		}
+		return buildBankChatScope(bank.ID, bank.Name), nil
+	}
+	return buildDailyChatScope(now), nil
+}
+
+func buildBankChatScope(bankID int64, bankName string) aiChatScope {
+	name := strings.TrimSpace(bankName)
+	if name == "" {
+		name = "当前题库"
+	}
+	return aiChatScope{
+		ScopeType:     aiChatScopeBank,
+		ScopeKey:      fmt.Sprintf("bank:%d", bankID),
+		Title:         name + " · 刷题问答",
+		ContextBankID: &bankID,
+	}
+}
+
+func buildDailyChatScope(now time.Time) aiChatScope {
+	day := now.In(aiChatLocation).Format("2006-01-02")
+	return aiChatScope{
+		ScopeType: aiChatScopeDaily,
+		ScopeKey:  "daily:" + day,
+		Title:     "AI 助教 · " + day,
+	}
+}
+
+func findOrCreateScopedChatSession(userID int64, scope aiChatScope) (*model.AiChatSession, error) {
+	var session model.AiChatSession
+	query := repository.DB.Where(
+		"user_id = ? AND scope_type = ? AND scope_key = ?",
+		userID,
+		scope.ScopeType,
+		scope.ScopeKey,
+	)
+	if err := query.First(&session).Error; err == nil {
+		return &session, nil
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, err
+	}
+
+	scopeKey := scope.ScopeKey
+	session = model.AiChatSession{
+		UserID:        userID,
+		Title:         scope.Title,
+		ContextBankID: scope.ContextBankID,
+		ScopeType:     scope.ScopeType,
+		ScopeKey:      &scopeKey,
+	}
+	if err := repository.DB.Create(&session).Error; err == nil {
+		return &session, nil
+	} else if retryErr := query.First(&session).Error; retryErr != nil {
+		return nil, err
+	}
+	return &session, nil
+}
+
+func loadRecentChatMessages(sessionID int64, limit int) ([]model.AiChatMessage, error) {
+	var messages []model.AiChatMessage
+	if err := repository.DB.
+		Where("session_id = ?", sessionID).
+		Order("id desc").
+		Limit(limit).
+		Find(&messages).Error; err != nil {
+		return nil, err
+	}
+	for left, right := 0, len(messages)-1; left < right; left, right = left+1, right-1 {
+		messages[left], messages[right] = messages[right], messages[left]
+	}
+	return messages, nil
+}
+
+func buildChatMemoryMessages(
+	scope aiChatScope,
+	history []model.AiChatMessage,
+	currentContext string,
+	currentMessage string,
+) []llms.MessageContent {
+	scopeDescription := "今天站内的独立会话"
+	if scope.ScopeType == aiChatScopeBank {
+		scopeDescription = "题库“" + strings.TrimSuffix(scope.Title, " · 刷题问答") + "”的刷题会话"
+	}
+	messages := []llms.MessageContent{llms.TextParts(
+		schema.ChatMessageTypeSystem,
+		"你是 Bigo 学习平台的 AI 助教。请使用中文清晰、准确地回答，并结合本会话已有对话保持上下文连贯。当前是"+scopeDescription+"。不要声称看到了未提供的信息。",
+	)}
+	for _, item := range history {
+		role, ok := chatMessageRole(item.RoleType)
+		if !ok {
+			continue
+		}
+		messages = append(messages, llms.TextParts(role, truncateChatMemoryText(item.Content)))
+	}
+
+	userPrompt := strings.TrimSpace(currentMessage)
+	if contextText := strings.TrimSpace(currentContext); contextText != "" {
+		userPrompt = "【当前题目上下文】\n" + truncateChatMemoryText(contextText) + "\n\n【用户问题】\n" + userPrompt
+	}
+	messages = append(messages, llms.TextParts(schema.ChatMessageTypeHuman, userPrompt))
+	return messages
+}
+
+func chatMessageRole(role model.ChatRoleEnum) (schema.ChatMessageType, bool) {
+	switch role {
+	case model.RoleSystem:
+		return schema.ChatMessageTypeSystem, true
+	case model.RoleUser:
+		return schema.ChatMessageTypeHuman, true
+	case model.RoleAssistant:
+		return schema.ChatMessageTypeAI, true
+	default:
+		return "", false
+	}
+}
+
+func truncateChatMemoryText(value string) string {
+	runes := []rune(strings.TrimSpace(value))
+	if len(runes) <= aiChatMemoryMessageMaxRunes {
+		return string(runes)
+	}
+	return string(runes[:aiChatMemoryMessageMaxRunes]) + "…"
 }
 
 func (s *AiService) GenerateQuestionExplanation(ctx context.Context, prompt string) (string, error) {
@@ -493,36 +656,84 @@ func (s *AiService) History(userID int64, page, limit int) (*dto.AiChatHistoryVO
 	var sessions []model.AiChatSession
 	var total int64
 
-	repository.DB.Model(&model.AiChatSession{}).Where("user_id = ?", userID).Count(&total)
-	repository.DB.Where("user_id = ?", userID).Order("updated_at desc").Offset(offset).Limit(limit).Find(&sessions)
+	if err := repository.DB.Model(&model.AiChatSession{}).Where("user_id = ?", userID).Count(&total).Error; err != nil {
+		return nil, err
+	}
+	if err := repository.DB.Where("user_id = ?", userID).Order("updated_at desc").Offset(offset).Limit(limit).Find(&sessions).Error; err != nil {
+		return nil, err
+	}
 
-	var sessionVOs []dto.AiChatSessionVO
+	sessionVOs := make([]dto.AiChatSessionVO, 0, len(sessions))
 	for _, sess := range sessions {
-		var messages []model.AiChatMessage
-		repository.DB.Where("session_id = ?", sess.ID).Order("created_at asc").Find(&messages)
-
-		var messageVOs []dto.AiChatMessageVO
-		for _, m := range messages {
-			messageVOs = append(messageVOs, dto.AiChatMessageVO{
-				ID:        m.ID,
-				Role:      clientChatRole(m.RoleType),
-				Content:   m.Content,
-				CreatedAt: m.CreatedAt.Format("2006-01-02 15:04:05"),
-			})
+		sessionVO, err := buildChatSessionVO(sess)
+		if err != nil {
+			return nil, err
 		}
-
-		sessionVOs = append(sessionVOs, dto.AiChatSessionVO{
-			SessionID: sess.ID,
-			Title:     sess.Title,
-			Messages:  messageVOs,
-			UpdatedAt: sess.UpdatedAt.Format("2006-01-02 15:04:05"),
-		})
+		sessionVOs = append(sessionVOs, *sessionVO)
 	}
 
 	return &dto.AiChatHistoryVO{
 		Sessions: sessionVOs,
 		Total:    total,
 	}, nil
+}
+
+func (s *AiService) CurrentSession(userID int64, contextBankID *int64) (*dto.AiChatSessionVO, error) {
+	scope, err := s.resolveChatScope(userID, contextBankID, time.Now())
+	if err != nil {
+		return nil, err
+	}
+
+	var session model.AiChatSession
+	if err := repository.DB.Where(
+		"user_id = ? AND scope_type = ? AND scope_key = ?",
+		userID,
+		scope.ScopeType,
+		scope.ScopeKey,
+	).First(&session).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return buildChatSessionVO(session)
+}
+
+func buildChatSessionVO(session model.AiChatSession) (*dto.AiChatSessionVO, error) {
+	var messages []model.AiChatMessage
+	if err := repository.DB.
+		Where("session_id = ?", session.ID).
+		Order("created_at asc, id asc").
+		Find(&messages).Error; err != nil {
+		return nil, err
+	}
+
+	messageVOs := make([]dto.AiChatMessageVO, 0, len(messages))
+	for _, message := range messages {
+		messageVOs = append(messageVOs, dto.AiChatMessageVO{
+			ID:        message.ID,
+			Role:      clientChatRole(message.RoleType),
+			Content:   message.Content,
+			CreatedAt: message.CreatedAt.Format("2006-01-02 15:04:05"),
+		})
+	}
+
+	return &dto.AiChatSessionVO{
+		SessionID:     session.ID,
+		Title:         session.Title,
+		ScopeType:     session.ScopeType,
+		ScopeKey:      chatScopeKey(session.ScopeKey),
+		ContextBankID: session.ContextBankID,
+		Messages:      messageVOs,
+		UpdatedAt:     session.UpdatedAt.Format("2006-01-02 15:04:05"),
+	}, nil
+}
+
+func chatScopeKey(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
 }
 
 func clientChatRole(role model.ChatRoleEnum) string {

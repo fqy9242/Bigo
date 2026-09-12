@@ -24,6 +24,7 @@ func (h *AiHandler) RegisterRoutes(r *gin.RouterGroup) {
 	aiGroup := r.Group("/ai")
 	{
 		aiGroup.POST("/chat", h.Chat)
+		aiGroup.GET("/chat/current", h.CurrentSession)
 		aiGroup.GET("/chat/history", h.History)
 	}
 }
@@ -36,7 +37,27 @@ func (h *AiHandler) Chat(c *gin.Context) {
 	}
 
 	userID := c.GetInt64("userID")
-	res, err := h.aiService.Chat(userID, req)
+	res, err := h.aiService.Chat(c.Request.Context(), userID, req)
+	if err != nil {
+		response.Error(c, 500, err.Error())
+		return
+	}
+	response.Success(c, res)
+}
+
+func (h *AiHandler) CurrentSession(c *gin.Context) {
+	userID := c.GetInt64("userID")
+	var contextBankID *int64
+	if rawBankID := c.Query("contextBankId"); rawBankID != "" {
+		bankID, err := strconv.ParseInt(rawBankID, 10, 64)
+		if err != nil || bankID <= 0 {
+			response.Error(c, 400, "题库参数错误")
+			return
+		}
+		contextBankID = &bankID
+	}
+
+	res, err := h.aiService.CurrentSession(userID, contextBankID)
 	if err != nil {
 		response.Error(c, 500, err.Error())
 		return
