@@ -24,6 +24,7 @@ type Config struct {
 	Database DatabaseConfig `yaml:"database"`
 	AI       AIConfig       `yaml:"ai"`
 	Storage  StorageConfig  `yaml:"storage"`
+	Email    EmailConfig    `yaml:"email"`
 }
 
 type ServerConfig struct {
@@ -80,6 +81,20 @@ type OSSConfig struct {
 	Prefix          string `yaml:"prefix"`
 	ACL             string `yaml:"acl"`
 	UseSSL          bool   `yaml:"use_ssl"`
+}
+
+type EmailConfig struct {
+	SMTPHost    string `yaml:"smtp_host"`
+	SMTPPort    int    `yaml:"smtp_port"`
+	Username    string `yaml:"username"`
+	Password    string `yaml:"password"`
+	FromName    string `yaml:"from_name"`
+	FromAddress string `yaml:"from_address"`
+	UseTLS      bool   `yaml:"use_tls"`
+}
+
+func (c EmailConfig) Enabled() bool {
+	return strings.TrimSpace(c.SMTPHost) != "" && c.SMTPPort > 0 && strings.TrimSpace(c.FromAddress) != ""
 }
 
 func Load() (*Config, error) {
@@ -156,6 +171,11 @@ func defaultConfig() *Config {
 				UseSSL: true,
 				Prefix: "bigo/questions",
 			},
+		},
+		Email: EmailConfig{
+			SMTPPort: 587,
+			FromName: "Bigo 学习提醒",
+			UseTLS:   true,
 		},
 	}
 }
@@ -263,6 +283,14 @@ func applyEnvOverrides(cfg *Config) {
 	setStringFromEnv(&cfg.Storage.OSS.Prefix, "BIGO_OSS_PREFIX", "ALIYUN_OSS_PREFIX")
 	setStringFromEnv(&cfg.Storage.OSS.ACL, "BIGO_OSS_ACL", "ALIYUN_OSS_ACL")
 	setBoolFromEnv(&cfg.Storage.OSS.UseSSL, "BIGO_OSS_USE_SSL", "ALIYUN_OSS_USE_SSL")
+
+	setStringFromEnv(&cfg.Email.SMTPHost, "BIGO_SMTP_HOST")
+	setIntFromEnv(&cfg.Email.SMTPPort, "BIGO_SMTP_PORT")
+	setStringFromEnv(&cfg.Email.Username, "BIGO_SMTP_USERNAME")
+	setStringFromEnv(&cfg.Email.Password, "BIGO_SMTP_PASSWORD")
+	setStringFromEnv(&cfg.Email.FromName, "BIGO_SMTP_FROM_NAME")
+	setStringFromEnv(&cfg.Email.FromAddress, "BIGO_SMTP_FROM_ADDRESS")
+	setBoolFromEnv(&cfg.Email.UseTLS, "BIGO_SMTP_USE_TLS")
 }
 
 func normalizeAIConfig(cfg *Config) {

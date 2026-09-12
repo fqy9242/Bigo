@@ -484,6 +484,51 @@ export function fetchAiHistory(page: number = 1, limit: number = 20) {
   })
 }
 
+export function fetchWrongBooks() {
+  return request.get<Api.Bigo.WrongBook[]>({ url: '/wrong-books' })
+}
+
+export function fetchCreateWrongBook(payload: Api.Bigo.SaveWrongBookRequest) {
+  return request.post<Api.Bigo.WrongBook>({ url: '/wrong-books', params: payload })
+}
+
+export function fetchUpdateWrongBook(bookId: number, payload: Api.Bigo.SaveWrongBookRequest) {
+  return request.put<Api.Bigo.WrongBook>({ url: `/wrong-books/${bookId}`, params: payload })
+}
+
+export function fetchDeleteWrongBook(bookId: number) {
+  return request.del<boolean>({ url: `/wrong-books/${bookId}` })
+}
+
+export function fetchWrongBookItems(bookId: number, includeMastered: boolean = false) {
+  return request.get<Api.Bigo.WrongBookItem[]>({
+    url: `/wrong-books/${bookId}/items`,
+    params: { includeMastered }
+  })
+}
+
+export function fetchAddQuestionToCustomWrongBook(bookId: number, bankId: number, questionId: number) {
+  return request.post<Api.Bigo.WrongBookItem>({
+    url: `/wrong-books/${bookId}/items`,
+    params: { bankId, questionId }
+  })
+}
+
+export function fetchDeleteWrongBookItem(bookId: number, itemId: number) {
+  return request.del<boolean>({ url: `/wrong-books/${bookId}/items/${itemId}` })
+}
+
+export function fetchReviewWrongBookItem(bookId: number, itemId: number, correct: boolean) {
+  return request.post<Api.Bigo.WrongBookItem>({
+    url: `/wrong-books/${bookId}/items/${itemId}/review`,
+    params: { correct }
+  })
+}
+
+export function fetchTestWrongBookReminder(bookId: number) {
+  return request.post<boolean>({ url: `/wrong-books/${bookId}/test-reminder` })
+}
+
 export function fetchAiCurrentSession(contextBankId?: number) {
   return request.get<Api.Bigo.AiChatSession | null>({
     url: '/ai/chat/current',

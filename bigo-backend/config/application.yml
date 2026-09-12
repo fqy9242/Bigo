@@ -29,3 +29,12 @@ storage:
     bucket: "${BIGO_OSS_BUCKET:q-bigo}"
     access_key_id: "${OSS_ACCESS_KEY_ID:}"
     access_key_secret: "${OSS_ACCESS_KEY_SECRET:}"
+
+email:
+  smtp_host: "${BIGO_SMTP_HOST:}"
+  smtp_port: ${BIGO_SMTP_PORT:587}
+  username: "${BIGO_SMTP_USERNAME:}"
+  password: "${BIGO_SMTP_PASSWORD:}"
+  from_name: "${BIGO_SMTP_FROM_NAME:Bigo 学习提醒}"
+  from_address: "${BIGO_SMTP_FROM_ADDRESS:}"
+  use_tls: ${BIGO_SMTP_USE_TLS:true}

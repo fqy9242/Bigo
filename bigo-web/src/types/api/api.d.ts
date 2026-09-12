@@ -167,6 +167,65 @@ declare namespace Api {
       inWrongBook: boolean
     }
 
+    interface WrongBook {
+      id: number
+      name: string
+      description: string
+      isDefault: boolean
+      reminderEnabled: boolean
+      reminderDays: number[]
+      emailEnabled: boolean
+      reminderEmail: string
+      itemCount: number
+      dueCount: number
+      masteredCount: number
+    }
+
+    interface SaveWrongBookRequest {
+      name: string
+      description: string
+      reminderEnabled: boolean
+      reminderDays: number[]
+      emailEnabled: boolean
+      reminderEmail: string
+    }
+
+    interface WrongBookItem {
+      id: number
+      wrongBookId: number
+      bankId?: number
+      questionId?: number
+      bankName: string
+      sourceType: 'automatic' | 'manual' | 'ai'
+      title: string
+      type: string
+      chapter: string
+      options: string[]
+      answer: string
+      analysis: string
+      imageUrls: string[]
+      reviewStage: number
+      nextReviewAt: string
+      lastReviewedAt: string
+      lastResult?: boolean
+      mastered: boolean
+      reminderDue: boolean
+      reminderPending: boolean
+    }
+
+    interface WrongBookAIMessage {
+      id: number
+      role: 'user' | 'assistant'
+      content: string
+      imageUrls: string[]
+      createdAt: string
+    }
+
+    interface WrongBookAIAddResult {
+      reply: string
+      createdItems: WrongBookItem[]
+    }
+
     interface ImportResult {
       detectedCount: number
       importedCount: number

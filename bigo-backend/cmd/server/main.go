@@ -37,6 +37,8 @@ func main() {
 		log.Fatalf("Failed to init AI service: %v", err)
 	}
 	service.InitStorageService(cfg.Storage)
+	service.InitReminderService(cfg.Email)
+	service.DefaultReminderService.Start()
 
 	r := gin.Default()
 
@@ -85,6 +87,9 @@ func main() {
 			// 注册 AI 阅卷规则管理路由
 			gradingRuleHandler := handler.NewGradingRuleHandler()
 			gradingRuleHandler.RegisterRoutes(protectedV1)
+
+			wrongBookHandler := handler.NewWrongBookHandler()
+			wrongBookHandler.RegisterRoutes(protectedV1)
 		}
 	}
 

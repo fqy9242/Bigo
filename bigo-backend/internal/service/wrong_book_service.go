@@ -1,0 +1,606 @@
+package service
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/mail"
+	"sort"
+	"strings"
+	"time"
+
+	"gorm.io/gorm"
+
+	"bigo-backend-go/internal/model"
+	"bigo-backend-go/internal/model/dto"
+	"bigo-backend-go/internal/repository"
+)
+
+const (
+	wrongBookSourceAutomatic = "automatic"
+	wrongBookSourceManual    = "manual"
+	wrongBookSourceAI        = "ai"
+)
+
+var defaultWrongBookReminderDays = []int{1, 7, 14, 30}
+
+type WrongBookService struct{}
+
+var DefaultWrongBookService = &WrongBookService{}
+
+func (s *WrongBookService) List(userID int64) ([]dto.WrongBookVO, error) {
+	defaultBook, err := s.ensureDefaultBook(userID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.syncLegacyItems(userID, defaultBook); err != nil {
+		return nil, err
+	}
+
+	var books []model.WrongBook
+	if err := repository.DB.Where("user_id = ?", userID).Order("is_default desc, updated_at desc, id asc").Find(&books).Error; err != nil {
+		return nil, err
+	}
+	result := make([]dto.WrongBookVO, 0, len(books))
+	for _, book := range books {
+		vo, err := s.buildBookVO(book)
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, *vo)
+	}
+	return result, nil
+}
+
+func (s *WrongBookService) Create(userID int64, req dto.CreateWrongBookRequest) (*dto.WrongBookVO, error) {
+	name, err := validateWrongBookName(req.Name)
+	if err != nil {
+		return nil, err
+	}
+	if err := ensureWrongBookNameAvailable(userID, 0, name); err != nil {
+		return nil, err
+	}
+	days, err := normalizeReminderDays(req.ReminderDays)
+	if err != nil {
+		return nil, err
+	}
+	email, err := validateReminderEmail(req.EmailEnabled, req.ReminderEmail)
+	if err != nil {
+		return nil, err
+	}
+	book := model.WrongBook{
+		UserID:           userID,
+		Name:             name,
+		Description:      truncateWrongBookRunes(strings.TrimSpace(req.Description), 255),
+		ReminderEnabled:  req.ReminderEnabled,
+		ReminderDaysJSON: marshalReminderDays(days),
+		EmailEnabled:     req.EmailEnabled,
+		ReminderEmail:    email,
+	}
+	if err := repository.DB.Create(&book).Error; err != nil {
+		return nil, err
+	}
+	return s.buildBookVO(book)
+}
+
+func (s *WrongBookService) Update(userID, bookID int64, req dto.UpdateWrongBookRequest) (*dto.WrongBookVO, error) {
+	book, err := s.ensureBookOwner(userID, bookID)
+	if err != nil {
+		return nil, err
+	}
+	name, err := validateWrongBookName(req.Name)
+	if err != nil {
+		return nil, err
+	}
+	if err := ensureWrongBookNameAvailable(userID, bookID, name); err != nil {
+		return nil, err
+	}
+	days, err := normalizeReminderDays(req.ReminderDays)
+	if err != nil {
+		return nil, err
+	}
+	email, err := validateReminderEmail(req.EmailEnabled, req.ReminderEmail)
+	if err != nil {
+		return nil, err
+	}
+
+	wasEnabled := book.ReminderEnabled
+	book.Name = name
+	book.Description = truncateWrongBookRunes(strings.TrimSpace(req.Description), 255)
+	book.ReminderEnabled = req.ReminderEnabled
+	book.ReminderDaysJSON = marshalReminderDays(days)
+	book.EmailEnabled = req.EmailEnabled
+	book.ReminderEmail = email
+	if err := repository.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Save(book).Error; err != nil {
+			return err
+		}
+		if !book.ReminderEnabled {
+			return tx.Model(&model.WrongBookItem{}).
+				Where("wrong_book_id = ? AND mastered = ?", book.ID, false).
+				Updates(map[string]interface{}{"next_review_at": nil, "reminder_sent_at": nil}).Error
+		}
+		if !wasEnabled {
+			next := time.Now().AddDate(0, 0, days[0])
+			return tx.Model(&model.WrongBookItem{}).
+				Where("wrong_book_id = ? AND mastered = ?", book.ID, false).
+				Updates(map[string]interface{}{"review_stage": 0, "next_review_at": next, "reminder_sent_at": nil}).Error
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	return s.buildBookVO(*book)
+}
+
+func (s *WrongBookService) Delete(userID, bookID int64) error {
+	book, err := s.ensureBookOwner(userID, bookID)
+	if err != nil {
+		return err
+	}
+	if book.IsDefault {
+		return errors.New("默认错题本不能删除")
+	}
+	return repository.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Unscoped().Where("wrong_book_id = ?", book.ID).Delete(&model.WrongBookAIMessage{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Unscoped().Where("wrong_book_id = ?", book.ID).Delete(&model.WrongBookItem{}).Error; err != nil {
+			return err
+		}
+		return tx.Delete(book).Error
+	})
+}
+
+func (s *WrongBookService) AddQuestion(userID, bookID int64, req dto.AddWrongBookQuestionRequest) (*dto.WrongBookItemVO, error) {
+	book, err := s.ensureBookOwner(userID, bookID)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := DefaultBankService.ensureBankReadable(userID, req.BankID); err != nil {
+		return nil, err
+	}
+	question, err := DefaultBankService.getBankQuestion(req.BankID, req.QuestionID)
+	if err != nil {
+		return nil, err
+	}
+	item, err := s.upsertLinkedQuestion(repository.DB, userID, *book, question, wrongBookSourceManual, true)
+	if err != nil {
+		return nil, err
+	}
+	return s.buildItemVO(*item, time.Now())
+}
+
+func (s *WrongBookService) ListItems(userID, bookID int64, dueOnly, includeMastered bool) ([]dto.WrongBookItemVO, error) {
+	book, err := s.ensureBookOwner(userID, bookID)
+	if err != nil {
+		return nil, err
+	}
+	if book.IsDefault {
+		if err := s.syncLegacyItems(userID, book); err != nil {
+			return nil, err
+		}
+	}
+
+	now := time.Now()
+	query := repository.DB.Where("wrong_book_id = ? AND user_id = ?", bookID, userID)
+	if dueOnly {
+		query = query.Where("mastered = ? AND next_review_at IS NOT NULL AND next_review_at <= ?", false, now)
+	} else if !includeMastered {
+		query = query.Where("mastered = ?", false)
+	}
+	var items []model.WrongBookItem
+	if err := query.Order("mastered asc, next_review_at asc, updated_at desc").Find(&items).Error; err != nil {
+		return nil, err
+	}
+	result := make([]dto.WrongBookItemVO, 0, len(items))
+	for _, item := range items {
+		vo, err := s.buildItemVO(item, now)
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, *vo)
+	}
+	return result, nil
+}
+
+func (s *WrongBookService) DeleteItem(userID, bookID, itemID int64) error {
+	if _, err := s.ensureBookOwner(userID, bookID); err != nil {
+		return err
+	}
+	result := repository.DB.Where("id = ? AND wrong_book_id = ? AND user_id = ?", itemID, bookID, userID).
+		Delete(&model.WrongBookItem{})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return errors.New("错题不存在")
+	}
+	return nil
+}
+
+func (s *WrongBookService) ReviewItem(userID, bookID, itemID int64, correct bool) (*dto.WrongBookItemVO, error) {
+	book, err := s.ensureBookOwner(userID, bookID)
+	if err != nil {
+		return nil, err
+	}
+	var item model.WrongBookItem
+	if err := repository.DB.Where("id = ? AND wrong_book_id = ? AND user_id = ?", itemID, bookID, userID).First(&item).Error; err != nil {
+		return nil, errors.New("错题不存在")
+	}
+	applyWrongBookReviewResult(&item, *book, correct, time.Now())
+	if err := repository.DB.Save(&item).Error; err != nil {
+		return nil, err
+	}
+	return s.buildItemVO(item, time.Now())
+}
+
+func (s *WrongBookService) RecordQuestionResult(userID, bankID, questionID int64, correct bool) error {
+	now := time.Now()
+	if !correct {
+		book, err := s.ensureDefaultBook(userID)
+		if err != nil {
+			return err
+		}
+		question, err := DefaultBankService.getBankQuestion(bankID, questionID)
+		if err != nil {
+			return err
+		}
+		if _, err := s.upsertLinkedQuestion(repository.DB, userID, *book, question, wrongBookSourceAutomatic, true); err != nil {
+			return err
+		}
+	}
+
+	var items []model.WrongBookItem
+	if err := repository.DB.
+		Where("user_id = ? AND bank_id = ? AND question_id = ?", userID, bankID, questionID).
+		Find(&items).Error; err != nil {
+		return err
+	}
+	for index := range items {
+		var book model.WrongBook
+		if err := repository.DB.Where("id = ? AND user_id = ?", items[index].WrongBookID, userID).First(&book).Error; err != nil {
+			return err
+		}
+		applyWrongBookReviewResult(&items[index], book, correct, now)
+		if err := repository.DB.Save(&items[index]).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *WrongBookService) AddQuestionToDefault(userID, bankID, questionID int64) error {
+	book, err := s.ensureDefaultBook(userID)
+	if err != nil {
+		return err
+	}
+	question, err := DefaultBankService.getBankQuestion(bankID, questionID)
+	if err != nil {
+		return err
+	}
+	_, err = s.upsertLinkedQuestion(repository.DB, userID, *book, question, wrongBookSourceManual, true)
+	return err
+}
+
+func (s *WrongBookService) ensureDefaultBook(userID int64) (*model.WrongBook, error) {
+	key := fmt.Sprintf("user:%d", userID)
+	var book model.WrongBook
+	query := repository.DB.Where("user_id = ? AND default_key = ?", userID, key)
+	if err := query.First(&book).Error; err == nil {
+		return &book, nil
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, err
+	}
+
+	var user model.UserAccount
+	if err := repository.DB.First(&user, userID).Error; err != nil {
+		return nil, errors.New("用户不存在")
+	}
+	reminderEmail := ""
+	if isValidEmail(user.Account) {
+		reminderEmail = user.Account
+	}
+	book = model.WrongBook{
+		UserID:           userID,
+		Name:             "默认错题本",
+		Description:      "自动收录答错和主动收藏的题目",
+		IsDefault:        true,
+		DefaultKey:       &key,
+		ReminderDaysJSON: marshalReminderDays(defaultWrongBookReminderDays),
+		ReminderEmail:    reminderEmail,
+	}
+	if err := repository.DB.Create(&book).Error; err == nil {
+		return &book, nil
+	} else if retryErr := query.First(&book).Error; retryErr != nil {
+		return nil, err
+	}
+	return &book, nil
+}
+
+func (s *WrongBookService) ensureBookOwner(userID, bookID int64) (*model.WrongBook, error) {
+	var book model.WrongBook
+	if err := repository.DB.Where("id = ? AND user_id = ?", bookID, userID).First(&book).Error; err != nil {
+		return nil, errors.New("错题本不存在或无权限")
+	}
+	return &book, nil
+}
+
+func (s *WrongBookService) syncLegacyItems(userID int64, book *model.WrongBook) error {
+	type legacyKey struct{ BankID, QuestionID int64 }
+	sources := make(map[legacyKey]string)
+	var progresses []model.UserQuestionProgress
+	if err := repository.DB.Where("user_id = ? AND completed = ? AND correct_flag = ?", userID, true, false).Find(&progresses).Error; err != nil {
+		return err
+	}
+	for _, progress := range progresses {
+		sources[legacyKey{progress.BankID, progress.QuestionID}] = wrongBookSourceAutomatic
+	}
+	var bookmarks []model.UserWrongQuestionBookmark
+	if err := repository.DB.Where("user_id = ?", userID).Find(&bookmarks).Error; err != nil {
+		return err
+	}
+	for _, bookmark := range bookmarks {
+		sources[legacyKey{bookmark.BankID, bookmark.QuestionID}] = wrongBookSourceManual
+	}
+	for key, source := range sources {
+		question, err := DefaultBankService.getBankQuestion(key.BankID, key.QuestionID)
+		if err != nil {
+			continue
+		}
+		if _, err := s.upsertLinkedQuestion(repository.DB, userID, *book, question, source, false); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *WrongBookService) upsertLinkedQuestion(
+	tx *gorm.DB,
+	userID int64,
+	book model.WrongBook,
+	question model.QuestionItem,
+	source string,
+	reactivate bool,
+) (*model.WrongBookItem, error) {
+	var item model.WrongBookItem
+	err := tx.Where("wrong_book_id = ? AND question_id = ?", book.ID, question.ID).First(&item).Error
+	if err == nil {
+		if !reactivate {
+			return &item, nil
+		}
+		item.SourceType = source
+		item.Mastered = false
+		item.ReviewStage = 0
+		item.ReminderSentAt = nil
+		item.NextReviewAt = firstWrongBookReviewAt(book, time.Now())
+		if err := tx.Save(&item).Error; err != nil {
+			return nil, err
+		}
+		return &item, nil
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, err
+	}
+	bankID := question.BankID
+	questionID := question.ID
+	item = model.WrongBookItem{
+		WrongBookID:     book.ID,
+		UserID:          userID,
+		BankID:          &bankID,
+		QuestionID:      &questionID,
+		SourceType:      source,
+		QuestionTitle:   question.QuestionTitle,
+		QuestionType:    question.QuestionType,
+		QuestionChapter: question.QuestionChapter,
+		OptionsJSON:     question.QuestionOptionsJSON,
+		Answer:          question.CorrectAnswer,
+		Analysis:        question.QuestionAnalysis,
+		NextReviewAt:    firstWrongBookReviewAt(book, time.Now()),
+	}
+	if err := tx.Create(&item).Error; err != nil {
+		return nil, err
+	}
+	return &item, nil
+}
+
+func applyWrongBookReviewResult(item *model.WrongBookItem, book model.WrongBook, correct bool, now time.Time) {
+	item.LastReviewedAt = &now
+	item.LastResult = &correct
+	item.ReminderSentAt = nil
+	if !correct {
+		item.ReviewStage = 0
+		item.Mastered = false
+		item.NextReviewAt = firstWrongBookReviewAt(book, now)
+		return
+	}
+
+	days := parseReminderDays(book.ReminderDaysJSON)
+	if !book.ReminderEnabled || len(days) == 0 || item.ReviewStage+1 >= len(days) {
+		item.Mastered = true
+		item.NextReviewAt = nil
+		return
+	}
+	item.ReviewStage++
+	next := now.AddDate(0, 0, days[item.ReviewStage])
+	item.NextReviewAt = &next
+	item.Mastered = false
+}
+
+func firstWrongBookReviewAt(book model.WrongBook, now time.Time) *time.Time {
+	if !book.ReminderEnabled {
+		return nil
+	}
+	days := parseReminderDays(book.ReminderDaysJSON)
+	if len(days) == 0 {
+		return nil
+	}
+	next := now.AddDate(0, 0, days[0])
+	return &next
+}
+
+func (s *WrongBookService) buildBookVO(book model.WrongBook) (*dto.WrongBookVO, error) {
+	var activeCount, dueCount, masteredCount int64
+	base := repository.DB.Model(&model.WrongBookItem{}).Where("wrong_book_id = ?", book.ID)
+	if err := base.Where("mastered = ?", false).Count(&activeCount).Error; err != nil {
+		return nil, err
+	}
+	if err := repository.DB.Model(&model.WrongBookItem{}).
+		Where("wrong_book_id = ? AND mastered = ? AND next_review_at IS NOT NULL AND next_review_at <= ?", book.ID, false, time.Now()).
+		Count(&dueCount).Error; err != nil {
+		return nil, err
+	}
+	if err := repository.DB.Model(&model.WrongBookItem{}).Where("wrong_book_id = ? AND mastered = ?", book.ID, true).Count(&masteredCount).Error; err != nil {
+		return nil, err
+	}
+	return &dto.WrongBookVO{
+		ID:              book.ID,
+		Name:            book.Name,
+		Description:     book.Description,
+		IsDefault:       book.IsDefault,
+		ReminderEnabled: book.ReminderEnabled,
+		ReminderDays:    parseReminderDays(book.ReminderDaysJSON),
+		EmailEnabled:    book.EmailEnabled,
+		ReminderEmail:   book.ReminderEmail,
+		ItemCount:       activeCount,
+		DueCount:        dueCount,
+		MasteredCount:   masteredCount,
+	}, nil
+}
+
+func (s *WrongBookService) buildItemVO(item model.WrongBookItem, now time.Time) (*dto.WrongBookItemVO, error) {
+	bankName := ""
+	if item.BankID != nil {
+		var bank model.QuestionBank
+		if err := repository.DB.Select("id", "name").First(&bank, *item.BankID).Error; err == nil {
+			bankName = bank.Name
+		}
+	}
+	return &dto.WrongBookItemVO{
+		ID:              item.ID,
+		WrongBookID:     item.WrongBookID,
+		BankID:          item.BankID,
+		QuestionID:      item.QuestionID,
+		BankName:        bankName,
+		SourceType:      item.SourceType,
+		Title:           item.QuestionTitle,
+		Type:            item.QuestionType,
+		Chapter:         item.QuestionChapter,
+		Options:         parseStringSlice(item.OptionsJSON),
+		Answer:          item.Answer,
+		Analysis:        item.Analysis,
+		ImageURLs:       parseStringSlice(item.ImageURLsJSON),
+		ReviewStage:     item.ReviewStage,
+		NextReviewAt:    formatOptionalTime(item.NextReviewAt),
+		LastReviewedAt:  formatOptionalTime(item.LastReviewedAt),
+		LastResult:      item.LastResult,
+		Mastered:        item.Mastered,
+		ReminderDue:     !item.Mastered && item.NextReviewAt != nil && !item.NextReviewAt.After(now),
+		ReminderPending: !item.Mastered && item.NextReviewAt != nil,
+	}, nil
+}
+
+func validateWrongBookName(value string) (string, error) {
+	name := strings.TrimSpace(value)
+	if name == "" {
+		return "", errors.New("请输入错题本名称")
+	}
+	if len([]rune(name)) > 64 {
+		return "", errors.New("错题本名称不能超过 64 个字符")
+	}
+	return name, nil
+}
+
+func ensureWrongBookNameAvailable(userID, excludedID int64, name string) error {
+	var count int64
+	query := repository.DB.Model(&model.WrongBook{}).Where("user_id = ? AND name = ?", userID, name)
+	if excludedID > 0 {
+		query = query.Where("id <> ?", excludedID)
+	}
+	if err := query.Count(&count).Error; err != nil {
+		return err
+	}
+	if count > 0 {
+		return errors.New("已存在同名错题本")
+	}
+	return nil
+}
+
+func normalizeReminderDays(values []int) ([]int, error) {
+	if len(values) == 0 {
+		return append([]int(nil), defaultWrongBookReminderDays...), nil
+	}
+	seen := make(map[int]struct{}, len(values))
+	result := make([]int, 0, len(values))
+	for _, value := range values {
+		if value <= 0 || value > 3650 {
+			return nil, errors.New("复习间隔必须在 1 到 3650 天之间")
+		}
+		if _, ok := seen[value]; ok {
+			continue
+		}
+		seen[value] = struct{}{}
+		result = append(result, value)
+	}
+	sort.Ints(result)
+	return result, nil
+}
+
+func marshalReminderDays(values []int) string {
+	data, _ := json.Marshal(values)
+	return string(data)
+}
+
+func parseReminderDays(value string) []int {
+	var days []int
+	if err := json.Unmarshal([]byte(value), &days); err != nil || len(days) == 0 {
+		return append([]int(nil), defaultWrongBookReminderDays...)
+	}
+	normalized, err := normalizeReminderDays(days)
+	if err != nil {
+		return append([]int(nil), defaultWrongBookReminderDays...)
+	}
+	return normalized
+}
+
+func parseStringSlice(value string) []string {
+	if strings.TrimSpace(value) == "" {
+		return []string{}
+	}
+	var result []string
+	if err := json.Unmarshal([]byte(value), &result); err != nil {
+		return []string{}
+	}
+	return result
+}
+
+func validateReminderEmail(enabled bool, value string) (string, error) {
+	email := strings.TrimSpace(value)
+	if enabled && !isValidEmail(email) {
+		return "", errors.New("开启邮件提醒后必须填写有效邮箱")
+	}
+	if email != "" && !isValidEmail(email) {
+		return "", errors.New("提醒邮箱格式不正确")
+	}
+	return email, nil
+}
+
+func isValidEmail(value string) bool {
+	address, err := mail.ParseAddress(strings.TrimSpace(value))
+	return err == nil && address.Address == strings.TrimSpace(value)
+}
+
+func truncateWrongBookRunes(value string, limit int) string {
+	runes := []rune(value)
+	if len(runes) <= limit {
+		return value
+	}
+	return string(runes[:limit])
+}
+
+func formatOptionalTime(value *time.Time) string {
+	if value == nil {
+		return ""
+	}
+	return value.Format("2006-01-02 15:04:05")
+}

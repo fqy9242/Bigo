@@ -934,6 +934,9 @@ func (s *BankService) AddQuestionToWrongBook(userID int64, bankID int64, questio
 		FirstOrCreate(&bookmark).Error; err != nil {
 		return nil, err
 	}
+	if err := DefaultWrongBookService.AddQuestionToDefault(userID, bankID, questionID); err != nil {
+		return nil, err
+	}
 
 	return &dto.WrongBookStatusVO{
 		QuestionID:  questionID,
@@ -1208,6 +1211,9 @@ func (s *BankService) SubmitQuestion(
 		if err := repository.DB.Save(&existingProgress).Error; err != nil {
 			return nil, err
 		}
+	}
+	if err := DefaultWrongBookService.RecordQuestionResult(userID, bankID, questionID, correct); err != nil {
+		return nil, err
 	}
 	if err := s.refreshUserPracticeStats(userID, req.DurationSeconds, !wasCompleted); err != nil {
 		return nil, err

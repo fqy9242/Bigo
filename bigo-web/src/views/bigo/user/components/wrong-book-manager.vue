@@ -1,0 +1,244 @@
+<template>
+  <section class="book-manager">
+    <header class="manager-header">
+      <div><span>PERSONAL REVIEW BOOKS</span><h2>我的错题本</h2><p>按用途建立多个错题本，并为每一本设置独立复习周期。</p></div>
+      <ElButton type="primary" @click="openCreateDialog"><ElIcon><Plus /></ElIcon>新建错题本</ElButton>
+    </header>
+
+    <div v-loading="booksLoading" class="manager-grid">
+      <aside class="book-list">
+        <button
+          v-for="book in books"
+          :key="book.id"
+          type="button"
+          :class="['book-card', { active: selectedBookId === book.id }]"
+          @click="selectedBookId = book.id"
+        >
+          <span class="book-icon"><ElIcon><Notebook /></ElIcon></span>
+          <span class="book-copy">
+            <strong>{{ book.name }} <ElTag v-if="book.isDefault" size="small" effect="plain">默认</ElTag></strong>
+            <small>{{ book.itemCount }} 道待巩固 · {{ book.dueCount }} 道到期</small>
+          </span>
+          <ElBadge v-if="book.dueCount" :value="book.dueCount" />
+        </button>
+      </aside>
+
+      <main v-if="selectedBook" class="book-detail">
+        <div class="detail-heading">
+          <div>
+            <div class="title-row"><h3>{{ selectedBook.name }}</h3><ElTag :type="selectedBook.reminderEnabled ? 'success' : 'info'" effect="plain">{{ selectedBook.reminderEnabled ? '定期复习已开启' : '未开启提醒' }}</ElTag></div>
+            <p>{{ selectedBook.description || '用于集中整理和重复巩固薄弱题目。' }}</p>
+            <div v-if="selectedBook.reminderEnabled" class="schedule-line">
+              复习节奏：第 {{ selectedBook.reminderDays.join('、') }} 天
+              <template v-if="selectedBook.emailEnabled"> · 邮件提醒 {{ selectedBook.reminderEmail }}</template>
+            </div>
+          </div>
+          <div class="action-row">
+            <ElButton @click="openEditDialog(selectedBook)">设置</ElButton>
+            <ElButton v-if="!selectedBook.isDefault" type="danger" plain @click="removeBook(selectedBook)">删除</ElButton>
+          </div>
+        </div>
+
+        <div class="stats-row">
+          <div><span>待巩固</span><strong>{{ selectedBook.itemCount }}</strong></div>
+          <div class="due"><span>今日到期</span><strong>{{ selectedBook.dueCount }}</strong></div>
+          <div><span>已掌握</span><strong>{{ selectedBook.masteredCount }}</strong></div>
+          <label><ElSwitch v-model="includeMastered" /><span>显示已掌握</span></label>
+        </div>
+
+        <div v-loading="itemsLoading" class="item-list">
+          <article v-for="item in items" :key="item.id" :class="['review-item', { mastered: item.mastered }]">
+            <div class="item-topline">
+              <div class="tag-row">
+                <ElTag size="small" effect="plain">{{ sourceLabel(item.sourceType) }}</ElTag>
+                <ElTag v-if="item.bankName" size="small" type="info" effect="plain">{{ item.bankName }}</ElTag>
+                <ElTag v-if="item.reminderDue" size="small" type="danger">该复习了</ElTag>
+                <ElTag v-else-if="item.mastered" size="small" type="success">已掌握</ElTag>
+              </div>
+              <ElButton link type="danger" @click="removeItem(item)">移除</ElButton>
+            </div>
+            <div class="item-title markdown-body" v-html="renderQuestionMarkdown(item.title)" />
+            <div v-if="item.imageUrls.length" class="item-images">
+              <ElImage v-for="url in item.imageUrls" :key="url" :src="url" :preview-src-list="item.imageUrls" fit="cover" />
+            </div>
+            <ol v-if="item.options.length" class="item-options"><li v-for="option in item.options" :key="option">{{ option }}</li></ol>
+            <ElCollapse class="answer-collapse">
+              <ElCollapseItem title="查看答案与解析" :name="item.id">
+                <div class="answer-block"><strong>参考答案</strong><div class="markdown-body" v-html="renderQuestionMarkdown(item.answer || '暂无答案')" /></div>
+                <div class="answer-block"><strong>解析</strong><div class="markdown-body" v-html="renderQuestionMarkdown(item.analysis || '暂无解析')" /></div>
+              </ElCollapseItem>
+            </ElCollapse>
+            <footer class="item-footer">
+              <span>{{ reviewStatus(item) }}</span>
+              <div class="action-row">
+                <ElButton v-if="item.bankId" @click="goToQuestion(item)">进入题库重做</ElButton>
+                <ElButton type="danger" plain @click="recordReview(item, false)">这次答错了</ElButton>
+                <ElButton type="success" @click="recordReview(item, true)">这次答对了</ElButton>
+              </div>
+            </footer>
+          </article>
+          <ElEmpty v-if="!itemsLoading && !items.length" description="这个错题本暂时没有题目" />
+        </div>
+      </main>
+    </div>
+
+    <ElDialog v-model="dialogVisible" :title="editingBook ? '错题本设置' : '新建错题本'" width="520px">
+      <ElForm label-position="top">
+        <ElFormItem label="名称" required><ElInput v-model="bookForm.name" maxlength="64" show-word-limit /></ElFormItem>
+        <ElFormItem label="说明"><ElInput v-model="bookForm.description" type="textarea" :rows="2" maxlength="255" show-word-limit /></ElFormItem>
+        <div class="setting-row"><div><strong>定期提醒复习</strong><small>按设定间隔自动生成到期任务</small></div><ElSwitch v-model="bookForm.reminderEnabled" /></div>
+        <ElFormItem v-if="bookForm.reminderEnabled" label="复习间隔（天）">
+          <ElInput v-model="reminderDaysText" placeholder="例如：1, 7, 14, 30" />
+          <div class="form-hint">答对进入下一个间隔；答错后从第 1 天重新开始。</div>
+        </ElFormItem>
+        <div v-if="bookForm.reminderEnabled" class="setting-row"><div><strong>邮件提醒</strong><small>题目到期时发送复习清单</small></div><ElSwitch v-model="bookForm.emailEnabled" /></div>
+        <ElFormItem v-if="bookForm.reminderEnabled && bookForm.emailEnabled" label="提醒邮箱" required><ElInput v-model="bookForm.reminderEmail" placeholder="name@example.com" /></ElFormItem>
+      </ElForm>
+      <template #footer>
+        <ElButton v-if="editingBook?.emailEnabled" :loading="testingEmail" @click="testEmail">发送测试邮件</ElButton>
+        <ElButton @click="dialogVisible = false">取消</ElButton>
+        <ElButton type="primary" :loading="savingBook" @click="saveBook">保存</ElButton>
+      </template>
+    </ElDialog>
+  </section>
+</template>
+
+<script setup lang="ts">
+  import {
+    fetchCreateWrongBook,
+    fetchDeleteWrongBook,
+    fetchDeleteWrongBookItem,
+    fetchReviewWrongBookItem,
+    fetchTestWrongBookReminder,
+    fetchUpdateWrongBook,
+    fetchWrongBookItems,
+    fetchWrongBooks
+  } from '@/api/bigo'
+  import { Notebook, Plus } from '@element-plus/icons-vue'
+  import { renderQuestionMarkdown } from '@/utils/bigo/markdown'
+  import '@/assets/styles/core/md.scss'
+
+  const router = useRouter()
+  const books = ref<Api.Bigo.WrongBook[]>([])
+  const selectedBookId = ref<number>()
+  const items = ref<Api.Bigo.WrongBookItem[]>([])
+  const booksLoading = ref(false)
+  const itemsLoading = ref(false)
+  const includeMastered = ref(false)
+  const dialogVisible = ref(false)
+  const savingBook = ref(false)
+  const testingEmail = ref(false)
+  const editingBook = ref<Api.Bigo.WrongBook>()
+  const reminderDaysText = ref('1, 7, 14, 30')
+  const bookForm = reactive<Api.Bigo.SaveWrongBookRequest>({ name: '', description: '', reminderEnabled: false, reminderDays: [1, 7, 14, 30], emailEnabled: false, reminderEmail: '' })
+  const selectedBook = computed(() => books.value.find((book) => book.id === selectedBookId.value))
+
+  async function loadBooks(preserveSelection = true): Promise<void> {
+    booksLoading.value = true
+    try {
+      const previous = preserveSelection ? selectedBookId.value : undefined
+      books.value = await fetchWrongBooks()
+      selectedBookId.value = books.value.some((book) => book.id === previous) ? previous : books.value[0]?.id
+    } finally { booksLoading.value = false }
+  }
+
+  async function loadItems(): Promise<void> {
+    if (!selectedBookId.value) return void (items.value = [])
+    itemsLoading.value = true
+    try { items.value = await fetchWrongBookItems(selectedBookId.value, includeMastered.value) }
+    finally { itemsLoading.value = false }
+  }
+
+  function resetForm(): void {
+    Object.assign(bookForm, { name: '', description: '', reminderEnabled: false, reminderDays: [1, 7, 14, 30], emailEnabled: false, reminderEmail: '' })
+    reminderDaysText.value = '1, 7, 14, 30'
+  }
+
+  function openCreateDialog(): void { editingBook.value = undefined; resetForm(); dialogVisible.value = true }
+  function openEditDialog(book: Api.Bigo.WrongBook): void {
+    editingBook.value = book
+    Object.assign(bookForm, { name: book.name, description: book.description, reminderEnabled: book.reminderEnabled, reminderDays: [...book.reminderDays], emailEnabled: book.emailEnabled, reminderEmail: book.reminderEmail })
+    reminderDaysText.value = book.reminderDays.join(', ')
+    dialogVisible.value = true
+  }
+
+  function parseReminderDays(): number[] | undefined {
+    const rawValues = reminderDaysText.value.split(/[,，\s]+/).filter(Boolean)
+    const values = rawValues.map(Number)
+    if (!values.length || values.some((value) => !Number.isInteger(value) || value <= 0 || value > 3650)) {
+      ElMessage.warning('请输入 1 到 3650 之间的整数天数'); return undefined
+    }
+    return [...new Set(values)].sort((left, right) => left - right)
+  }
+
+  async function saveBook(): Promise<void> {
+    if (!bookForm.name.trim()) return void ElMessage.warning('请输入错题本名称')
+    const days = parseReminderDays(); if (!days) return
+    const payload = { ...bookForm, name: bookForm.name.trim(), reminderDays: days }
+    savingBook.value = true
+    try {
+      const saved = editingBook.value ? await fetchUpdateWrongBook(editingBook.value.id, payload) : await fetchCreateWrongBook(payload)
+      dialogVisible.value = false; await loadBooks(); selectedBookId.value = saved.id
+      ElMessage.success(editingBook.value ? '错题本设置已保存' : '错题本已创建')
+    } finally { savingBook.value = false }
+  }
+
+  async function removeBook(book: Api.Bigo.WrongBook): Promise<void> {
+    await ElMessageBox.confirm(`删除“${book.name}”及其中的收录记录？`, '删除错题本', { type: 'warning' })
+    await fetchDeleteWrongBook(book.id); await loadBooks(false); ElMessage.success('错题本已删除')
+  }
+  async function removeItem(item: Api.Bigo.WrongBookItem): Promise<void> {
+    if (!selectedBookId.value) return
+    await ElMessageBox.confirm('确定从当前错题本移除这道题吗？', '移除题目', { type: 'warning' })
+    await fetchDeleteWrongBookItem(selectedBookId.value, item.id); await Promise.all([loadItems(), loadBooks()])
+  }
+  async function recordReview(item: Api.Bigo.WrongBookItem, correct: boolean): Promise<void> {
+    if (!selectedBookId.value) return
+    const updated = await fetchReviewWrongBookItem(selectedBookId.value, item.id, correct)
+    items.value = !includeMastered.value && updated.mastered ? items.value.filter((current) => current.id !== item.id) : items.value.map((current) => current.id === item.id ? updated : current)
+    await loadBooks()
+    ElMessage.success(correct ? (updated.mastered ? '已完成全部复习阶段' : '已进入下一复习阶段') : '已重置，将从第一阶段重新复习')
+  }
+  async function testEmail(): Promise<void> {
+    if (!editingBook.value) return
+    testingEmail.value = true
+    try { await fetchTestWrongBookReminder(editingBook.value.id); ElMessage.success('测试邮件已发送') }
+    finally { testingEmail.value = false }
+  }
+  function goToQuestion(item: Api.Bigo.WrongBookItem): void {
+    if (!item.bankId) return
+    router.push({ name: 'UserPractice', params: { bankId: String(item.bankId) }, query: { mode: 'wrong', questionId: item.questionId ? String(item.questionId) : undefined } })
+  }
+  function sourceLabel(source: Api.Bigo.WrongBookItem['sourceType']): string { return { automatic: '答错收录', manual: '手动收录', ai: 'AI 录入' }[source] }
+  function reviewStatus(item: Api.Bigo.WrongBookItem): string {
+    if (item.mastered) return '已完成全部复习阶段'
+    if (item.reminderDue) return `第 ${item.reviewStage + 1} 阶段已到期`
+    if (item.nextReviewAt) return `第 ${item.reviewStage + 1} 阶段 · ${item.nextReviewAt} 复习`
+    return '未启用定期复习'
+  }
+  watch([selectedBookId, includeMastered], () => void loadItems())
+  onMounted(() => void loadBooks())
+</script>
+
+<style lang="scss" scoped>
+  .book-manager { padding: 24px; margin-bottom: 18px; background: #fff; border: 1px solid #e5e7eb; border-radius: 14px; }
+  .manager-header, .detail-heading, .item-topline, .item-footer, .setting-row { display: flex; align-items: center; justify-content: space-between; }
+  .manager-header { margin-bottom: 20px; h2 { margin: 5px 0; font-size: 22px; color: #0f172a; } p { margin: 0; color: #64748b; } > div > span { font-size: 11px; font-weight: 700; color: #64748b; letter-spacing: .12em; } }
+  .manager-grid { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 20px; min-height: 320px; }
+  .book-list, .item-list { display: flex; flex-direction: column; gap: 8px; }
+  .book-card { display: flex; gap: 10px; align-items: center; width: 100%; padding: 13px; text-align: left; cursor: pointer; background: #f8fafc; border: 1px solid transparent; border-radius: 10px; &.active { background: #eff6ff; border-color: #93c5fd; } }
+  .book-icon { display: grid; flex: none; width: 34px; height: 34px; color: #2563eb; background: #dbeafe; border-radius: 8px; place-items: center; }
+  .book-copy { min-width: 0; strong { display: flex; gap: 6px; align-items: center; color: #1e293b; } small { display: block; margin-top: 4px; color: #64748b; } } .book-card :deep(.el-badge) { margin-left: auto; }
+  .book-detail { min-width: 0; padding-left: 20px; border-left: 1px solid #e5e7eb; }
+  .detail-heading { align-items: flex-start; margin-bottom: 16px; h3 { margin: 0; font-size: 20px; color: #0f172a; } p { margin: 7px 0 0; color: #64748b; } }
+  .title-row, .tag-row, .action-row { display: flex; gap: 8px; align-items: center; } .schedule-line { margin-top: 8px; font-size: 12px; color: #2563eb; }
+  .stats-row { display: grid; grid-template-columns: repeat(3, minmax(90px, 1fr)) auto; gap: 10px; padding: 12px; margin-bottom: 16px; background: #f8fafc; border-radius: 10px; > div { display: flex; flex-direction: column; span { font-size: 12px; color: #64748b; } strong { margin-top: 3px; font-size: 20px; color: #0f172a; } } .due strong { color: #dc2626; } label { display: flex; gap: 7px; align-items: center; font-size: 12px; color: #64748b; } }
+  .item-list { gap: 12px; min-height: 180px; } .review-item { padding: 16px; border: 1px solid #e5e7eb; border-radius: 10px; &.mastered { opacity: .72; } }
+  .item-title { margin-top: 12px; font-size: 15px; line-height: 1.7; color: #1e293b; } .item-options { padding-left: 24px; color: #475569; }
+  .item-images { display: flex; gap: 8px; margin-top: 10px; :deep(.el-image) { width: 96px; height: 72px; border-radius: 6px; } }
+  .answer-collapse { margin-top: 10px; border-top: 0; } .answer-block { padding: 8px 12px; margin-bottom: 8px; background: #f8fafc; border-radius: 8px; }
+  .item-footer { gap: 12px; padding-top: 12px; margin-top: 8px; border-top: 1px solid #f1f5f9; > span { font-size: 12px; color: #64748b; } }
+  .setting-row { padding: 12px 0; margin-bottom: 14px; border-bottom: 1px solid #eef2f7; strong, small { display: block; } small { margin-top: 4px; color: #94a3b8; } } .form-hint { margin-top: 6px; font-size: 12px; color: #94a3b8; }
+  @media (max-width: 900px) { .manager-grid { grid-template-columns: 1fr; } .book-detail { padding: 18px 0 0; border-top: 1px solid #e5e7eb; border-left: 0; } .stats-row { grid-template-columns: repeat(3, 1fr); label { grid-column: 1 / -1; } } }
+  @media (max-width: 640px) { .book-manager { padding: 16px; } .manager-header, .detail-heading, .item-footer { gap: 12px; align-items: stretch; flex-direction: column; } .item-footer .action-row { flex-wrap: wrap; } }
+</style>

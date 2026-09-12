@@ -1,0 +1,179 @@
+package handler
+
+import (
+	"strconv"
+
+	"github.com/gin-gonic/gin"
+
+	"bigo-backend-go/internal/model/dto"
+	"bigo-backend-go/internal/service"
+	"bigo-backend-go/pkg/response"
+)
+
+type WrongBookHandler struct {
+	service *service.WrongBookService
+}
+
+func NewWrongBookHandler() *WrongBookHandler {
+	return &WrongBookHandler{service: service.DefaultWrongBookService}
+}
+
+func (h *WrongBookHandler) RegisterRoutes(r *gin.RouterGroup) {
+	group := r.Group("/wrong-books")
+	{
+		group.GET("", h.List)
+		group.POST("", h.Create)
+		group.PUT("/:bookId", h.Update)
+		group.DELETE("/:bookId", h.Delete)
+		group.GET("/:bookId/items", h.ListItems)
+		group.POST("/:bookId/items", h.AddQuestion)
+		group.DELETE("/:bookId/items/:itemId", h.DeleteItem)
+		group.POST("/:bookId/items/:itemId/review", h.ReviewItem)
+		group.POST("/:bookId/test-reminder", h.TestReminder)
+	}
+}
+
+func (h *WrongBookHandler) TestReminder(c *gin.Context) {
+	bookID, ok := positivePathID(c, "bookId")
+	if !ok {
+		return
+	}
+	if err := service.DefaultReminderService.SendTest(c.GetInt64("userID"), bookID); err != nil {
+		response.Error(c, 500, err.Error())
+		return
+	}
+	response.Success(c, true)
+}
+
+func (h *WrongBookHandler) List(c *gin.Context) {
+	result, err := h.service.List(c.GetInt64("userID"))
+	if err != nil {
+		response.Error(c, 500, err.Error())
+		return
+	}
+	response.Success(c, result)
+}
+
+func (h *WrongBookHandler) Create(c *gin.Context) {
+	var req dto.CreateWrongBookRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Error(c, 400, "参数错误")
+		return
+	}
+	result, err := h.service.Create(c.GetInt64("userID"), req)
+	if err != nil {
+		response.Error(c, 500, err.Error())
+		return
+	}
+	response.Success(c, result)
+}
+
+func (h *WrongBookHandler) Update(c *gin.Context) {
+	bookID, ok := positivePathID(c, "bookId")
+	if !ok {
+		return
+	}
+	var req dto.UpdateWrongBookRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Error(c, 400, "参数错误")
+		return
+	}
+	result, err := h.service.Update(c.GetInt64("userID"), bookID, req)
+	if err != nil {
+		response.Error(c, 500, err.Error())
+		return
+	}
+	response.Success(c, result)
+}
+
+func (h *WrongBookHandler) Delete(c *gin.Context) {
+	bookID, ok := positivePathID(c, "bookId")
+	if !ok {
+		return
+	}
+	if err := h.service.Delete(c.GetInt64("userID"), bookID); err != nil {
+		response.Error(c, 500, err.Error())
+		return
+	}
+	response.Success(c, true)
+}
+
+func (h *WrongBookHandler) ListItems(c *gin.Context) {
+	bookID, ok := positivePathID(c, "bookId")
+	if !ok {
+		return
+	}
+	dueOnly, _ := strconv.ParseBool(c.DefaultQuery("dueOnly", "false"))
+	includeMastered, _ := strconv.ParseBool(c.DefaultQuery("includeMastered", "false"))
+	result, err := h.service.ListItems(c.GetInt64("userID"), bookID, dueOnly, includeMastered)
+	if err != nil {
+		response.Error(c, 500, err.Error())
+		return
+	}
+	response.Success(c, result)
+}
+
+func (h *WrongBookHandler) AddQuestion(c *gin.Context) {
+	bookID, ok := positivePathID(c, "bookId")
+	if !ok {
+		return
+	}
+	var req dto.AddWrongBookQuestionRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Error(c, 400, "参数错误")
+		return
+	}
+	result, err := h.service.AddQuestion(c.GetInt64("userID"), bookID, req)
+	if err != nil {
+		response.Error(c, 500, err.Error())
+		return
+	}
+	response.Success(c, result)
+}
+
+func (h *WrongBookHandler) DeleteItem(c *gin.Context) {
+	bookID, ok := positivePathID(c, "bookId")
+	if !ok {
+		return
+	}
+	itemID, ok := positivePathID(c, "itemId")
+	if !ok {
+		return
+	}
+	if err := h.service.DeleteItem(c.GetInt64("userID"), bookID, itemID); err != nil {
+		response.Error(c, 500, err.Error())
+		return
+	}
+	response.Success(c, true)
+}
+
+func (h *WrongBookHandler) ReviewItem(c *gin.Context) {
+	bookID, ok := positivePathID(c, "bookId")
+	if !ok {
+		return
+	}
+	itemID, ok := positivePathID(c, "itemId")
+	if !ok {
+		return
+	}
+	var req dto.ReviewWrongBookItemRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Error(c, 400, "参数错误")
+		return
+	}
+	result, err := h.service.ReviewItem(c.GetInt64("userID"), bookID, itemID, req.Correct)
+	if err != nil {
+		response.Error(c, 500, err.Error())
+		return
+	}
+	response.Success(c, result)
+}
+
+func positivePathID(c *gin.Context, name string) (int64, bool) {
+	value, err := strconv.ParseInt(c.Param(name), 10, 64)
+	if err != nil || value <= 0 {
+		response.Error(c, 400, "路径参数错误")
+		return 0, false
+	}
+	return value, true
+}

@@ -30,6 +30,8 @@
       </div>
     </section>
 
+    <WrongBookManager />
+
     <section class="wrong-workspace">
       <header class="workspace-header">
         <div>
@@ -215,6 +217,7 @@
 </template>
 
 <script setup lang="ts">
+  import WrongBookManager from './components/wrong-book-manager.vue'
   import { fetchBankDetail, fetchBankList, fetchExportWrongBookPdf } from '@/api/bigo'
   import {
     ArrowRight,

@@ -904,6 +904,15 @@
       return
     }
 
+    const requestedQuestionID = Number(route.query.questionId || 0)
+    if (requestedQuestionID > 0) {
+      const requestedIndex = questions.value.findIndex((item) => item.id === requestedQuestionID)
+      if (requestedIndex >= 0) {
+        currentIndex.value = requestedIndex
+        return
+      }
+    }
+
     if (!allowCompletedPractice.value) {
       const index = questions.value.findIndex((item) => item.completed !== true)
       if (index >= 0) {
