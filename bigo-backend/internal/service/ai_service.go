@@ -41,7 +41,7 @@ const (
 	aiAnswerMaxImagesPerQuestion  = 8
 	aiAnswerChoiceBaseMaxTokens   = 256
 	aiAnswerChoiceTokensPerItem   = 64
-	aiAnswerOpenMaxTokens         = 2000
+	aiAnswerOpenMaxTokens         = 6000
 	aiPaperGradeQuestionsPerBatch = 25
 	aiPaperGradeMaxTokens         = 7000
 	aiPaperGradeQuestionImages    = 12
