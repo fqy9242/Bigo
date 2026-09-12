@@ -346,14 +346,8 @@ func (s *AiService) generateMissingAnswerBatch(
 	if batch.HasImages && len(batch.Questions) == 1 {
 		parts = append(parts, markdownImageParts(batch.Questions[0].Title, aiAnswerMaxImagesPerQuestion)...)
 	}
-	answerLLM := s.chatLLM
-	answerModel := s.chatModel
-	if batch.HasImages {
-		answerLLM = s.multimodalLLM
-		answerModel = s.multimodalModel
-	}
 
-	response, err := answerLLM.GenerateContent(
+	response, err := s.multimodalLLM.GenerateContent(
 		ctx,
 		[]llms.MessageContent{
 			{
@@ -364,7 +358,7 @@ func (s *AiService) generateMissingAnswerBatch(
 			},
 			{Role: schema.ChatMessageTypeHuman, Parts: parts},
 		},
-		llms.WithModel(answerModel),
+		llms.WithModel(s.multimodalModel),
 		llms.WithTemperature(0),
 		llms.WithMaxTokens(answerBatchMaxTokens(batch)),
 	)
