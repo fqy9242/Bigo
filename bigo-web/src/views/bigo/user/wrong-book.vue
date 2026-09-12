@@ -2,12 +2,14 @@
   <div class="wrong-book-page">
     <section class="wrong-hero">
       <div class="hero-copy">
-        <div class="hero-kicker">
+        <span class="hero-icon">
           <ElIcon><WarningFilled /></ElIcon>
-          错题复盘中心
+        </span>
+        <div class="hero-title">
+          <div class="hero-kicker">学习中心 / 错题复盘</div>
+          <h1>错题本</h1>
+          <p>集中管理答错与主动收藏的题目，按题库复习或导出打印。</p>
         </div>
-        <h1>把每一次出错，变成下一次得分</h1>
-        <p>集中回顾答错与主动收藏的题目，完成针对性练习，也可以导出适合打印的复习卷。</p>
       </div>
       <div class="hero-metrics" aria-label="错题本概览">
         <div class="hero-metric">
@@ -106,7 +108,7 @@
                 :percentage="selectedProgress"
                 :stroke-width="9"
                 :show-text="false"
-                color="#f97316"
+                color="#2563eb"
               />
               <div class="wrong-stats">
                 <div
@@ -384,101 +386,99 @@
   .wrong-book-page {
     min-height: 100%;
     padding: 24px;
-    background:
-      radial-gradient(circle at 88% 2%, rgba(251, 146, 60, 0.11), transparent 28%),
-      linear-gradient(180deg, #fffaf3 0, transparent 360px);
+    background: #f5f7fa;
   }
   .wrong-hero {
-    position: relative;
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
-    gap: 32px;
+    gap: 28px;
     align-items: center;
-    min-height: 226px;
-    padding: 34px 38px;
-    overflow: hidden;
-    color: #fff;
-    background:
-      radial-gradient(circle at 88% 12%, rgba(251, 146, 60, 0.33), transparent 28%),
-      linear-gradient(135deg, #111827, #334155);
-    border-radius: 18px;
-    box-shadow: 0 20px 48px rgba(15, 23, 42, 0.14);
-  }
-  .wrong-hero::after {
-    position: absolute;
-    right: -80px;
-    bottom: -120px;
-    width: 300px;
-    height: 300px;
-    content: '';
-    border: 52px solid rgba(255, 255, 255, 0.035);
-    border-radius: 50%;
+    min-height: 152px;
+    padding: 28px 32px;
+    background: #fff;
+    border: 1px solid #e5e7eb;
+    border-radius: 12px;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
   }
   .hero-copy {
-    position: relative;
-    z-index: 1;
+    display: flex;
+    gap: 16px;
+    align-items: center;
     max-width: 680px;
   }
-  .hero-kicker {
+  .hero-icon {
     display: inline-flex;
-    gap: 7px;
+    flex: 0 0 auto;
     align-items: center;
-    padding: 6px 11px;
-    font-size: 12px;
+    justify-content: center;
+    width: 48px;
+    height: 48px;
+    font-size: 22px;
+    color: #2563eb;
+    background: #eff6ff;
+    border: 1px solid #dbeafe;
+    border-radius: 10px;
+  }
+  .hero-title {
+    min-width: 0;
+  }
+  .hero-kicker {
+    font-size: 11px;
     font-weight: 700;
-    letter-spacing: 0.08em;
-    color: #fed7aa;
-    background: rgba(249, 115, 22, 0.13);
-    border: 1px solid rgba(251, 146, 60, 0.26);
-    border-radius: 999px;
+    letter-spacing: 0.04em;
+    color: #64748b;
   }
   .hero-copy h1 {
-    margin: 18px 0 10px;
-    font-size: clamp(28px, 3vw, 40px);
+    margin: 6px 0 5px;
+    font-size: 28px;
     font-weight: 800;
-    line-height: 1.18;
-    letter-spacing: -0.03em;
+    line-height: 1.3;
+    color: #0f172a;
   }
   .hero-copy p {
-    max-width: 620px;
     margin: 0;
-    font-size: 15px;
-    line-height: 1.8;
-    color: #cbd5e1;
+    overflow: hidden;
+    font-size: 13px;
+    line-height: 1.6;
+    color: #64748b;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .hero-metrics {
-    position: relative;
-    z-index: 1;
     display: grid;
-    grid-template-columns: repeat(3, 126px);
-    gap: 10px;
+    grid-template-columns: repeat(3, minmax(108px, 1fr));
+    min-width: 360px;
+    padding: 10px 0;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 9px;
   }
   .hero-metric {
     display: flex;
     flex-direction: column;
-    min-height: 118px;
-    padding: 17px;
-    background: rgba(255, 255, 255, 0.075);
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    border-radius: 12px;
-    backdrop-filter: blur(8px);
+    justify-content: center;
+    min-height: 72px;
+    padding: 6px 20px;
   }
-  .hero-metric.is-accent {
-    background: rgba(249, 115, 22, 0.15);
-    border-color: rgba(251, 146, 60, 0.32);
+  .hero-metric + .hero-metric {
+    border-left: 1px solid #e2e8f0;
   }
   .hero-metric span {
     font-size: 12px;
-    color: #cbd5e1;
+    color: #64748b;
   }
   .hero-metric strong {
-    margin-top: 10px;
-    font-size: 28px;
+    margin-top: 7px;
+    font-size: 24px;
     font-weight: 800;
     line-height: 1;
+    color: #0f172a;
+  }
+  .hero-metric.is-accent strong {
+    color: #2563eb;
   }
   .hero-metric small {
-    margin-top: 8px;
+    margin-top: 6px;
     font-size: 11px;
     color: #94a3b8;
   }
@@ -487,8 +487,8 @@
     padding: 22px;
     background: #fff;
     border: 1px solid #e5e7eb;
-    border-radius: 16px;
-    box-shadow: 0 14px 34px rgba(15, 23, 42, 0.055);
+    border-radius: 12px;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.035);
   }
   .workspace-header {
     display: flex;
@@ -502,7 +502,7 @@
     font-size: 11px;
     font-weight: 800;
     letter-spacing: 0.13em;
-    color: #f97316;
+    color: #2563eb;
   }
   .workspace-header h2 {
     margin: 5px 0 3px;
@@ -609,9 +609,9 @@
     width: 48px;
     height: 48px;
     font-size: 23px;
-    color: #ea580c;
-    background: #fff7ed;
-    border: 1px solid #fed7aa;
+    color: #2563eb;
+    background: #eff6ff;
+    border: 1px solid #dbeafe;
     border-radius: 11px;
   }
   .bank-meta {
@@ -743,9 +743,9 @@
     border-radius: 9px;
   }
   .action-icon.export {
-    color: #7c3aed;
-    background: #f5f3ff;
-    border-color: #ede9fe;
+    color: #2563eb;
+    background: #eff6ff;
+    border-color: #dbeafe;
   }
   .action-card small {
     color: #64748b;
@@ -826,14 +826,14 @@
     width: 39px;
     height: 39px;
     font-size: 19px;
-    color: #f97316;
-    background: #fff7ed;
-    border: 1px solid #fed7aa;
+    color: #2563eb;
+    background: #eff6ff;
+    border: 1px solid #dbeafe;
     border-radius: 9px;
   }
   .rules-panel header small {
     font-weight: 800;
-    color: #f97316;
+    color: #2563eb;
   }
   .rules-panel header h2 {
     margin: 3px 0 0;
@@ -919,9 +919,9 @@
     width: 64px;
     height: 64px;
     font-size: 29px;
-    color: #f97316;
-    background: #fff7ed;
-    border: 1px solid #fed7aa;
+    color: #2563eb;
+    background: #eff6ff;
+    border: 1px solid #dbeafe;
     border-radius: 16px;
   }
   .empty-library h3 {
@@ -947,20 +947,26 @@
     }
     .wrong-hero {
       min-height: auto;
-      padding: 24px 20px;
-      border-radius: 14px;
+      padding: 20px;
+      border-radius: 10px;
     }
     .hero-copy h1 {
-      font-size: 28px;
+      font-size: 24px;
     }
     .hero-metrics {
       grid-template-columns: 1fr;
+      min-width: 0;
+      padding: 0;
     }
     .hero-metric {
       display: grid;
-      grid-template-columns: 1fr auto;
-      min-height: 78px;
-      padding: 14px 16px;
+      grid-template-columns: minmax(0, 1fr) auto;
+      min-height: 68px;
+      padding: 12px 16px;
+    }
+    .hero-metric + .hero-metric {
+      border-top: 1px solid #e2e8f0;
+      border-left: 0;
     }
     .hero-metric strong {
       grid-row: 1 / 3;
