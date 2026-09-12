@@ -61,6 +61,17 @@ export const bigoUserRoutes: AppRouteRecord[] = [
     }
   },
   {
+    path: '/user-drive',
+    name: 'UserDrive',
+    component: '/bigo/user/drive',
+    meta: {
+      title: '学习云盘',
+      icon: 'ri:cloud-line',
+      keepAlive: true,
+      roles: ['R_USER']
+    }
+  },
+  {
     path: '/user-ai',
     name: 'UserAi',
     component: '/bigo/user/ai',

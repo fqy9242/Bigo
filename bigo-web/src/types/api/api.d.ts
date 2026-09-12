@@ -226,6 +226,21 @@ declare namespace Api {
       createdItems: WrongBookItem[]
     }
 
+    interface LearningDriveFile {
+      id: number
+      originalName: string
+      contentType: string
+      sizeBytes: number
+      createdAt: string
+    }
+
+    interface LearningDrive {
+      files: LearningDriveFile[]
+      usedBytes: number
+      quotaBytes: number
+      unlimited: boolean
+    }
+
     interface ImportResult {
       detectedCount: number
       importedCount: number

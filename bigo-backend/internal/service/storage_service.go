@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"path"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -104,6 +105,10 @@ func (s *StorageService) buildObjectKey(userID int64, ext string) string {
 }
 
 func (s *StorageService) putOSSObject(objectKey string, contentType string, data []byte) error {
+	return s.putOSSObjectWithACL(objectKey, contentType, data, s.oss.ACL)
+}
+
+func (s *StorageService) putOSSObjectWithACL(objectKey string, contentType string, data []byte, acl string) error {
 	endpoint := normalizeOSSEndpoint(s.oss.Endpoint)
 	scheme := "https"
 	if !s.oss.UseSSL {
@@ -122,14 +127,14 @@ func (s *StorageService) putOSSObject(objectKey string, contentType string, data
 	if token := strings.TrimSpace(s.oss.SecurityToken); token != "" {
 		req.Header.Set("x-oss-security-token", token)
 	}
-	if acl := strings.TrimSpace(s.oss.ACL); acl != "" {
+	if acl = strings.TrimSpace(acl); acl != "" {
 		req.Header.Set("x-oss-object-acl", acl)
 	}
 
 	auth := s.buildOSSAuthorization(http.MethodPut, contentType, date, objectKey, req.Header)
 	req.Header.Set("Authorization", auth)
 
-	client := &http.Client{Timeout: 30 * time.Second}
+	client := &http.Client{Timeout: 5 * time.Minute}
 	res, err := client.Do(req)
 	if err != nil {
 		return err
@@ -142,6 +147,88 @@ func (s *StorageService) putOSSObject(objectKey string, contentType string, data
 
 	body, _ := io.ReadAll(io.LimitReader(res.Body, 4096))
 	return fmt.Errorf("OSS 上传失败: HTTP %d %s", res.StatusCode, strings.TrimSpace(string(body)))
+}
+
+func (s *StorageService) UploadPrivateFile(userID int64, filename, contentType string, data []byte) (string, error) {
+	if err := s.validateOSSConfig(); err != nil {
+		return "", err
+	}
+	ext := strings.ToLower(path.Ext(filename))
+	if len(ext) > 12 || strings.ContainsAny(ext, `/\\`) {
+		ext = ""
+	}
+	objectKey := path.Join(
+		"bigo/drive",
+		strconv.FormatInt(userID, 10),
+		time.Now().Format("2006/01/02"),
+		uuid.NewString()+ext,
+	)
+	if err := s.putOSSObjectWithACL(objectKey, contentType, data, "private"); err != nil {
+		return "", err
+	}
+	return objectKey, nil
+}
+
+func (s *StorageService) OpenPrivateFile(objectKey string) (io.ReadCloser, error) {
+	if err := s.validateOSSConfig(); err != nil {
+		return nil, err
+	}
+	requestURL := s.directObjectURL(objectKey)
+	req, err := http.NewRequest(http.MethodGet, requestURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	date := time.Now().UTC().Format(http.TimeFormat)
+	req.Header.Set("Date", date)
+	if token := strings.TrimSpace(s.oss.SecurityToken); token != "" {
+		req.Header.Set("x-oss-security-token", token)
+	}
+	req.Header.Set("Authorization", s.buildOSSAuthorization(http.MethodGet, "", date, objectKey, req.Header))
+
+	res, err := (&http.Client{Timeout: 5 * time.Minute}).Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if res.StatusCode >= 200 && res.StatusCode < 300 {
+		return res.Body, nil
+	}
+	defer res.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(res.Body, 4096))
+	return nil, fmt.Errorf("OSS 下载失败: HTTP %d %s", res.StatusCode, strings.TrimSpace(string(body)))
+}
+
+func (s *StorageService) DeletePrivateFile(objectKey string) error {
+	if err := s.validateOSSConfig(); err != nil {
+		return err
+	}
+	req, err := http.NewRequest(http.MethodDelete, s.directObjectURL(objectKey), nil)
+	if err != nil {
+		return err
+	}
+	date := time.Now().UTC().Format(http.TimeFormat)
+	req.Header.Set("Date", date)
+	if token := strings.TrimSpace(s.oss.SecurityToken); token != "" {
+		req.Header.Set("x-oss-security-token", token)
+	}
+	req.Header.Set("Authorization", s.buildOSSAuthorization(http.MethodDelete, "", date, objectKey, req.Header))
+	res, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode >= 200 && res.StatusCode < 300 {
+		return nil
+	}
+	body, _ := io.ReadAll(io.LimitReader(res.Body, 4096))
+	return fmt.Errorf("OSS 删除失败: HTTP %d %s", res.StatusCode, strings.TrimSpace(string(body)))
+}
+
+func (s *StorageService) directObjectURL(objectKey string) string {
+	scheme := "https"
+	if !s.oss.UseSSL {
+		scheme = "http"
+	}
+	return fmt.Sprintf("%s://%s.%s/%s", scheme, s.oss.Bucket, normalizeOSSEndpoint(s.oss.Endpoint), objectKey)
 }
 
 func (s *StorageService) buildOSSAuthorization(method string, contentType string, date string, objectKey string, headers http.Header) string {

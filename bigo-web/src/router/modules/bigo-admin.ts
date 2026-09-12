@@ -53,6 +53,17 @@ export const bigoAdminRoutes: AppRouteRecord = {
         keepAlive: true,
         roles: ['R_ADMIN', 'R_SUPER']
       }
+    },
+    {
+      path: 'drive',
+      name: 'AdminDrive',
+      component: '/bigo/user/drive',
+      meta: {
+        title: '学习云盘',
+        icon: 'ri:cloud-line',
+        keepAlive: true,
+        roles: ['R_ADMIN', 'R_SUPER']
+      }
     }
   ]
 }

@@ -550,6 +550,50 @@ export function fetchWrongBookAIAdd(bookId: number, message: string, files: File
   })
 }
 
+export function fetchLearningDrive() {
+  return request.get<Api.Bigo.LearningDrive>({ url: '/drive' })
+}
+
+export function fetchUploadLearningDriveFile(file: File) {
+  const formData = new FormData()
+  formData.append('file', file)
+  return request.post<Api.Bigo.LearningDriveFile>({
+    url: '/drive/files',
+    data: formData,
+    timeout: 600000,
+    headers: {
+      'Content-Type': 'multipart/form-data'
+    }
+  })
+}
+
+export function fetchDeleteLearningDriveFile(fileId: number) {
+  return request.del<boolean>({ url: `/drive/files/${fileId}` })
+}
+
+export async function fetchDownloadLearningDriveFile(fileId: number): Promise<Blob> {
+  const userStore = useUserStore()
+  const accessToken = userStore.accessToken
+  const normalizedToken = accessToken?.startsWith('Bearer ')
+    ? accessToken
+    : accessToken
+      ? `Bearer ${accessToken}`
+      : ''
+  const response = await fetch(`${import.meta.env.VITE_API_URL}/drive/files/${fileId}/download`, {
+    headers: {
+      ...(normalizedToken ? { Authorization: normalizedToken } : {}),
+      ...(userStore.info?.userId ? { 'X-USER-ID': String(userStore.info.userId) } : {})
+    }
+  })
+  const contentType = response.headers.get('content-type') || ''
+  if (contentType.includes('application/json')) {
+    const result = await response.json()
+    throw new Error(result?.message || '下载文件失败')
+  }
+  if (!response.ok) throw new Error('下载文件失败')
+  return response.blob()
+}
+
 export function fetchAiCurrentSession(contextBankId?: number) {
   return request.get<Api.Bigo.AiChatSession | null>({
     url: '/ai/chat/current',

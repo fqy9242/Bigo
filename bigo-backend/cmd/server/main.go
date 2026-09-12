@@ -90,6 +90,9 @@ func main() {
 
 			wrongBookHandler := handler.NewWrongBookHandler()
 			wrongBookHandler.RegisterRoutes(protectedV1)
+
+			driveHandler := handler.NewDriveHandler()
+			driveHandler.RegisterRoutes(protectedV1)
 		}
 	}
 

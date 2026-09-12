@@ -1,0 +1,222 @@
+package service
+
+import (
+	"errors"
+	"io"
+	"mime"
+	"mime/multipart"
+	"net/http"
+	pathpkg "path"
+	"path/filepath"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+
+	"bigo-backend-go/internal/model"
+	"bigo-backend-go/internal/model/dto"
+	"bigo-backend-go/internal/repository"
+)
+
+const (
+	LearningDriveQuotaBytes   int64 = 1 << 30
+	MaxLearningDriveFileBytes int64 = 100 << 20
+)
+
+type DriveService struct{}
+
+var DefaultDriveService = &DriveService{}
+
+func (s *DriveService) List(userID int64) (*dto.LearningDriveVO, error) {
+	user, err := learningDriveUser(userID)
+	if err != nil {
+		return nil, err
+	}
+	var files []model.LearningDriveFile
+	if err := repository.DB.Where("user_id = ?", userID).Order("created_at desc, id desc").Find(&files).Error; err != nil {
+		return nil, err
+	}
+	result := &dto.LearningDriveVO{
+		Files:      make([]dto.LearningDriveFileVO, 0, len(files)),
+		QuotaBytes: LearningDriveQuotaBytes,
+		Unlimited:  user.Account == "admin",
+	}
+	for _, file := range files {
+		result.UsedBytes += file.SizeBytes
+		result.Files = append(result.Files, learningDriveFileVO(file))
+	}
+	return result, nil
+}
+
+func (s *DriveService) Upload(userID int64, header *multipart.FileHeader) (*dto.LearningDriveFileVO, error) {
+	if header == nil {
+		return nil, errors.New("请选择要上传的文件")
+	}
+	filename, err := normalizeLearningDriveFilename(header.Filename)
+	if err != nil {
+		return nil, err
+	}
+	user, err := learningDriveUser(userID)
+	if err != nil {
+		return nil, err
+	}
+	if header.Size > MaxLearningDriveFileBytes {
+		return nil, errors.New("单个文件不能超过 100MB")
+	}
+	if user.Account != "admin" {
+		used, err := learningDriveUsedBytes(repository.DB, userID)
+		if err != nil {
+			return nil, err
+		}
+		if used+header.Size > LearningDriveQuotaBytes {
+			return nil, errors.New("云盘空间不足，普通用户容量为 1GB")
+		}
+	}
+
+	opened, err := header.Open()
+	if err != nil {
+		return nil, err
+	}
+	data, readErr := io.ReadAll(io.LimitReader(opened, MaxLearningDriveFileBytes+1))
+	closeErr := opened.Close()
+	if readErr != nil {
+		return nil, readErr
+	}
+	if closeErr != nil {
+		return nil, closeErr
+	}
+	if len(data) == 0 {
+		return nil, errors.New("不能上传空文件")
+	}
+	if int64(len(data)) > MaxLearningDriveFileBytes {
+		return nil, errors.New("单个文件不能超过 100MB")
+	}
+	contentType := resolveLearningDriveContentType(header, data)
+	objectKey, err := DefaultStorageService.UploadPrivateFile(userID, filename, contentType, data)
+	if err != nil {
+		return nil, err
+	}
+
+	file := model.LearningDriveFile{
+		UserID:       userID,
+		OriginalName: filename,
+		ObjectKey:    objectKey,
+		ContentType:  contentType,
+		SizeBytes:    int64(len(data)),
+	}
+	err = repository.DB.Transaction(func(tx *gorm.DB) error {
+		var lockedUser model.UserAccount
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&lockedUser, userID).Error; err != nil {
+			return err
+		}
+		if lockedUser.Account != "admin" {
+			used, err := learningDriveUsedBytes(tx, userID)
+			if err != nil {
+				return err
+			}
+			if used+file.SizeBytes > LearningDriveQuotaBytes {
+				return errors.New("云盘空间不足，普通用户容量为 1GB")
+			}
+		}
+		return tx.Create(&file).Error
+	})
+	if err != nil {
+		_ = DefaultStorageService.DeletePrivateFile(objectKey)
+		return nil, err
+	}
+	result := learningDriveFileVO(file)
+	return &result, nil
+}
+
+func (s *DriveService) OpenDownload(userID, fileID int64) (*model.LearningDriveFile, io.ReadCloser, error) {
+	file, err := s.ownedFile(userID, fileID)
+	if err != nil {
+		return nil, nil, err
+	}
+	body, err := DefaultStorageService.OpenPrivateFile(file.ObjectKey)
+	if err != nil {
+		return nil, nil, err
+	}
+	return file, body, nil
+}
+
+func (s *DriveService) Delete(userID, fileID int64) error {
+	file, err := s.ownedFile(userID, fileID)
+	if err != nil {
+		return err
+	}
+	if err := DefaultStorageService.DeletePrivateFile(file.ObjectKey); err != nil {
+		return err
+	}
+	return repository.DB.Delete(file).Error
+}
+
+func (s *DriveService) ownedFile(userID, fileID int64) (*model.LearningDriveFile, error) {
+	var file model.LearningDriveFile
+	if err := repository.DB.Where("id = ? AND user_id = ?", fileID, userID).First(&file).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, errors.New("文件不存在")
+		}
+		return nil, err
+	}
+	return &file, nil
+}
+
+func learningDriveUser(userID int64) (*model.UserAccount, error) {
+	var user model.UserAccount
+	if err := repository.DB.First(&user, userID).Error; err != nil {
+		return nil, err
+	}
+	return &user, nil
+}
+
+func learningDriveUsedBytes(db *gorm.DB, userID int64) (int64, error) {
+	var used int64
+	err := db.Model(&model.LearningDriveFile{}).
+		Where("user_id = ?", userID).
+		Select("COALESCE(SUM(size_bytes), 0)").
+		Scan(&used).Error
+	return used, err
+}
+
+func normalizeLearningDriveFilename(value string) (string, error) {
+	filename := strings.TrimSpace(pathpkg.Base(strings.ReplaceAll(value, `\`, "/")))
+	if filename == "" || filename == "." {
+		return "", errors.New("文件名无效")
+	}
+	if utf8.RuneCountInString(filename) > 255 {
+		runes := []rune(filename)
+		filename = string(runes[:255])
+	}
+	return filename, nil
+}
+
+func resolveLearningDriveContentType(header *multipart.FileHeader, data []byte) string {
+	contentType := strings.TrimSpace(header.Header.Get("Content-Type"))
+	if contentType == "" || contentType == "application/octet-stream" {
+		contentType = mime.TypeByExtension(strings.ToLower(filepath.Ext(header.Filename)))
+	}
+	if contentType == "" {
+		contentType = http.DetectContentType(data)
+	}
+	if semicolon := strings.Index(contentType, ";"); semicolon >= 0 {
+		contentType = contentType[:semicolon]
+	}
+	if len(contentType) > 128 {
+		return "application/octet-stream"
+	}
+	return contentType
+}
+
+func learningDriveFileVO(file model.LearningDriveFile) dto.LearningDriveFileVO {
+	createdAt := file.CreatedAt.In(time.Local).Format("2006-01-02 15:04:05")
+	return dto.LearningDriveFileVO{
+		ID:           file.ID,
+		OriginalName: file.OriginalName,
+		ContentType:  file.ContentType,
+		SizeBytes:    file.SizeBytes,
+		CreatedAt:    createdAt,
+	}
+}
