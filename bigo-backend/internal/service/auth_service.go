@@ -79,9 +79,7 @@ func (s *AuthService) buildLoginUser(user model.UserAccount) (*dto.LoginUserVO, 
 	if err != nil {
 		return nil, err
 	}
-	if len(roles) == 0 {
-		roles = []string{defaultRoleForAccount(user.Account)}
-	}
+	roles = effectiveRoles(user.Account, roles)
 
 	permissions := make([]string, 0)
 	err = repository.DB.Table("sys_permission AS p").
@@ -94,7 +92,6 @@ func (s *AuthService) buildLoginUser(user model.UserAccount) (*dto.LoginUserVO, 
 	if err != nil {
 		return nil, err
 	}
-	sort.Strings(roles)
 	sort.Strings(permissions)
 	return &dto.LoginUserVO{
 		ID:          user.ID,
@@ -117,6 +114,31 @@ func defaultRoleForAccount(account string) string {
 	default:
 		return "R_USER"
 	}
+}
+
+func effectiveRoles(account string, assigned []string) []string {
+	roleSet := make(map[string]struct{}, len(assigned)+1)
+	for _, role := range assigned {
+		if role != "" {
+			roleSet[role] = struct{}{}
+		}
+	}
+	if len(roleSet) == 0 {
+		roleSet[defaultRoleForAccount(account)] = struct{}{}
+	}
+	if _, isAdmin := roleSet["R_ADMIN"]; isAdmin {
+		roleSet["R_USER"] = struct{}{}
+	}
+	if _, isSuper := roleSet["R_SUPER"]; isSuper {
+		roleSet["R_USER"] = struct{}{}
+	}
+
+	roles := make([]string, 0, len(roleSet))
+	for role := range roleSet {
+		roles = append(roles, role)
+	}
+	sort.Strings(roles)
+	return roles
 }
 
 func (s *AuthService) Register(req dto.RegisterRequest) (*dto.LoginResponse, error) {
