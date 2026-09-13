@@ -110,6 +110,7 @@
 
 <script setup lang="ts">
   import { fetchLogin } from '@/api/auth'
+  import { resolveLoginTarget, type LoginPortal } from '@/utils/bigo/login-target'
   import { useUserStore } from '@/store/modules/user'
   import { HttpError } from '@/utils/http/error'
   import { ElMessage, ElNotification, type FormInstance, type FormRules } from 'element-plus'
@@ -123,8 +124,6 @@
   } from '@element-plus/icons-vue'
 
   defineOptions({ name: 'Login' })
-
-  type LoginPortal = 'user' | 'admin'
 
   const userStore = useUserStore()
   const router = useRouter()
@@ -228,9 +227,7 @@
       })
 
       const redirect = route.query.redirect as string | undefined
-      const isAdminPortal = loginPortal.value === 'admin'
-      const defaultPath = isAdminPortal ? '/admin/dashboard' : '/user/home'
-      const targetPath = isAdminPortal ? defaultPath : (redirect || defaultPath)
+      const targetPath = resolveLoginTarget(loginPortal.value, redirect)
       router.push(targetPath)
     } catch (error) {
       if (error instanceof HttpError && error.code === 404) {

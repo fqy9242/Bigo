@@ -10,6 +10,7 @@
     "dev": "vite --open",
     "build": "vue-tsc --noEmit && vite build",
     "test:bigo": "tsx scripts/bigo-open-answer.test.ts",
+    "test:bigo:login": "tsx scripts/bigo-login-target.test.ts",
     "serve": "vite preview",
     "lint": "eslint",
     "fix": "eslint --fix",
