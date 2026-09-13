@@ -3040,13 +3040,14 @@ func writeQuestionPDF(renderer *paperPDFRenderer, index int, question dto.BankQu
 	}
 
 	if normalizeQuestionType(question.Type) == "open" {
+		subAnswerHeight := paperOpenSubAnswerHeight(score, len(question.SubQuestions))
 		for subIndex, sub := range question.SubQuestions {
 			pdf.SetFont("cn", "", 10)
 			renderer.writeLabeledMarkdown(fmt.Sprintf("（%d）", subIndex+1), sub.Title, 24, 6.2, 10)
 			if includeInlineAnswer && strings.TrimSpace(sub.Answer) != "" {
 				renderer.writeLabeledMarkdown("参考答案：", sub.Answer, 28, 6, 9.5)
 			} else {
-				writePaperAnswerArea(pdf, 18)
+				writePaperAnswerArea(pdf, subAnswerHeight)
 			}
 		}
 	}
@@ -3177,9 +3178,10 @@ func estimatePaperQuestionLeadHeight(
 			height += paperOpenAnswerHeight(score)
 		} else {
 			pdf.SetFont("cn", "", 10)
+			subAnswerHeight := paperOpenSubAnswerHeight(score, len(question.SubQuestions))
 			for _, sub := range question.SubQuestions {
 				subLines := pdf.SplitText(stripPaperText(sub.Title), pageWidth-right-36)
-				height += math.Max(1, float64(len(subLines)))*6.2 + 18
+				height += math.Max(1, float64(len(subLines)))*6.2 + subAnswerHeight
 			}
 		}
 	} else if questionType == "blank" && !includeInlineAnswer {
@@ -3190,9 +3192,22 @@ func estimatePaperQuestionLeadHeight(
 
 func paperOpenAnswerHeight(score float64) float64 {
 	if score <= 0 {
-		return 24
+		return 56
 	}
-	return math.Min(40, math.Max(24, score*2.4))
+	return paperScoredAnswerHeight(score, 42, 112)
+}
+
+func paperOpenSubAnswerHeight(score float64, subQuestionCount int) float64 {
+	if score <= 0 || subQuestionCount <= 0 {
+		return 35
+	}
+	return paperScoredAnswerHeight(score/float64(subQuestionCount), 28, 70)
+}
+
+func paperScoredAnswerHeight(score float64, minimum float64, maximum float64) float64 {
+	const answerLineHeight = 7.0
+	lineCount := math.Ceil(score * 0.7)
+	return math.Min(maximum, math.Max(minimum, lineCount*answerLineHeight))
 }
 
 func writePaperAnswerArea(pdf *gofpdf.Fpdf, height float64) {

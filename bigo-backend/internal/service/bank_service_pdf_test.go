@@ -89,6 +89,37 @@ func TestPaperCandidateFieldsOmitClass(t *testing.T) {
 	}
 }
 
+func TestPaperOpenAnswerHeightLeavesPrintableWritingSpace(t *testing.T) {
+	tests := []struct {
+		name     string
+		score    float64
+		expected float64
+	}{
+		{name: "unscored", score: 0, expected: 56},
+		{name: "five points", score: 5, expected: 42},
+		{name: "ten points", score: 10, expected: 49},
+		{name: "fifteen points", score: 15, expected: 77},
+		{name: "capped", score: 30, expected: 112},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if actual := paperOpenAnswerHeight(test.score); actual != test.expected {
+				t.Fatalf("expected %.0fmm, got %.0fmm", test.expected, actual)
+			}
+		})
+	}
+}
+
+func TestPaperOpenSubAnswerHeightAccountsForSubQuestionCount(t *testing.T) {
+	if actual := paperOpenSubAnswerHeight(0, 3); actual != 35 {
+		t.Fatalf("expected default sub-question height 35mm, got %.0fmm", actual)
+	}
+	if actual := paperOpenSubAnswerHeight(15, 3); actual != 28 {
+		t.Fatalf("expected three five-point sub-questions to get 28mm each, got %.0fmm", actual)
+	}
+}
+
 func TestStripPaperTextKeepsOperatorsAndLinkLabels(t *testing.T) {
 	input := "若 a > b 且 p * q，则保留 **重点** 和 [参考资料](https://example.com/doc)。\n\n![拓扑图](https://example.com/topology.png)"
 	expected := "若 a > b 且 p * q，则保留 重点 和 参考资料。\n\n（图片：拓扑图）"
