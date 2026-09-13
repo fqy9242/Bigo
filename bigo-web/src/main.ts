@@ -15,6 +15,32 @@ document.addEventListener(
   { passive: false }
 )
 
+function disableImageDragging(root: ParentNode): void {
+  if (root instanceof HTMLImageElement) {
+    root.draggable = false
+  }
+  root.querySelectorAll<HTMLImageElement>('img').forEach((image) => {
+    image.draggable = false
+  })
+}
+
+disableImageDragging(document)
+const imageDragObserver = new MutationObserver((mutations) => {
+  mutations.forEach((mutation) => {
+    mutation.addedNodes.forEach((node) => {
+      if (node instanceof Element) disableImageDragging(node)
+    })
+  })
+})
+imageDragObserver.observe(document.documentElement, { childList: true, subtree: true })
+document.addEventListener(
+  'dragstart',
+  (event) => {
+    if (event.target instanceof Element && event.target.closest('img')) event.preventDefault()
+  },
+  true
+)
+
 const app = createApp(App)
 initStore(app)
 initRouter(app)

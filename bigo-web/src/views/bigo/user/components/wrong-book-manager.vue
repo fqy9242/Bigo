@@ -134,11 +134,19 @@
       </main>
     </div>
 
-    <WrongBookAiRecorder
-      :books="books"
-      :initial-book-id="selectedBookId"
-      @recorded="handleAIRecorded"
-    />
+    <ElDrawer
+      v-model="aiRecorderVisible"
+      title="AI 录入错题"
+      size="min(560px, 100%)"
+      append-to-body
+      destroy-on-close
+    >
+      <WrongBookAiRecorder
+        :books="books"
+        :initial-book-id="selectedBookId"
+        @recorded="handleAIRecorded"
+      />
+    </ElDrawer>
 
     <ElDialog
       v-model="dialogVisible"
@@ -210,6 +218,7 @@
   const booksLoading = ref(false)
   const itemsLoading = ref(false)
   const includeMastered = ref(false)
+  const aiRecorderVisible = ref(false)
   const dialogVisible = ref(false)
   const savingBook = ref(false)
   const testingEmail = ref(false)
@@ -264,6 +273,9 @@
     editingBook.value = undefined
     resetForm()
     dialogVisible.value = true
+  }
+  function openAIRecorder(): void {
+    aiRecorderVisible.value = true
   }
   function openEditDialog(book: Api.Bigo.WrongBook): void {
     editingBook.value = book
@@ -374,6 +386,7 @@
   }
   watch([selectedBookId, includeMastered], () => void loadItems())
   onMounted(() => void loadBooks())
+  defineExpose({ openAIRecorder })
 </script>
 
 <style lang="scss" scoped>

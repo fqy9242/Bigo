@@ -16,6 +16,11 @@
   border-left-color: var(--theme-color) !important;
 }
 
+img {
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
 // 处理移动端组件兼容性
 @media screen and (max-width: 640px) {
   * {

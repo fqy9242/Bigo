@@ -7,10 +7,16 @@
           <p>复习、导出和管理错题。</p>
         </div>
       </div>
-      <ElButton :loading="banksLoading || detailLoading" @click="refreshAll">
-        <ElIcon><Refresh /></ElIcon>
-        刷新
-      </ElButton>
+      <div class="hero-actions">
+        <ElButton type="primary" @click="openAIRecorder">
+          <ElIcon><ChatDotRound /></ElIcon>
+          AI 录入错题
+        </ElButton>
+        <ElButton :loading="banksLoading || detailLoading" @click="refreshAll">
+          <ElIcon><Refresh /></ElIcon>
+          刷新
+        </ElButton>
+      </div>
     </section>
 
     <section class="wrong-workspace">
@@ -138,7 +144,7 @@
       </div>
     </section>
 
-    <WrongBookManager />
+    <WrongBookManager ref="wrongBookManagerRef" />
   </div>
 </template>
 
@@ -147,6 +153,7 @@
   import { fetchBankDetail, fetchBankList, fetchExportWrongBookPdf } from '@/api/bigo'
   import {
     CircleCheck,
+    ChatDotRound,
     Collection,
     DocumentChecked,
     Download,
@@ -159,6 +166,7 @@
   defineOptions({ name: 'BigoUserWrongBook' })
 
   const router = useRouter()
+  const wrongBookManagerRef = ref<InstanceType<typeof WrongBookManager>>()
   const banks = ref<Api.Bigo.BankItem[]>([])
   const selectedBankId = ref<number>()
   const selectedBankDetail = ref<Api.Bigo.BankDetail>()
@@ -246,6 +254,7 @@
       query: { mode: 'sequential' }
     })
   const goToBanks = () => router.push({ name: 'UserBanks' })
+  const openAIRecorder = () => wrongBookManagerRef.value?.openAIRecorder()
   const refreshAll = () => loadBanks()
   const reloadSelectedBank = () => void loadSelectedBank(selectedBankId.value)
 
@@ -305,6 +314,11 @@
     gap: 16px;
     align-items: center;
     max-width: 680px;
+  }
+  .hero-actions {
+    display: flex;
+    gap: 8px;
+    align-items: center;
   }
   .hero-icon {
     display: inline-flex;
@@ -985,9 +999,14 @@
 
   @media (max-width: 768px) {
     .wrong-hero {
-      align-items: center;
-      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: stretch;
+      grid-template-columns: 1fr;
       padding: 15px 16px;
+    }
+
+    .hero-actions {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 
     .hero-copy p {
