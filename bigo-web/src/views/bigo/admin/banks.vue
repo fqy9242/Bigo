@@ -6,7 +6,7 @@
           <h3>题库资产管理</h3>
           <p>支持题库检索、批量删除、结构分析与题目入口跳转。</p>
         </div>
-        <ElSpace>
+        <ElSpace class="header-actions" wrap>
           <ElButton @click="refresh" :loading="loading">刷新</ElButton>
           <ElButton type="primary" @click="openCreateDialog">新建题库</ElButton>
         </ElSpace>
@@ -23,7 +23,7 @@
     </ElRow>
 
     <ElCard class="mt-4" shadow="never">
-      <ElForm :inline="true" class="mb-3">
+      <ElForm :inline="true" class="filter-form mb-3">
         <ElFormItem label="关键字">
           <ElInput v-model.trim="keyword" placeholder="题库名/描述" clearable style="width: 220px" />
         </ElFormItem>

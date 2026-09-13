@@ -1133,4 +1133,58 @@
       width: 100%;
     }
   }
+
+  @media (max-width: 640px) {
+    .import-page {
+      padding: 12px;
+    }
+
+    .import-shell,
+    .upload-panel {
+      padding: 14px;
+    }
+
+    .import-header h2 {
+      font-size: 23px;
+    }
+
+    .bank-selector :deep(.el-form-item) {
+      display: block;
+    }
+
+    .bank-selector :deep(.el-form-item__label) {
+      width: 100% !important;
+      justify-content: flex-start;
+    }
+
+    .bank-selector :deep(.el-form-item__content) {
+      margin-left: 0 !important;
+    }
+
+    .panel-title {
+      flex-wrap: wrap;
+    }
+
+    .panel-title :deep(.el-tag) {
+      margin-left: 0;
+    }
+
+    .action-row {
+      align-items: stretch;
+      flex-direction: column;
+    }
+
+    .action-row :deep(.el-button) {
+      width: 100%;
+      margin-left: 0;
+    }
+
+    :deep(.el-upload-dragger) {
+      padding: 20px 10px;
+    }
+
+    .review-page {
+      height: calc(100dvh - 112px);
+    }
+  }
 </style>

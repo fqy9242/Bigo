@@ -1,13 +1,13 @@
 <template>
-  <div class="p-4">
+  <div class="practice-page p-4">
     <ElCard>
       <template #header>
-        <div class="flex items-center justify-between gap-4">
+        <div class="practice-header flex items-center justify-between gap-4">
           <div class="truncate">
             <div class="text-base font-semibold">{{ bankDetail?.name || `题库 #${bankId}` }}</div>
             <div class="text-xs text-gray-500 mt-1">{{ modeLabel(practiceMode) }} · {{ modeDetailText }}</div>
           </div>
-          <ElSpace>
+          <ElSpace class="practice-header-actions" wrap>
             <ElButton @click="openAnswerSheet">答题卡</ElButton>
             <ElButton @click="openNotesDrawer">我的笔记</ElButton>
             <ElButton @click="openModeDialog">刷题模式</ElButton>
@@ -28,7 +28,7 @@
 
         <ElCard shadow="never" class="question-card">
           <template #header>
-            <div class="flex items-center justify-between gap-3">
+            <div class="question-card-head flex items-center justify-between gap-3">
               <div class="flex items-center gap-2">
                 <ElTag>{{ questionTypeLabel(currentQuestionType) }}</ElTag>
                 <ElTag effect="plain" type="info">{{ questionChapter(currentQuestion) }}</ElTag>

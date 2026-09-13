@@ -1,5 +1,5 @@
 <template>
-  <div class="p-4">
+  <div class="user-home-page p-4">
     <ElRow :gutter="16">
       <ElCol :xs="24" :md="6">
         <ElCard>

@@ -6,7 +6,7 @@
           <p class="hero-eyebrow">BIGO ADMIN CENTER</p>
           <h2 class="hero-title">运营驾驶舱</h2>
           <p class="hero-desc">统一查看题库资产、题型结构、章节分布与完成质量。</p>
-          <ElSpace>
+          <ElSpace class="hero-actions" wrap>
             <ElButton type="primary" @click="refresh" :loading="loading">刷新数据</ElButton>
             <ElButton @click="router.push({ name: 'AdminBanks' })">题库管理</ElButton>
             <ElButton @click="router.push({ name: 'AdminQuestions' })">题目管理</ElButton>

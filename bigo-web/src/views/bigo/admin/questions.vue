@@ -6,7 +6,7 @@
           <h3>题目资产中心</h3>
           <p>集中管理题库题目，支持筛选检索、详情审阅、批量导入与快速新增。</p>
         </div>
-        <ElSpace wrap>
+        <ElSpace class="hero-actions" wrap>
           <ElButton @click="refresh" :loading="loading">刷新</ElButton>
           <ElPopconfirm
             :title="`确认删除题库“${currentBankName || ''}”吗？删除后不可恢复。`"
@@ -39,7 +39,7 @@
         </ElSpace>
       </div>
 
-      <ElForm :inline="true" class="mt-3">
+      <ElForm :inline="true" class="filter-form mt-3">
         <ElFormItem label="题库">
           <ElSelect
             v-model="currentBankId"
