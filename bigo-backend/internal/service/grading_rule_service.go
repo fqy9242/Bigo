@@ -64,12 +64,13 @@ func (s *GradingRuleService) Create(userID int64, req dto.SaveGradingRuleRequest
 
 func (s *GradingRuleService) Update(userID int64, ruleID int64, req dto.SaveGradingRuleRequest) (*dto.GradingRuleVO, error) {
 	var existing model.GradingRule
-	if err := repository.DB.
-		Where("id = ? AND owner_user_id = ? AND built_in = ?", ruleID, userID, false).
-		First(&existing).Error; err != nil {
+	if err := repository.DB.First(&existing, ruleID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, errors.New("阅卷规则不存在、为内置规则或无权修改")
+			return nil, errors.New("阅卷规则不存在")
 		}
+		return nil, err
+	}
+	if err := ensureGradingRuleMutationAccess(userID, existing); err != nil {
 		return nil, err
 	}
 
@@ -101,14 +102,28 @@ func (s *GradingRuleService) Update(userID int64, ruleID int64, req dto.SaveGrad
 }
 
 func (s *GradingRuleService) Delete(userID int64, ruleID int64) error {
-	result := repository.DB.
-		Where("id = ? AND owner_user_id = ? AND built_in = ?", ruleID, userID, false).
-		Delete(&model.GradingRule{})
-	if result.Error != nil {
-		return result.Error
+	var existing model.GradingRule
+	if err := repository.DB.First(&existing, ruleID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return errors.New("阅卷规则不存在")
+		}
+		return err
 	}
-	if result.RowsAffected == 0 {
-		return errors.New("阅卷规则不存在、为内置规则或无权删除")
+	if err := ensureGradingRuleMutationAccess(userID, existing); err != nil {
+		return err
+	}
+	return repository.DB.Delete(&existing).Error
+}
+
+func ensureGradingRuleMutationAccess(userID int64, rule model.GradingRule) error {
+	if rule.BuiltIn {
+		if err := ensureSystemAdmin(userID); err != nil {
+			return errors.New("仅管理员可以修改默认阅卷规则")
+		}
+		return nil
+	}
+	if rule.OwnerUserID != userID {
+		return errors.New("无权修改该阅卷规则")
 	}
 	return nil
 }

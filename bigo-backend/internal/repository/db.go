@@ -127,7 +127,9 @@ func seedDefaultGradingRules() {
 
 	for _, rule := range defaults {
 		var count int64
-		if err := DB.Model(&model.GradingRule{}).
+		// Include soft-deleted rows so deleting a default rule remains intentional
+		// instead of silently recreating it on the next application start.
+		if err := DB.Unscoped().Model(&model.GradingRule{}).
 			Where("owner_user_id = ? AND built_in = ? AND name = ?", 0, true, rule.Name).
 			Count(&count).Error; err != nil {
 			log.Printf("failed to check default grading rule %q: %v", rule.Name, err)

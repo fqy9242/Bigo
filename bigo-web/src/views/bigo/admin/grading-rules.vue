@@ -2,9 +2,8 @@
   <div class="grading-rules-page">
     <section class="page-header">
       <div>
-        <div class="eyebrow">AI GRADING POLICY</div>
-        <h2>阅卷规则管理</h2>
-        <p>集中维护自动阅卷标准，系统会按科目、题库、题型、题干关键词与满分自动匹配。</p>
+        <h2>阅卷规则</h2>
+        <p>管理 AI 阅卷时使用的评分标准。</p>
       </div>
       <div class="header-actions">
         <ElButton :loading="loading" @click="loadRules">刷新</ElButton>
@@ -12,20 +11,9 @@
       </div>
     </section>
 
-    <section class="summary-grid">
-      <div v-for="item in summaries" :key="item.label" class="summary-item">
-        <span>{{ item.label }}</span>
-        <strong>{{ item.value }}</strong>
-        <small>{{ item.hint }}</small>
-      </div>
-    </section>
-
     <section class="content-card">
       <div class="toolbar">
-        <div class="toolbar-title">
-          <h3>规则库</h3>
-          <p>多个规则同时命中时，优先级更高、条件更具体的规则优先。</p>
-        </div>
+        <span class="result-count">共 {{ filteredRules.length }} 条</span>
         <ElSpace wrap>
           <ElInput
             v-model.trim="keyword"
@@ -50,26 +38,23 @@
         </ElSpace>
       </div>
 
-      <ElAlert
-        class="rule-guide"
-        type="info"
-        :closable="false"
-        show-icon
-        title="匹配条件之间是“同时满足”，单个关键词字段内可用 | 或逗号分隔多个候选词；条件留空表示不限制。"
-      />
-
-      <ElTable v-loading="loading" :data="filteredRules" row-key="id" class="rule-table">
+      <ElTable
+        v-loading="loading"
+        :data="filteredRules"
+        row-key="id"
+        class="rule-table desktop-rule-table"
+      >
         <ElTableColumn label="规则" min-width="230">
           <template #default="scope">
             <div class="rule-name-row">
               <strong>{{ scope.row.name }}</strong>
-              <ElTag v-if="scope.row.builtIn" size="small" type="info" effect="plain">内置</ElTag>
+              <ElTag v-if="scope.row.builtIn" size="small" type="info" effect="plain">默认</ElTag>
               <ElTag v-else size="small" effect="plain">自定义</ElTag>
             </div>
             <p class="rule-description">{{ scope.row.description || '暂无说明' }}</p>
           </template>
         </ElTableColumn>
-        <ElTableColumn label="匹配范围" min-width="280">
+        <ElTableColumn label="匹配范围" min-width="250">
           <template #default="scope">
             <div class="scope-list">
               <span><b>科目</b>{{ scope.row.subjectPattern || '不限' }}</span>
@@ -81,44 +66,64 @@
           </template>
         </ElTableColumn>
         <ElTableColumn prop="priority" label="优先级" width="88" align="center" />
-        <ElTableColumn label="评分规则" min-width="320">
+        <ElTableColumn label="评分规则" min-width="280">
           <template #default="scope">
             <div class="instruction" :title="scope.row.instruction">
               {{ scope.row.instruction }}
             </div>
           </template>
         </ElTableColumn>
-        <ElTableColumn label="状态" width="90" align="center">
+        <ElTableColumn label="状态" width="82" align="center">
           <template #default="scope">
-            <ElTag :type="scope.row.enabled ? 'success' : 'info'" size="small">
-              {{ scope.row.enabled ? '已启用' : '已停用' }}
-            </ElTag>
+            <ElSwitch
+              :model-value="scope.row.enabled"
+              :loading="changingRuleId === scope.row.id"
+              aria-label="启用状态"
+              @change="toggleRule(scope.row)"
+            />
           </template>
         </ElTableColumn>
-        <ElTableColumn label="操作" width="210" fixed="right">
+        <ElTableColumn label="操作" width="188" fixed="right">
           <template #default="scope">
-            <ElSpace :size="6">
-              <ElButton size="small" @click="copyRule(scope.row)">复制</ElButton>
-              <template v-if="!scope.row.builtIn">
-                <ElButton size="small" type="primary" plain @click="openEdit(scope.row)"
-                  >编辑</ElButton
-                >
-                <ElDropdown trigger="click" @command="handleCommand($event, scope.row)">
-                  <ElButton size="small">更多</ElButton>
-                  <template #dropdown>
-                    <ElDropdownMenu>
-                      <ElDropdownItem command="toggle">
-                        {{ scope.row.enabled ? '停用规则' : '启用规则' }}
-                      </ElDropdownItem>
-                      <ElDropdownItem command="delete" divided>删除规则</ElDropdownItem>
-                    </ElDropdownMenu>
-                  </template>
-                </ElDropdown>
-              </template>
-            </ElSpace>
+            <div class="row-actions">
+              <ElButton link type="primary" @click="openEdit(scope.row)">编辑</ElButton>
+              <ElButton link @click="copyRule(scope.row)">复制</ElButton>
+              <ElButton link type="danger" @click="deleteRule(scope.row)">删除</ElButton>
+            </div>
           </template>
         </ElTableColumn>
       </ElTable>
+
+      <div v-loading="loading" class="mobile-rule-list">
+        <ElEmpty v-if="filteredRules.length === 0" description="暂无规则" />
+        <article v-for="rule in filteredRules" v-else :key="rule.id" class="mobile-rule-card">
+          <header>
+            <div>
+              <strong>{{ rule.name }}</strong>
+              <ElTag size="small" :type="rule.builtIn ? 'info' : 'primary'" effect="plain">
+                {{ rule.builtIn ? '默认' : '自定义' }}
+              </ElTag>
+            </div>
+            <ElSwitch
+              :model-value="rule.enabled"
+              :loading="changingRuleId === rule.id"
+              aria-label="启用状态"
+              @change="toggleRule(rule)"
+            />
+          </header>
+          <p>{{ rule.description || '暂无说明' }}</p>
+          <div class="mobile-rule-meta">
+            <span>{{ typeLabel(rule.questionType) }}</span>
+            <span>{{ scoreRangeLabel(rule) }}</span>
+            <span>优先级 {{ rule.priority }}</span>
+          </div>
+          <div class="mobile-rule-actions">
+            <ElButton size="small" type="primary" plain @click="openEdit(rule)">编辑</ElButton>
+            <ElButton size="small" @click="copyRule(rule)">复制</ElButton>
+            <ElButton size="small" type="danger" plain @click="deleteRule(rule)">删除</ElButton>
+          </div>
+        </article>
+      </div>
     </section>
 
     <ElDialog
@@ -236,10 +241,9 @@
 
   defineOptions({ name: 'BigoAdminGradingRules' })
 
-  type RuleCommand = 'toggle' | 'delete'
-
   const loading = ref(false)
   const saving = ref(false)
+  const changingRuleId = ref<number>()
   const rules = ref<Api.Bigo.GradingRule[]>([])
   const keyword = ref('')
   const typeFilter = ref('all')
@@ -267,17 +271,6 @@
     name: [{ required: true, message: '请输入规则名称', trigger: 'blur' }],
     instruction: [{ required: true, message: '请输入评分规则', trigger: 'blur' }]
   }
-
-  const summaries = computed(() => {
-    const enabled = rules.value.filter((rule) => rule.enabled).length
-    const builtIn = rules.value.filter((rule) => rule.builtIn).length
-    return [
-      { label: '规则总数', value: rules.value.length, hint: '内置与自定义规则' },
-      { label: '已启用', value: enabled, hint: '参与自动匹配' },
-      { label: '自定义规则', value: rules.value.length - builtIn, hint: '当前账号维护' },
-      { label: '内置默认', value: builtIn, hint: '始终提供评分基线' }
-    ]
-  })
 
   const filteredRules = computed(() => {
     const normalized = keyword.value.trim().toLowerCase()
@@ -392,25 +385,33 @@
   }
 
   const toggleRule = async (rule: Api.Bigo.GradingRule): Promise<void> => {
-    await fetchUpdateGradingRule(rule.id, {
-      name: rule.name,
-      description: rule.description || '',
-      subjectPattern: rule.subjectPattern || '',
-      bankPattern: rule.bankPattern || '',
-      questionType: rule.questionType,
-      questionPattern: rule.questionPattern || '',
-      minFullScore: rule.minFullScore,
-      maxFullScore: rule.maxFullScore,
-      priority: rule.priority,
-      instruction: rule.instruction,
-      enabled: !rule.enabled
-    })
-    await loadRules()
+    changingRuleId.value = rule.id
+    try {
+      await fetchUpdateGradingRule(rule.id, {
+        name: rule.name,
+        description: rule.description || '',
+        subjectPattern: rule.subjectPattern || '',
+        bankPattern: rule.bankPattern || '',
+        questionType: rule.questionType,
+        questionPattern: rule.questionPattern || '',
+        minFullScore: rule.minFullScore,
+        maxFullScore: rule.maxFullScore,
+        priority: rule.priority,
+        instruction: rule.instruction,
+        enabled: !rule.enabled
+      })
+      await loadRules()
+    } finally {
+      changingRuleId.value = undefined
+    }
   }
 
   const deleteRule = async (rule: Api.Bigo.GradingRule): Promise<void> => {
     try {
-      await ElMessageBox.confirm(`确认删除规则“${rule.name}”吗？`, '删除阅卷规则', {
+      const detail = rule.builtIn
+        ? `删除“${rule.name}”后，该默认规则将停止参与阅卷且不会自动恢复。`
+        : `确认删除规则“${rule.name}”吗？`
+      await ElMessageBox.confirm(detail, '删除阅卷规则', {
         type: 'warning',
         confirmButtonText: '删除',
         cancelButtonText: '取消'
@@ -422,184 +423,244 @@
     await loadRules()
   }
 
-  const handleCommand = async (command: RuleCommand, rule: Api.Bigo.GradingRule): Promise<void> => {
-    if (command === 'toggle') await toggleRule(rule)
-    if (command === 'delete') await deleteRule(rule)
-  }
-
   onMounted(loadRules)
 </script>
 
 <style scoped lang="scss">
   .grading-rules-page {
     min-height: 100%;
-    padding: 24px;
-    background: #f5f7fa;
+    padding: 20px;
+    background: #f6f7f9;
   }
+
   .page-header,
   .content-card {
     background: #fff;
     border: 1px solid #e5e7eb;
-    border-radius: 12px;
-    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.035);
-  }
-  .page-header {
-    display: flex;
-    gap: 24px;
-    align-items: center;
-    justify-content: space-between;
-    padding: 26px 28px;
-  }
-  .eyebrow {
-    margin-bottom: 5px;
-    font-size: 11px;
-    font-weight: 800;
-    letter-spacing: 0.12em;
-    color: #2563eb;
-  }
-  .page-header h2,
-  .toolbar-title h3 {
-    margin: 0;
-    color: #111827;
-  }
-  .page-header h2 {
-    font-size: 26px;
-  }
-  .page-header p,
-  .toolbar-title p {
-    margin: 7px 0 0;
-    font-size: 13px;
-    color: #64748b;
-  }
-  .header-actions {
-    display: flex;
-    gap: 10px;
-  }
-  .summary-grid {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 14px;
-    margin: 16px 0;
-  }
-  .summary-item {
-    display: flex;
-    flex-direction: column;
-    min-height: 116px;
-    padding: 20px;
-    background: #fff;
-    border: 1px solid #e5e7eb;
     border-radius: 10px;
   }
-  .summary-item span,
-  .summary-item small {
-    font-size: 12px;
-    color: #64748b;
-  }
-  .summary-item strong {
-    margin: 9px 0 7px;
-    font-size: 28px;
-    line-height: 1;
-    color: #0f172a;
-  }
-  .content-card {
-    padding: 22px;
-  }
-  .toolbar {
+
+  .page-header {
     display: flex;
     gap: 20px;
     align-items: center;
     justify-content: space-between;
+    padding: 18px 20px;
+    margin-bottom: 12px;
+
+    h2 {
+      margin: 0;
+      font-size: 22px;
+      color: #111827;
+    }
+
+    p {
+      margin: 4px 0 0;
+      font-size: 13px;
+      color: #6b7280;
+    }
   }
-  .toolbar-title h3 {
-    font-size: 18px;
+
+  .header-actions,
+  .row-actions {
+    display: flex;
+    gap: 8px;
   }
-  .rule-guide {
-    margin: 18px 0;
+
+  .content-card {
+    padding: 16px;
   }
+
+  .toolbar {
+    display: flex;
+    gap: 16px;
+    align-items: center;
+    justify-content: space-between;
+    padding-bottom: 14px;
+  }
+
+  .result-count {
+    flex: none;
+    font-size: 13px;
+    color: #6b7280;
+  }
+
   .rule-table {
     width: 100%;
   }
+
   .rule-name-row {
     display: flex;
     gap: 8px;
     align-items: center;
+
+    strong {
+      color: #111827;
+    }
   }
-  .rule-name-row strong {
-    color: #111827;
-  }
+
   .rule-description {
-    margin: 6px 0 0;
-    font-size: 12px;
-    line-height: 1.6;
-    color: #64748b;
-  }
-  .scope-list {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 6px 12px;
-    font-size: 12px;
-    color: #475569;
-  }
-  .scope-list span {
+    margin: 5px 0 0;
     overflow: hidden;
+    font-size: 12px;
+    color: #6b7280;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .scope-list b {
-    display: inline-block;
-    min-width: 36px;
-    margin-right: 5px;
-    font-weight: 600;
-    color: #94a3b8;
+
+  .scope-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 5px 10px;
+    font-size: 12px;
+    color: #4b5563;
+
+    span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    b {
+      display: inline-block;
+      min-width: 34px;
+      margin-right: 4px;
+      font-weight: 500;
+      color: #9ca3af;
+    }
   }
+
   .instruction {
     display: -webkit-box;
     overflow: hidden;
     font-size: 13px;
-    line-height: 1.65;
-    color: #334155;
+    line-height: 1.55;
+    color: #374151;
     -webkit-box-orient: vertical;
-    -webkit-line-clamp: 3;
+    -webkit-line-clamp: 2;
   }
+
+  .mobile-rule-list {
+    display: none;
+  }
+
   .form-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 0 18px;
   }
-  .form-grid.compact {
-    align-items: center;
-  }
+
   .score-tip {
     margin: -8px 0 16px 102px;
     font-size: 12px;
-    color: #94a3b8;
+    color: #9ca3af;
   }
-  @media (max-width: 960px) {
-    .summary-grid {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-    .toolbar {
-      align-items: flex-start;
-      flex-direction: column;
-    }
-  }
-  @media (max-width: 640px) {
+
+  @media (max-width: 768px) {
     .grading-rules-page {
-      padding: 14px;
+      padding: 12px;
     }
+
     .page-header {
       align-items: flex-start;
-      flex-direction: column;
+      padding: 16px;
+
+      p {
+        display: none;
+      }
     }
-    .summary-grid,
+
+    .content-card {
+      padding: 12px;
+    }
+
+    .toolbar {
+      align-items: stretch;
+      flex-direction: column;
+
+      :deep(.el-space) {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        width: 100%;
+      }
+
+      :deep(.el-input) {
+        grid-column: 1 / -1;
+        width: 100% !important;
+      }
+
+      :deep(.el-select) {
+        width: 100% !important;
+      }
+    }
+
+    .desktop-rule-table {
+      display: none;
+    }
+
+    .mobile-rule-list {
+      display: grid;
+      gap: 10px;
+    }
+
+    .mobile-rule-card {
+      padding: 14px;
+      border: 1px solid #e5e7eb;
+      border-radius: 8px;
+
+      header,
+      header > div,
+      .mobile-rule-actions {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+      }
+
+      header {
+        justify-content: space-between;
+
+        strong {
+          font-size: 14px;
+          color: #111827;
+        }
+      }
+
+      p {
+        margin: 8px 0;
+        overflow: hidden;
+        font-size: 12px;
+        color: #6b7280;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+    }
+
+    .mobile-rule-meta {
+      display: flex;
+      gap: 6px 12px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+      font-size: 12px;
+      color: #4b5563;
+    }
+
+    .mobile-rule-actions {
+      :deep(.el-button) {
+        flex: 1;
+        margin: 0;
+      }
+    }
+
     .form-grid {
       grid-template-columns: 1fr;
     }
-    .header-actions {
-      width: 100%;
-    }
+
     .score-tip {
       margin-left: 0;
+    }
+
+    :deep(.el-dialog) {
+      width: calc(100% - 24px) !important;
     }
   }
 </style>

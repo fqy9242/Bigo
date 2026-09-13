@@ -85,6 +85,16 @@ func TestBuildCustomGradingRuleValidatesScoreRange(t *testing.T) {
 	}
 }
 
+func TestEnsureGradingRuleMutationAccessRequiresCustomRuleOwner(t *testing.T) {
+	rule := model.GradingRule{OwnerUserID: 9}
+	if err := ensureGradingRuleMutationAccess(9, rule); err != nil {
+		t.Fatalf("expected owner to manage custom rule, got %v", err)
+	}
+	if err := ensureGradingRuleMutationAccess(10, rule); err == nil {
+		t.Fatal("expected another user to be denied")
+	}
+}
+
 func validGradingRuleRequest(minScore float64, maxScore float64) dto.SaveGradingRuleRequest {
 	return dto.SaveGradingRuleRequest{
 		Name:         "测试规则",
