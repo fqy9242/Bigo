@@ -30,6 +30,8 @@ export const bigoUserRoutes: AppRouteRecord[] = [
     meta: {
       title: '搜索题目',
       icon: 'ri:search-2-line',
+      isHide: true,
+      activePath: '/user-banks',
       keepAlive: true,
       roles: ['R_USER']
     }

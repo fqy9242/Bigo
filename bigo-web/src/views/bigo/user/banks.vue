@@ -1,9 +1,9 @@
 <template>
   <div class="bank-page">
     <section class="bank-overview">
-        <div class="overview-title">
-          <div class="overview-kicker">
-            <ElIcon><Collection /></ElIcon>
+      <div class="overview-title">
+        <div class="overview-kicker">
+          <ElIcon><Collection /></ElIcon>
           <span>{{ publicMode ? '公开资料库' : '学习资料库' }}</span>
         </div>
         <h1>{{ publicMode ? '公开题库' : '我的题库' }}</h1>
@@ -65,6 +65,11 @@
         </div>
 
         <div class="header-actions">
+          <ElButton size="large" @click="openQuestionSearch">
+            <ElIcon><Search /></ElIcon>
+            搜索题目
+          </ElButton>
+
           <ElButton size="large" @click="togglePublicMode">
             <ElIcon><Collection /></ElIcon>
             {{ publicMode ? '返回我的题库' : '公开题库' }}
@@ -151,8 +156,12 @@
         >
           <ElIcon class="collection-icon"><FolderOpened /></ElIcon>
           <span class="collection-body">
-            <span class="collection-name" :title="cat.name || '未命名章节'">{{ cat.name || '未命名章节' }}</span>
-            <span class="collection-desc">{{ categoryQuestionCount(cat) }} 道题 · {{ cat.banks.length }} 题库</span>
+            <span class="collection-name" :title="cat.name || '未命名章节'">{{
+              cat.name || '未命名章节'
+            }}</span>
+            <span class="collection-desc"
+              >{{ categoryQuestionCount(cat) }} 道题 · {{ cat.banks.length }} 题库</span
+            >
           </span>
           <span class="collection-actions">
             <button
@@ -292,12 +301,7 @@
           </article>
         </div>
 
-        <ElEmpty
-          v-else
-          class="empty-state"
-          :image-size="120"
-          description="当前筛选下暂无题库"
-        >
+        <ElEmpty v-else class="empty-state" :image-size="120" description="当前筛选下暂无题库">
           <ElButton v-if="!publicMode" type="primary" @click="openCreateBank">新建题库</ElButton>
         </ElEmpty>
       </div>
@@ -326,7 +330,11 @@
     <ElDialog v-model="categoryVisible" :title="categoryDialogTitle" width="420px" destroy-on-close>
       <ElForm ref="categoryFormRef" :model="categoryForm" :rules="categoryRules" label-width="80px">
         <ElFormItem label="章节名称" prop="name">
-          <ElInput v-model.trim="categoryForm.name" maxlength="128" placeholder="例如：第一章 基础知识" />
+          <ElInput
+            v-model.trim="categoryForm.name"
+            maxlength="128"
+            placeholder="例如：第一章 基础知识"
+          />
         </ElFormItem>
         <ElFormItem label="描述" prop="description">
           <ElInput
@@ -339,14 +347,21 @@
       </ElForm>
       <template #footer>
         <ElButton @click="categoryVisible = false">取消</ElButton>
-        <ElButton type="primary" :loading="saving" @click="submitCategory">{{ categorySubmitText }}</ElButton>
+        <ElButton type="primary" :loading="saving" @click="submitCategory">{{
+          categorySubmitText
+        }}</ElButton>
       </template>
     </ElDialog>
 
     <ElDialog v-model="createVisible" :title="bankDialogTitle" width="540px" destroy-on-close>
       <ElForm ref="formRef" :model="createForm" :rules="rules" label-width="90px">
         <ElFormItem label="名称" prop="name">
-          <ElInput v-model.trim="createForm.name" maxlength="128" show-word-limit placeholder="请输入题库名称" />
+          <ElInput
+            v-model.trim="createForm.name"
+            maxlength="128"
+            show-word-limit
+            placeholder="请输入题库名称"
+          />
         </ElFormItem>
         <ElFormItem label="描述" prop="description">
           <ElInput
@@ -388,7 +403,9 @@
       </ElForm>
       <template #footer>
         <ElButton @click="createVisible = false">取消</ElButton>
-        <ElButton type="primary" :loading="saving" @click="submitBank">{{ bankSubmitText }}</ElButton>
+        <ElButton type="primary" :loading="saving" @click="submitBank">{{
+          bankSubmitText
+        }}</ElButton>
       </template>
     </ElDialog>
   </div>
@@ -419,6 +436,7 @@
     Notebook,
     Plus,
     RefreshRight,
+    Search,
     Setting,
     TrendCharts,
     Upload,
@@ -457,6 +475,10 @@
   }
 
   const router = useRouter()
+
+  function openQuestionSearch(): void {
+    router.push({ name: 'UserQuestionSearch' })
+  }
 
   const viewLevel = ref<ViewLevel>('subject')
   const publicMode = ref(false)
@@ -521,7 +543,10 @@
     if (totalBankCount.value === 0) {
       return 0
     }
-    const totalProgress = allBanks.value.reduce((total, bank) => total + normalizedProgress(bank), 0)
+    const totalProgress = allBanks.value.reduce(
+      (total, bank) => total + normalizedProgress(bank),
+      0
+    )
     return Math.round(totalProgress / totalBankCount.value)
   })
 
@@ -730,7 +755,9 @@
       if (updatedSub) {
         currentSubject.value = updatedSub
         if (currentCategory.value) {
-          const updatedCat = updatedSub.children.find((category) => category.id === currentCategory.value?.id)
+          const updatedCat = updatedSub.children.find(
+            (category) => category.id === currentCategory.value?.id
+          )
           currentCategory.value = updatedCat || null
           if (!updatedCat) {
             viewLevel.value = 'category'
@@ -746,13 +773,15 @@
 
   const loadPublicBanks = async () => {
     const list = await fetchBankList('public')
-    allBanks.value = list.map((bank): BankRecord => ({
-      ...bank,
-      subjectId: bank.subjectId || 0,
-      categoryId: bank.categoryId || 0,
-      subjectName: bank.subjectName || '',
-      categoryName: bank.categoryName || ''
-    }))
+    allBanks.value = list.map(
+      (bank): BankRecord => ({
+        ...bank,
+        subjectId: bank.subjectId || 0,
+        categoryId: bank.categoryId || 0,
+        subjectName: bank.subjectName || '',
+        categoryName: bank.categoryName || ''
+      })
+    )
     subjectTree.value = []
     currentSubject.value = null
     currentCategory.value = null
@@ -871,7 +900,9 @@
     const categoryCount = subject.children.length
     const bankCount = subjectBankCount(subject)
     if (categoryCount > 0 || bankCount > 0) {
-      ElMessage.warning(`“${subject.name}”下仍有 ${categoryCount} 个章节、${bankCount} 个题库，请先清空后再删除科目`)
+      ElMessage.warning(
+        `“${subject.name}”下仍有 ${categoryCount} 个章节、${bankCount} 个题库，请先清空后再删除科目`
+      )
       return
     }
 
