@@ -2,9 +2,7 @@
   <section class="ai-recorder">
     <header class="recorder-header">
       <div>
-        <span>AI CAPTURE</span>
         <h3>AI 录入错题</h3>
-        <p>发送题目文字或图片，AI 会识别并直接收录到指定错题本。</p>
       </div>
       <ElSelect v-model="targetBookId" class="book-select" placeholder="选择错题本">
         <ElOption v-for="book in books" :key="book.id" :label="book.name" :value="book.id" />
@@ -20,7 +18,11 @@
       <article v-for="entry in messages" :key="entry.id" :class="['message', entry.role]">
         <span class="role">{{ entry.role === 'user' ? '你' : 'AI' }}</span>
         <div class="message-body">
-          <div v-if="entry.content" class="markdown-body" v-html="renderQuestionMarkdown(entry.content)" />
+          <div
+            v-if="entry.content"
+            class="markdown-body"
+            v-html="renderQuestionMarkdown(entry.content)"
+          />
           <div v-if="entry.imageUrls.length" class="message-images">
             <ElImage
               v-for="url in entry.imageUrls"
@@ -55,7 +57,9 @@
           :limit="6"
           :on-exceed="handleExceed"
         >
-          <ElButton><ElIcon><Picture /></ElIcon>添加图片</ElButton>
+          <ElButton
+            ><ElIcon><Picture /></ElIcon>添加图片</ElButton
+          >
         </ElUpload>
         <div class="send-area">
           <span>Ctrl + Enter 发送</span>
@@ -170,17 +174,154 @@
 </script>
 
 <style lang="scss" scoped>
-  .ai-recorder { padding: 22px; margin-top: 20px; background: #f8fafc; border: 1px solid #e5e7eb; border-radius: 12px; }
-  .recorder-header { display: flex; gap: 24px; align-items: flex-start; justify-content: space-between; h3 { margin: 4px 0; font-size: 18px; color: #0f172a; } p { margin: 0; color: #64748b; } > div > span { font-size: 11px; font-weight: 700; color: #64748b; letter-spacing: .12em; } }
-  .book-select { width: 220px; }
-  .conversation { display: flex; flex-direction: column; gap: 12px; min-height: 150px; max-height: 440px; padding: 18px; margin-top: 18px; overflow-y: auto; background: #fff; border: 1px solid #e5e7eb; border-radius: 10px; }
-  .empty-chat { display: grid; flex: 1; min-height: 112px; color: #94a3b8; text-align: center; place-content: center; gap: 5px; .el-icon { margin: auto; font-size: 24px; color: #64748b; } strong { color: #475569; } }
-  .message { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 10px; max-width: 86%; .role { display: grid; width: 30px; height: 30px; font-size: 12px; font-weight: 700; color: #fff; background: #2563eb; border-radius: 8px; place-items: center; } &.user { align-self: flex-end; .role { background: #475569; } .message-body { background: #eff6ff; } } }
-  .message-body { min-width: 0; padding: 10px 13px; color: #334155; background: #f8fafc; border-radius: 8px; }
-  .message-images { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 8px; :deep(.el-image) { width: 88px; height: 66px; border-radius: 6px; } }
-  .composer { padding-top: 14px; }
-  .composer-bottom, .send-area { display: flex; gap: 12px; align-items: center; justify-content: space-between; margin-top: 10px; }
-  .send-area span { font-size: 12px; color: #94a3b8; }
-  :deep(.el-upload-list) { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 0; .el-upload-list__item { width: auto; max-width: 180px; margin: 0; } }
-  @media (max-width: 640px) { .ai-recorder { padding: 16px; } .recorder-header, .composer-bottom { align-items: stretch; flex-direction: column; } .book-select { width: 100%; } .message { max-width: 100%; } .send-area { width: 100%; } }
+  .ai-recorder {
+    padding: 22px;
+    margin-top: 20px;
+    background: #f8fafc;
+    border: 1px solid #e5e7eb;
+    border-radius: 12px;
+  }
+  .recorder-header {
+    display: flex;
+    gap: 24px;
+    align-items: flex-start;
+    justify-content: space-between;
+    h3 {
+      margin: 4px 0;
+      font-size: 18px;
+      color: #0f172a;
+    }
+    p {
+      margin: 0;
+      color: #64748b;
+    }
+    > div > span {
+      font-size: 11px;
+      font-weight: 700;
+      color: #64748b;
+      letter-spacing: 0.12em;
+    }
+  }
+  .book-select {
+    width: 220px;
+  }
+  .conversation {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-height: 150px;
+    max-height: 440px;
+    padding: 18px;
+    margin-top: 18px;
+    overflow-y: auto;
+    background: #fff;
+    border: 1px solid #e5e7eb;
+    border-radius: 10px;
+  }
+  .empty-chat {
+    display: grid;
+    flex: 1;
+    min-height: 112px;
+    color: #94a3b8;
+    text-align: center;
+    place-content: center;
+    gap: 5px;
+    .el-icon {
+      margin: auto;
+      font-size: 24px;
+      color: #64748b;
+    }
+    strong {
+      color: #475569;
+    }
+  }
+  .message {
+    display: grid;
+    grid-template-columns: 30px minmax(0, 1fr);
+    gap: 10px;
+    max-width: 86%;
+    .role {
+      display: grid;
+      width: 30px;
+      height: 30px;
+      font-size: 12px;
+      font-weight: 700;
+      color: #fff;
+      background: #2563eb;
+      border-radius: 8px;
+      place-items: center;
+    }
+    &.user {
+      align-self: flex-end;
+      .role {
+        background: #475569;
+      }
+      .message-body {
+        background: #eff6ff;
+      }
+    }
+  }
+  .message-body {
+    min-width: 0;
+    padding: 10px 13px;
+    color: #334155;
+    background: #f8fafc;
+    border-radius: 8px;
+  }
+  .message-images {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+    margin-top: 8px;
+    :deep(.el-image) {
+      width: 88px;
+      height: 66px;
+      border-radius: 6px;
+    }
+  }
+  .composer {
+    padding-top: 14px;
+  }
+  .composer-bottom,
+  .send-area {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: 10px;
+  }
+  .send-area span {
+    font-size: 12px;
+    color: #94a3b8;
+  }
+  :deep(.el-upload-list) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 6px 0 0;
+    .el-upload-list__item {
+      width: auto;
+      max-width: 180px;
+      margin: 0;
+    }
+  }
+  @media (max-width: 640px) {
+    .ai-recorder {
+      padding: 16px;
+    }
+    .recorder-header,
+    .composer-bottom {
+      align-items: stretch;
+      flex-direction: column;
+    }
+    .book-select {
+      width: 100%;
+    }
+    .message {
+      max-width: 100%;
+    }
+    .send-area {
+      width: 100%;
+    }
+  }
 </style>

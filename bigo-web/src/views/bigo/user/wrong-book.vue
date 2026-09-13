@@ -2,47 +2,21 @@
   <div class="wrong-book-page">
     <section class="wrong-hero">
       <div class="hero-copy">
-        <span class="hero-icon">
-          <ElIcon><WarningFilled /></ElIcon>
-        </span>
         <div class="hero-title">
-          <div class="hero-kicker">学习中心 / 错题复盘</div>
           <h1>错题本</h1>
-          <p>集中管理答错与主动收藏的题目，按题库复习或导出打印。</p>
+          <p>复习、导出和管理错题。</p>
         </div>
       </div>
-      <div class="hero-metrics" aria-label="错题本概览">
-        <div class="hero-metric">
-          <span>可用题库</span>
-          <strong>{{ banksLoading ? '—' : banks.length }}</strong>
-          <small>个题库</small>
-        </div>
-        <div class="hero-metric is-accent">
-          <span>当前错题</span>
-          <strong>{{ wrongCountText }}</strong>
-          <small>道待复习</small>
-        </div>
-        <div class="hero-metric">
-          <span>学习进度</span>
-          <strong>{{ selectedBank ? `${selectedProgress}%` : '—' }}</strong>
-          <small>当前题库</small>
-        </div>
-      </div>
+      <ElButton :loading="banksLoading || detailLoading" @click="refreshAll">
+        <ElIcon><Refresh /></ElIcon>
+        刷新
+      </ElButton>
     </section>
-
-    <WrongBookManager />
 
     <section class="wrong-workspace">
       <header class="workspace-header">
-        <div>
-          <span>REVIEW WORKSPACE</span>
-          <h2>选择本次复习范围</h2>
-          <p>错题本按题库独立整理，切换题库即可查看对应的错题情况。</p>
-        </div>
-        <ElButton :loading="banksLoading || detailLoading" @click="refreshAll">
-          <ElIcon><Refresh /></ElIcon>
-          刷新数据
-        </ElButton>
+        <h2>按题库复习</h2>
+        <span v-if="selectedBank">{{ wrongCountText }} 道错题</span>
       </header>
 
       <div v-if="!banksLoading && banks.length === 0" class="empty-library">
@@ -59,7 +33,6 @@
           <div class="bank-picker">
             <div>
               <strong>当前题库</strong>
-              <small>选择后自动统计其中的错题</small>
             </div>
             <ElSelect
               v-model="selectedBankId"
@@ -100,18 +73,8 @@
                     <span>{{ selectedBank.categoryName || '全部章节' }}</span>
                   </div>
                   <h3>{{ selectedBank.name }}</h3>
-                  <p>{{ selectedBank.description || '专注薄弱知识点，逐题完成订正与巩固。' }}</p>
                 </div>
               </div>
-              <div class="progress-title">
-                <span>题库完成进度</span><strong>{{ selectedProgress }}%</strong>
-              </div>
-              <ElProgress
-                :percentage="selectedProgress"
-                :stroke-width="9"
-                :show-text="false"
-                color="#2563eb"
-              />
               <div class="wrong-stats">
                 <div
                   ><span class="dot total"></span><small>当前错题</small
@@ -126,20 +89,15 @@
                   ><strong>{{ manualKeptCount }}</strong></div
                 >
                 <div
-                  ><span class="dot studied"></span><small>已学习</small
-                  ><strong
-                    >{{ selectedBank.studiedCount || 0 }}/{{ selectedBank.totalCount || 0 }}</strong
-                  ></div
+                  ><span class="dot studied"></span><small>题库题量</small
+                  ><strong>{{ selectedBank.totalCount || 0 }}</strong></div
                 >
               </div>
             </article>
 
             <div v-if="activeWrongCount === 0" class="clean-state">
               <ElIcon><CircleCheck /></ElIcon>
-              <div
-                ><strong>这个题库暂时没有待复习错题</strong
-                ><p>继续练习新题；出现答错或手动加入后，这里会自动更新。</p></div
-              >
+              <div><strong>当前没有待复习错题</strong></div>
               <ElButton @click="goPractice">去练新题</ElButton>
             </div>
 
@@ -148,26 +106,18 @@
                 <span class="action-icon review"
                   ><ElIcon><VideoPlay /></ElIcon
                 ></span>
-                <div
-                  ><small>在线复习</small><h3>逐题重做，立即核对</h3
-                  ><p>进入错题模式，只练当前题库中仍需巩固的题目。</p></div
-                >
+                <div><small>在线复习</small><h3>开始重做</h3></div>
                 <ElButton type="primary" :disabled="!canReview" @click="enterWrongBook"
-                  >开始复习<ElIcon><ArrowRight /></ElIcon
-                ></ElButton>
+                  >开始复习</ElButton
+                >
               </article>
               <article class="action-card">
                 <span class="action-icon export"
                   ><ElIcon><Download /></ElIcon
                 ></span>
-                <div
-                  ><small>打印复习</small><h3>导出错题本 PDF</h3
-                  ><p>按照题库原顺序排版，适合离线重做和集中订正。</p></div
-                >
+                <div><small>打印复习</small><h3>导出 PDF</h3></div>
                 <div class="export-setting">
-                  <div
-                    ><strong>附答案与解析</strong><small>{{ answerSheetHint }}</small></div
-                  >
+                  <strong>附答案与解析</strong>
                   <ElSwitch v-model="includeAnswerSheet" aria-label="附答案与解析" />
                 </div>
                 <ElButton :loading="exporting" :disabled="!canReview" @click="exportWrongBook"
@@ -185,34 +135,10 @@
             </div>
           </template>
         </main>
-
-        <aside class="rules-panel">
-          <header>
-            <span
-              ><ElIcon><InfoFilled /></ElIcon
-            ></span>
-            <div><small>错题本规则</small><h2>什么时候加入，什么时候退出？</h2></div>
-          </header>
-          <div class="rule-list">
-            <div v-for="rule in wrongBookRules" :key="rule.number" class="rule-item">
-              <span>{{ rule.number }}</span>
-              <div
-                ><strong>{{ rule.title }}</strong
-                ><p>{{ rule.description }}</p></div
-              >
-            </div>
-          </div>
-          <div class="export-rule"
-            ><strong>导出范围</strong
-            ><p>只导出当前所选题库中仍在错题本的题目，并按照题库原有顺序排列。</p></div
-          >
-          <div class="review-tip"
-            ><ElIcon><MagicStick /></ElIcon
-            ><p><strong>建议：</strong>先关闭答案完成一遍，再带着解析复盘。</p></div
-          >
-        </aside>
       </div>
     </section>
+
+    <WrongBookManager />
   </div>
 </template>
 
@@ -220,13 +146,10 @@
   import WrongBookManager from './components/wrong-book-manager.vue'
   import { fetchBankDetail, fetchBankList, fetchExportWrongBookPdf } from '@/api/bigo'
   import {
-    ArrowRight,
     CircleCheck,
     Collection,
     DocumentChecked,
     Download,
-    InfoFilled,
-    MagicStick,
     Notebook,
     Refresh,
     VideoPlay,
@@ -247,29 +170,7 @@
   const lastExport = ref<{ questionCount: number; paperCode: string }>()
   let detailRequestVersion = 0
 
-  const wrongBookRules = [
-    {
-      number: '01',
-      title: '答错自动收录',
-      description: '题目提交后被判定为错误，会自动进入所属题库的错题本。'
-    },
-    {
-      number: '02',
-      title: '支持主动加入',
-      description: '遇到不确定或值得反复看的题目，可以在刷题页手动加入。'
-    },
-    {
-      number: '03',
-      title: '掌握后动态退出',
-      description: '自动收录的错题重新答对后会退出；手动加入的题目仍会保留。'
-    }
-  ]
-
   const selectedBank = computed(() => banks.value.find((item) => item.id === selectedBankId.value))
-  const selectedProgress = computed(() => {
-    const value = Number(selectedBankDetail.value?.progress ?? selectedBank.value?.progress ?? 0)
-    return Math.max(0, Math.min(100, Math.round(value)))
-  })
   const wrongQuestions = computed(() =>
     (selectedBankDetail.value?.questions || []).filter((item) => item.inWrongBook === true)
   )
@@ -293,10 +194,6 @@
       activeWrongCount.value > 0
     )
   )
-  const answerSheetHint = computed(() =>
-    includeAnswerSheet.value ? 'PDF 末尾附完整参考答案' : '仅导出题目，适合独立作答'
-  )
-
   const loadSelectedBank = async (bankId?: number) => {
     const requestVersion = ++detailRequestVersion
     selectedBankDetail.value = undefined
@@ -1008,6 +905,102 @@
     }
     .bank-heading p {
       white-space: normal;
+    }
+  }
+
+  /* Keep the frequent review and export actions above the detailed book content. */
+  .wrong-hero {
+    min-height: auto;
+    padding: 18px 20px;
+    box-shadow: none;
+  }
+
+  .hero-copy h1 {
+    margin: 0 0 3px;
+    font-size: 22px;
+  }
+
+  .wrong-workspace {
+    padding: 16px;
+    margin-top: 12px;
+    box-shadow: none;
+  }
+
+  .workspace-header {
+    align-items: center;
+    padding-bottom: 12px;
+  }
+
+  .workspace-header h2 {
+    margin: 0;
+    font-size: 17px;
+  }
+
+  .workspace-header > span {
+    font-size: 13px;
+    font-weight: 500;
+    letter-spacing: 0;
+    color: #6b7280;
+  }
+
+  .workspace-grid {
+    grid-template-columns: 1fr;
+    gap: 0;
+    margin-top: 14px;
+  }
+
+  .bank-picker,
+  .selected-bank-card,
+  .action-card {
+    border-radius: 8px;
+  }
+
+  .selected-bank-card {
+    padding: 16px;
+  }
+
+  .bank-icon,
+  .action-icon {
+    box-shadow: none;
+  }
+
+  .action-card {
+    padding: 14px;
+    transition: none;
+  }
+
+  .action-card:hover {
+    box-shadow: none;
+    transform: none;
+  }
+
+  .action-card h3 {
+    margin-bottom: 0;
+  }
+
+  :deep(.book-manager) {
+    margin-top: 12px;
+    border-radius: 10px;
+  }
+
+  @media (max-width: 768px) {
+    .wrong-hero {
+      align-items: center;
+      grid-template-columns: minmax(0, 1fr) auto;
+      padding: 15px 16px;
+    }
+
+    .hero-copy p {
+      display: none;
+    }
+
+    .workspace-header {
+      align-items: center;
+      flex-direction: row;
+    }
+
+    .wrong-stats {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
     }
   }
 </style>

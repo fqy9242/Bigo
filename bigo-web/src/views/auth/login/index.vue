@@ -10,60 +10,24 @@
           </div>
           <div>
             <div class="brand-name">Bigo 学习系统</div>
-            <div class="brand-meta">Question Bank Console</div>
           </div>
         </div>
 
         <div class="context-copy">
-          <span class="context-kicker">学习工作台</span>
-          <h1>题库、刷题、AI 解析统一入口</h1>
-          <p>面向日常刷题、错题复盘、试卷导出和题库维护的轻量化学习系统。</p>
-        </div>
-
-        <div class="workflow-panel">
-          <div v-for="item in workflowCards" :key="item.title" class="workflow-card">
-            <ElIcon class="workflow-icon">
-              <component :is="item.icon" />
-            </ElIcon>
-            <div>
-              <strong>{{ item.title }}</strong>
-              <span>{{ item.desc }}</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="system-stats" aria-label="系统能力">
-          <div v-for="item in systemStats" :key="item.label" class="system-stat">
-            <span>{{ item.label }}</span>
-            <strong>{{ item.value }}</strong>
-          </div>
+          <h1>专注刷题，及时复盘</h1>
+          <p>题库、练习、错题本与试卷。</p>
         </div>
       </section>
 
       <section class="login-panel" aria-label="登录表单">
         <div class="panel-heading">
-          <div>
-            <span class="panel-kicker">账号登录</span>
-            <h2>Bigo 登录</h2>
-          </div>
-          <ElTag size="small" effect="light" round>
-            {{ loginPortal === 'admin' ? '管理端' : '用户端' }}
-          </ElTag>
+          <h2>登录</h2>
         </div>
-
-        <p class="panel-subtitle">
-          {{ loginPortal === 'admin' ? '进入题库管理与系统维护后台' : '进入刷题、笔记与试卷导出工作台' }}
-        </p>
 
         <ElRadioGroup v-model="loginPortal" class="portal-tabs">
           <ElRadioButton label="user">用户登录</ElRadioButton>
           <ElRadioButton label="admin">管理员登录</ElRadioButton>
         </ElRadioGroup>
-
-        <div v-if="loginPortal === 'admin'" class="admin-note">
-          <ElIcon><Lock /></ElIcon>
-          <span>管理员入口会继续由后端 RBAC 校验权限</span>
-        </div>
 
         <ElForm ref="formRef" :model="formData" :rules="rules" class="login-form">
           <ElFormItem prop="account">
@@ -89,13 +53,8 @@
             />
           </ElFormItem>
 
-          <ElButton
-            class="login-submit"
-            type="primary"
-            :loading="loading"
-            @click="handleSubmit"
-          >
-            {{ loginPortal === 'admin' ? '进入管理端' : '进入学习平台' }}
+          <ElButton class="login-submit" type="primary" :loading="loading" @click="handleSubmit">
+            登录
           </ElButton>
 
           <div class="register-row">
@@ -114,14 +73,7 @@
   import { useUserStore } from '@/store/modules/user'
   import { HttpError } from '@/utils/http/error'
   import { ElMessage, ElNotification, type FormInstance, type FormRules } from 'element-plus'
-  import {
-    DataAnalysis,
-    DocumentChecked,
-    Files,
-    Lock,
-    Notebook,
-    User
-  } from '@element-plus/icons-vue'
+  import { Lock, User } from '@element-plus/icons-vue'
 
   defineOptions({ name: 'Login' })
 
@@ -136,44 +88,6 @@
     account: '',
     password: ''
   })
-
-  const workflowCards = [
-    {
-      title: '题库结构',
-      desc: '科目、章节、题库分层维护',
-      icon: Files
-    },
-    {
-      title: '智能刷题',
-      desc: '练习、笔记、解析持续沉淀',
-      icon: Notebook
-    },
-    {
-      title: '试卷导出',
-      desc: '按题型与章节比例灵活组卷',
-      icon: DocumentChecked
-    },
-    {
-      title: 'AI 解析',
-      desc: '解析缓存后全员复用',
-      icon: DataAnalysis
-    }
-  ]
-
-  const systemStats = [
-    {
-      label: '学习路径',
-      value: '清晰'
-    },
-    {
-      label: '题目资产',
-      value: '可复用'
-    },
-    {
-      label: '复盘记录',
-      value: '可沉淀'
-    }
-  ]
 
   const rules = computed<FormRules>(() => ({
     account: [{ required: true, message: '请输入账号', trigger: 'blur' }],
@@ -700,6 +614,107 @@
 
     .register-row {
       flex-wrap: wrap;
+    }
+  }
+
+  /* Compact product layout. Keep the sign-in task visually dominant. */
+  .login-page {
+    padding: 72px 0 24px;
+    background: var(--default-bg-color);
+  }
+
+  .login-shell {
+    grid-template-columns: minmax(0, 1fr) 400px;
+    gap: 0;
+    width: min(920px, calc(100% - 40px));
+    min-height: min(540px, calc(100vh - 108px));
+  }
+
+  .login-context,
+  .login-panel {
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  .login-context {
+    justify-content: center;
+    padding: 52px;
+    background: var(--art-gray-100);
+    border-radius: 12px 0 0 12px;
+  }
+
+  .brand-mark {
+    width: 42px;
+    height: 42px;
+    border-radius: 10px;
+    box-shadow: none;
+  }
+
+  .context-copy {
+    padding: 64px 0 0;
+  }
+
+  .context-copy h1 {
+    margin: 0 0 12px;
+    font-size: clamp(30px, 4vw, 42px);
+  }
+
+  .context-copy p {
+    font-size: 15px;
+    line-height: 1.6;
+  }
+
+  .login-panel {
+    padding: 42px;
+    border-left: 0;
+    border-radius: 0 12px 12px 0;
+  }
+
+  .panel-heading h2 {
+    margin: 0;
+    font-size: 26px;
+  }
+
+  .portal-tabs {
+    margin-top: 24px;
+    border-radius: 9px;
+  }
+
+  .portal-tabs :deep(.el-radio-button__inner) {
+    border-radius: 7px !important;
+  }
+
+  .login-input :deep(.el-input__wrapper),
+  .login-submit {
+    border-radius: 8px;
+  }
+
+  .login-submit,
+  .login-submit:hover {
+    box-shadow: none;
+  }
+
+  @media (max-width: 760px) {
+    .login-page {
+      display: flex;
+      align-items: center;
+      padding: 64px 0 16px;
+    }
+
+    .login-shell {
+      display: block;
+      width: min(420px, calc(100% - 24px));
+      min-height: 0;
+    }
+
+    .login-context {
+      display: none;
+    }
+
+    .login-panel {
+      padding: 28px 22px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
     }
   }
 </style>

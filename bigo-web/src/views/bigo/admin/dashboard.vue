@@ -1,41 +1,22 @@
 <template>
-  <div class="admin-dashboard p-4">
-    <ElCard shadow="never" class="hero-card">
-      <div class="hero-grid">
-        <div>
-          <p class="hero-eyebrow">BIGO ADMIN CENTER</p>
-          <h2 class="hero-title">运营驾驶舱</h2>
-          <p class="hero-desc">统一查看题库资产、题型结构、章节分布与完成质量。</p>
-          <ElSpace class="hero-actions" wrap>
-            <ElButton type="primary" @click="refresh" :loading="loading">刷新数据</ElButton>
-            <ElButton @click="router.push({ name: 'AdminBanks' })">题库管理</ElButton>
-            <ElButton @click="router.push({ name: 'AdminQuestions' })">题目管理</ElButton>
-            <ElButton @click="router.push({ name: 'AdminGradingRules' })">阅卷规则</ElButton>
-          </ElSpace>
-        </div>
-        <div class="hero-status">
-          <div class="hero-status-item">
-            <span>当前在线题库</span>
-            <strong>{{ summary.bankCount }}</strong>
-          </div>
-          <div class="hero-status-item">
-            <span>总题量</span>
-            <strong>{{ summary.questionCount }}</strong>
-          </div>
-          <div class="hero-status-item">
-            <span>总体正确率</span>
-            <strong>{{ summary.accuracy.toFixed(2) }}%</strong>
-          </div>
-        </div>
-      </div>
-    </ElCard>
+  <div class="admin-dashboard">
+    <header class="dashboard-header">
+      <h2>管理概览</h2>
+      <ElSpace wrap>
+        <ElButton :loading="loading" @click="refresh">刷新</ElButton>
+        <ElButton @click="router.push({ name: 'AdminBanks' })">题库</ElButton>
+        <ElButton @click="router.push({ name: 'AdminQuestions' })">题目</ElButton>
+        <ElButton type="primary" @click="router.push({ name: 'AdminGradingRules' })"
+          >阅卷规则</ElButton
+        >
+      </ElSpace>
+    </header>
 
-    <ElRow :gutter="16" class="mt-4">
-      <ElCol :xs="24" :md="8" :lg="4" v-for="item in metricCards" :key="item.label">
-        <ElCard shadow="hover" class="metric-card">
+    <ElRow :gutter="12" class="metric-grid">
+      <ElCol :xs="12" :md="6" v-for="item in metricCards" :key="item.label">
+        <ElCard shadow="never" class="metric-card">
           <div class="metric-label">{{ item.label }}</div>
           <div class="metric-value">{{ item.value }}</div>
-          <div class="metric-hint">{{ item.hint }}</div>
         </ElCard>
       </ElCol>
     </ElRow>
@@ -106,17 +87,6 @@
               <ElProgress :percentage="item.percent" :stroke-width="10" />
             </div>
           </div>
-
-          <ElDivider />
-
-          <div class="card-head mb-2">
-            <span>待办提醒</span>
-          </div>
-          <ElTimeline>
-            <ElTimelineItem v-for="(item, index) in todoList" :key="index" :type="item.type">
-              {{ item.text }}
-            </ElTimelineItem>
-          </ElTimeline>
         </ElCard>
       </ElCol>
     </ElRow>
@@ -164,12 +134,6 @@
       (sum, item) => sum + (item.detail.questions?.length || 0),
       0
     )
-    const completedBanks = banks.value.filter((item) => (item.progress || 0) >= 100).length
-    const avgProgress =
-      bankCount > 0
-        ? banks.value.reduce((sum, item) => sum + (item.progress || 0), 0) / bankCount
-        : 0
-
     let answered = 0
     let correct = 0
     details.value.forEach((item) => {
@@ -188,8 +152,6 @@
     return {
       bankCount,
       questionCount,
-      completedBanks,
-      avgProgress,
       answered,
       accuracy
     }
@@ -198,34 +160,20 @@
   const metricCards = computed(() => {
     return [
       {
-        label: '题库总数',
-        value: summary.value.bankCount,
-        hint: '当前账号可管理'
+        label: '题库',
+        value: summary.value.bankCount
       },
       {
-        label: '题目总量',
-        value: summary.value.questionCount,
-        hint: '全部题库累计'
+        label: '题目',
+        value: summary.value.questionCount
       },
       {
-        label: '完成题库',
-        value: summary.value.completedBanks,
-        hint: '进度 100%'
+        label: '已答题',
+        value: summary.value.answered
       },
       {
-        label: '平均进度',
-        value: `${summary.value.avgProgress.toFixed(1)}%`,
-        hint: '全量题库均值'
-      },
-      {
-        label: '已答题数',
-        value: summary.value.answered,
-        hint: '历史作答累计'
-      },
-      {
-        label: '总体正确率',
-        value: `${summary.value.accuracy.toFixed(2)}%`,
-        hint: '仅统计已答题'
+        label: '正确率',
+        value: `${summary.value.accuracy.toFixed(1)}%`
       }
     ]
   })
@@ -313,30 +261,6 @@
       .slice(0, 12)
   })
 
-  const todoList = computed(() => {
-    const lowProgress = banks.value.filter((item) => (item.progress || 0) < 40).length
-    const noQuestion = banks.value.filter((item) => (item.totalCount || 0) === 0).length
-
-    return [
-      {
-        type: lowProgress > 0 ? 'warning' : 'success',
-        text:
-          lowProgress > 0
-            ? `${lowProgress} 个题库进度低于 40%，建议安排专项推进。`
-            : '所有题库进度整体良好。'
-      },
-      {
-        type: noQuestion > 0 ? 'danger' : 'success',
-        text:
-          noQuestion > 0 ? `${noQuestion} 个题库暂无题目，请及时导入。` : '所有题库均已配置题目。'
-      },
-      {
-        type: 'primary',
-        text: '建议每周至少一次检查“章节热度”并补齐薄弱章节题量。'
-      }
-    ] as Array<{ type: 'success' | 'primary' | 'warning' | 'danger'; text: string }>
-  })
-
   const refresh = async () => {
     loading.value = true
     try {
@@ -366,95 +290,61 @@
 
 <style scoped>
   .admin-dashboard {
-    background: linear-gradient(180deg, #f7f9ff 0%, #f6fbff 100%);
+    min-height: 100%;
+    padding: 20px;
+    background: #f6f7f9;
   }
 
-  .hero-card {
-    border-radius: 14px;
-    border: 1px solid #dce7ff;
-    background: linear-gradient(120deg, #0f1d3a 0%, #1f3f73 100%);
-    color: #f0f4ff;
-  }
-
-  .hero-grid {
-    display: grid;
-    grid-template-columns: 2fr 1fr;
-    gap: 20px;
-    align-items: center;
-  }
-
-  .hero-eyebrow {
-    font-size: 12px;
-    letter-spacing: 1.5px;
-    opacity: 0.8;
-    margin-bottom: 10px;
-  }
-
-  .hero-title {
-    font-size: 30px;
-    font-weight: 700;
-    margin-bottom: 8px;
-    color: #ffffff;
-  }
-
-  .hero-desc {
-    margin-bottom: 20px;
-    color: #d6e4ff;
-  }
-
-  .hero-status {
-    display: grid;
-    gap: 10px;
-  }
-
-  .hero-status-item {
-    background: rgba(255, 255, 255, 0.08);
-    border: 1px solid rgba(255, 255, 255, 0.16);
-    border-radius: 12px;
-    padding: 10px 12px;
+  .dashboard-header {
     display: flex;
-    justify-content: space-between;
+    gap: 16px;
     align-items: center;
+    justify-content: space-between;
+    padding: 18px 20px;
+    background: #fff;
+    border: 1px solid #e5e7eb;
+    border-radius: 10px;
   }
 
-  .hero-status-item strong {
-    font-size: 18px;
-    color: #ffffff;
+  .dashboard-header h2 {
+    margin: 0;
+    font-size: 22px;
+    color: #111827;
+  }
+
+  .metric-grid {
+    margin-top: 12px;
   }
 
   .metric-card {
-    border-radius: 12px;
+    min-height: 96px;
+    border: 1px solid #e5e7eb;
+    border-radius: 10px;
   }
 
   .metric-label {
-    color: #5b6780;
-    font-size: 12px;
+    font-size: 13px;
+    color: #6b7280;
   }
 
   .metric-value {
-    margin-top: 8px;
-    font-size: 26px;
+    margin-top: 10px;
+    font-size: 25px;
+    font-weight: 650;
     line-height: 1.2;
-    font-weight: 700;
-    color: #0f172a;
-  }
-
-  .metric-hint {
-    margin-top: 6px;
-    font-size: 12px;
-    color: #8c97ab;
+    color: #111827;
   }
 
   .card-head {
     display: flex;
+    gap: 10px;
     align-items: baseline;
     justify-content: space-between;
-    gap: 10px;
   }
 
   .card-head .sub {
-    color: #94a3b8;
     font-size: 12px;
+    color: #9ca3af;
   }
 
   .dist-list {
@@ -462,9 +352,36 @@
     gap: 14px;
   }
 
-  @media (max-width: 1200px) {
-    .hero-grid {
-      grid-template-columns: 1fr;
+  :deep(.el-card) {
+    border-color: #e5e7eb;
+    border-radius: 10px;
+  }
+
+  @media (max-width: 640px) {
+    .admin-dashboard {
+      padding: 12px;
+    }
+
+    .dashboard-header {
+      align-items: flex-start;
+      flex-direction: column;
+      padding: 16px;
+
+      :deep(.el-space) {
+        gap: 6px !important;
+      }
+    }
+
+    .metric-card {
+      min-height: 84px;
+
+      :deep(.el-card__body) {
+        padding: 14px;
+      }
+    }
+
+    .metric-value {
+      font-size: 22px;
     }
   }
 </style>
