@@ -26,6 +26,7 @@ func (h *BankHandler) RegisterRoutes(r *gin.RouterGroup) {
 	bankGroup := r.Group("/banks")
 	{
 		bankGroup.GET("/subjects", h.ListSubjects)
+		bankGroup.GET("/search/questions", h.SearchQuestions)
 		bankGroup.POST("/subjects", h.CreateSubject)
 		bankGroup.DELETE("/subjects/:subjectId", h.DeleteSubject)
 		bankGroup.POST("/categories", h.CreateCategory)
@@ -270,6 +271,27 @@ func (h *BankHandler) ListQuestions(c *gin.Context) {
 		c.Query("type"),
 		c.Query("status"),
 		c.Query("sort"),
+	)
+	if err != nil {
+		response.Error(c, 500, err.Error())
+		return
+	}
+	response.Success(c, res)
+}
+
+func (h *BankHandler) SearchQuestions(c *gin.Context) {
+	userID := c.GetInt64("userID")
+	page, _ := strconv.Atoi(firstNonEmpty(c.Query("current"), c.Query("page"), "1"))
+	size, _ := strconv.Atoi(firstNonEmpty(c.Query("size"), c.Query("pageSize"), "12"))
+	bankID, _ := strconv.ParseInt(c.Query("bankId"), 10, 64)
+
+	res, err := h.bankService.SearchQuestions(
+		userID,
+		page,
+		size,
+		c.Query("keyword"),
+		c.Query("type"),
+		bankID,
 	)
 	if err != nil {
 		response.Error(c, 500, err.Error())

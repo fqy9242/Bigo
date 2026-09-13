@@ -210,6 +210,19 @@ export function fetchQuestionPage(
   })
 }
 
+export function fetchQuestionSearch(params: {
+  current?: number
+  size?: number
+  keyword: string
+  type?: string
+  bankId?: number
+}) {
+  return request.get<Api.Bigo.QuestionSearchPage>({
+    url: '/banks/search/questions',
+    params
+  })
+}
+
 export function fetchDeleteQuestion(bankId: number, questionId: number) {
   return request.del<boolean>({
     url: `/banks/${bankId}/questions/${questionId}`,
@@ -507,7 +520,11 @@ export function fetchWrongBookItems(bookId: number, includeMastered: boolean = f
   })
 }
 
-export function fetchAddQuestionToCustomWrongBook(bookId: number, bankId: number, questionId: number) {
+export function fetchAddQuestionToCustomWrongBook(
+  bookId: number,
+  bankId: number,
+  questionId: number
+) {
   return request.post<Api.Bigo.WrongBookItem>({
     url: `/wrong-books/${bookId}/items`,
     params: { bankId, questionId }

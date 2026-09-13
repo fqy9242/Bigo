@@ -24,6 +24,17 @@ export const bigoUserRoutes: AppRouteRecord[] = [
     }
   },
   {
+    path: '/user-question-search',
+    name: 'UserQuestionSearch',
+    component: '/bigo/user/question-search',
+    meta: {
+      title: '搜索题目',
+      icon: 'ri:search-2-line',
+      keepAlive: true,
+      roles: ['R_USER']
+    }
+  },
+  {
     path: '/user-import',
     name: 'UserImport',
     component: '/bigo/user/import',

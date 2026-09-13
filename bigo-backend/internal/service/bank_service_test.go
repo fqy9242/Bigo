@@ -2,6 +2,24 @@ package service
 
 import "testing"
 
+func TestNormalizeQuestionSearchInput(t *testing.T) {
+	page, size, keyword := normalizeQuestionSearchInput(-2, 500, "  TCP 三次握手  ")
+	if page != 1 {
+		t.Fatalf("expected page 1, got %d", page)
+	}
+	if size != 50 {
+		t.Fatalf("expected size 50, got %d", size)
+	}
+	if keyword != "TCP 三次握手" {
+		t.Fatalf("unexpected keyword: %q", keyword)
+	}
+
+	_, defaultSize, _ := normalizeQuestionSearchInput(2, 0, "")
+	if defaultSize != 12 {
+		t.Fatalf("expected default size 12, got %d", defaultSize)
+	}
+}
+
 func TestClampStudyDuration(t *testing.T) {
 	if got := clampStudyDuration(-1); got != 0 {
 		t.Fatalf("expected negative duration to clamp to 0, got %d", got)

@@ -711,6 +711,154 @@ func (s *BankService) ListQuestions(
 	}, nil
 }
 
+func (s *BankService) SearchQuestions(
+	userID int64,
+	page int,
+	size int,
+	keyword string,
+	questionType string,
+	bankID int64,
+) (*dto.QuestionSearchPageVO, error) {
+	page, size, keyword = normalizeQuestionSearchInput(page, size, keyword)
+
+	bankQuery := repository.DB.Model(&model.QuestionBank{}).
+		Where("owner_user_id = ? OR is_public = ?", userID, true)
+	if bankID > 0 {
+		bankQuery = bankQuery.Where("id = ?", bankID)
+	}
+
+	var banks []model.QuestionBank
+	if err := bankQuery.Find(&banks).Error; err != nil {
+		return nil, err
+	}
+	if len(banks) == 0 {
+		return &dto.QuestionSearchPageVO{
+			Records: []dto.QuestionSearchItemVO{},
+			Current: page,
+			Size:    size,
+			Keyword: keyword,
+		}, nil
+	}
+
+	bankIDs := make([]int64, 0, len(banks))
+	bankMap := make(map[int64]model.QuestionBank, len(banks))
+	subjectIDs := make([]int64, 0, len(banks))
+	categoryIDs := make([]int64, 0, len(banks))
+	for _, bank := range banks {
+		bankIDs = append(bankIDs, bank.ID)
+		bankMap[bank.ID] = bank
+		if bank.SubjectID > 0 {
+			subjectIDs = append(subjectIDs, bank.SubjectID)
+		}
+		if bank.CategoryID > 0 {
+			categoryIDs = append(categoryIDs, bank.CategoryID)
+		}
+	}
+
+	query := repository.DB.Model(&model.QuestionItem{}).Where("bank_id IN ?", bankIDs)
+	if keyword != "" {
+		like := "%" + keyword + "%"
+		query = query.Where(
+			"question_title LIKE ? OR question_chapter LIKE ? OR question_options_json LIKE ? OR question_analysis LIKE ? OR correct_answer LIKE ?",
+			like,
+			like,
+			like,
+			like,
+			like,
+		)
+	}
+	if rawType := strings.ToLower(strings.TrimSpace(questionType)); rawType != "" && rawType != "all" {
+		query = query.Where("question_type = ?", normalizeQuestionType(rawType))
+	}
+
+	var total int64
+	if err := query.Count(&total).Error; err != nil {
+		return nil, err
+	}
+
+	var items []model.QuestionItem
+	if err := query.Order("id desc").Offset((page - 1) * size).Limit(size).Find(&items).Error; err != nil {
+		return nil, err
+	}
+
+	subjectNames := make(map[int64]string)
+	if len(subjectIDs) > 0 {
+		var subjects []model.CourseSubject
+		if err := repository.DB.Where("id IN ?", subjectIDs).Find(&subjects).Error; err != nil {
+			return nil, err
+		}
+		for _, subject := range subjects {
+			subjectNames[subject.ID] = strings.TrimSpace(subject.Name)
+		}
+	}
+	categoryNames := make(map[int64]string)
+	if len(categoryIDs) > 0 {
+		var categories []model.CourseCategory
+		if err := repository.DB.Where("id IN ?", categoryIDs).Find(&categories).Error; err != nil {
+			return nil, err
+		}
+		for _, category := range categories {
+			categoryNames[category.ID] = strings.TrimSpace(category.Name)
+		}
+	}
+
+	questionIDsByBank := make(map[int64][]int64)
+	for _, item := range items {
+		questionIDsByBank[item.BankID] = append(questionIDsByBank[item.BankID], item.ID)
+	}
+	progressByBank := make(map[int64]map[int64]model.UserQuestionProgress)
+	wrongBookmarksByBank := make(map[int64]map[int64]bool)
+	for currentBankID, questionIDs := range questionIDsByBank {
+		progressByBank[currentBankID] = s.listUserQuestionProgressMap(userID, currentBankID, questionIDs)
+		wrongBookmarksByBank[currentBankID] = s.listUserWrongQuestionBookmarkMap(userID, currentBankID, questionIDs)
+	}
+
+	records := make([]dto.QuestionSearchItemVO, 0, len(items))
+	for _, item := range items {
+		bank := bankMap[item.BankID]
+		categoryName := categoryNames[bank.CategoryID]
+		question := toBankQuestionVO(item, categoryName)
+		applyQuestionProgress(
+			&question,
+			item,
+			progressByBank[item.BankID][item.ID],
+			wrongBookmarksByBank[item.BankID][item.ID],
+		)
+		records = append(records, dto.QuestionSearchItemVO{
+			BankQuestionVO: question,
+			BankID:         bank.ID,
+			BankName:       bank.Name,
+			SubjectName:    subjectNames[bank.SubjectID],
+			CategoryName:   categoryName,
+		})
+	}
+
+	return &dto.QuestionSearchPageVO{
+		Records: records,
+		Current: page,
+		Size:    size,
+		Total:   total,
+		Keyword: keyword,
+	}, nil
+}
+
+func normalizeQuestionSearchInput(page int, size int, keyword string) (int, int, string) {
+	if page <= 0 {
+		page = 1
+	}
+	if size <= 0 {
+		size = 12
+	}
+	if size > 50 {
+		size = 50
+	}
+	keyword = strings.TrimSpace(keyword)
+	if runes := []rune(keyword); len(runes) > 100 {
+		keyword = string(runes[:100])
+	}
+	return page, size, keyword
+}
+
 func (s *BankService) GetPracticeOverview(userID int64, bankID int64) (*dto.PracticeOverviewVO, error) {
 	if _, err := s.ensureBankReadable(userID, bankID); err != nil {
 		return nil, err

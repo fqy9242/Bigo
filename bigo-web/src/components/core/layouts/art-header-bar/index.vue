@@ -61,6 +61,14 @@
       </div>
 
       <div class="flex-c gap-2.5">
+        <ArtIconButton
+          v-if="canSearchQuestions"
+          icon="ri:search-2-line"
+          title="搜索题目"
+          class="question-search-button !hidden max-md:!flex"
+          @click="openQuestionSearch"
+        />
+
         <!-- 搜索 -->
         <div
           v-if="shouldShowGlobalSearch"
@@ -227,6 +235,7 @@
   const isDualMenu = computed(() => menuType.value === MenuTypeEnum.DUAL_MENU)
   const isTopMenu = computed(() => menuType.value === MenuTypeEnum.TOP)
   const isTopLeftMenu = computed(() => menuType.value === MenuTypeEnum.TOP_LEFT)
+  const canSearchQuestions = computed(() => (userStore.info.roles || []).includes('R_USER'))
 
   const { isFullscreen, toggle: toggleFullscreen } = useFullscreen()
 
@@ -310,6 +319,10 @@
     mittBus.emit('openSearchDialog')
   }
 
+  const openQuestionSearch = (): void => {
+    router.push({ name: 'UserQuestionSearch' })
+  }
+
   /**
    * 点击页面其他区域关闭通知面板
    * @param {Event} e - 点击事件对象
@@ -344,6 +357,10 @@
 </script>
 
 <style lang="scss" scoped>
+  .question-search-button {
+    flex: 0 0 auto;
+  }
+
   /* Custom animations */
   @keyframes rotate180 {
     0% {

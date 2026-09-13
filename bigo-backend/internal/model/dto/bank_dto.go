@@ -83,6 +83,22 @@ type QuestionPageVO struct {
 	Total   int64            `json:"total"`
 }
 
+type QuestionSearchItemVO struct {
+	BankQuestionVO
+	BankID       int64  `json:"bankId"`
+	BankName     string `json:"bankName"`
+	SubjectName  string `json:"subjectName"`
+	CategoryName string `json:"categoryName"`
+}
+
+type QuestionSearchPageVO struct {
+	Records []QuestionSearchItemVO `json:"records"`
+	Current int                    `json:"current"`
+	Size    int                    `json:"size"`
+	Total   int64                  `json:"total"`
+	Keyword string                 `json:"keyword"`
+}
+
 type PracticeOverviewVO struct {
 	TotalQuestions  int              `json:"totalQuestions"`
 	StudiedCount    int              `json:"studiedCount"`

@@ -98,6 +98,21 @@ declare namespace Api {
       inWrongBook?: boolean
     }
 
+    interface QuestionSearchItem extends QuestionItem {
+      bankId: number
+      bankName: string
+      subjectName?: string
+      categoryName?: string
+    }
+
+    interface QuestionSearchPage {
+      records: QuestionSearchItem[]
+      current: number
+      size: number
+      total: number
+      keyword: string
+    }
+
     interface QuestionNote {
       id?: number
       bankId: number
