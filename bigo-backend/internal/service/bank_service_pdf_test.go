@@ -2,12 +2,61 @@ package service
 
 import (
 	"bytes"
+	"encoding/base64"
+	"image"
+	"image/color"
+	"image/png"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"bigo-backend-go/internal/model/dto"
 )
+
+func TestBuildPaperPDFConverts16BitPNG(t *testing.T) {
+	gray := image.NewGray16(image.Rect(0, 0, 2, 2))
+	gray.SetGray16(0, 0, color.Gray16{Y: 0xffff})
+	gray.SetGray16(1, 0, color.Gray16{Y: 0x8000})
+
+	rgba := image.NewNRGBA64(image.Rect(0, 0, 2, 2))
+	rgba.SetNRGBA64(0, 0, color.NRGBA64{R: 0xffff, G: 0x8000, B: 0x4000, A: 0xffff})
+	rgba.SetNRGBA64(1, 0, color.NRGBA64{R: 0x2000, G: 0xffff, B: 0x6000, A: 0x8000})
+
+	for _, fixture := range []struct {
+		name  string
+		image image.Image
+	}{
+		{name: "gray16", image: gray},
+		{name: "nrgba64", image: rgba},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			var imageData bytes.Buffer
+			if err := png.Encode(&imageData, fixture.image); err != nil {
+				t.Fatalf("encode 16-bit PNG fixture: %v", err)
+			}
+			normalized, _, _, err := normalizePaperImage(imageData.Bytes())
+			if err != nil {
+				t.Fatalf("normalize 16-bit PNG fixture: %v", err)
+			}
+			if bitDepth := normalized[24]; bitDepth != 8 {
+				t.Fatalf("expected normalized PNG bit depth 8, got %d", bitDepth)
+			}
+			dataURI := "data:image/png;base64," + base64.StdEncoding.EncodeToString(imageData.Bytes())
+
+			data, err := buildPaperPDF("16 位题图", "测试章节", []dto.BankQuestionVO{{
+				ID:    1,
+				Type:  "open",
+				Title: "请观察题图。\n\n![16 位 PNG](" + dataURI + ")",
+			}}, paperBuildOptions{})
+			if err != nil {
+				t.Fatalf("expected 16-bit PNG to be converted for PDF export: %v", err)
+			}
+			if !bytes.Contains(data, []byte("/Subtype /Image")) {
+				t.Fatal("expected converted PNG to be embedded in exported PDF")
+			}
+		})
+	}
+}
 
 func TestBuildPaperPDFEmbedsMarkdownImages(t *testing.T) {
 	const onePixelPNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="

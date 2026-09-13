@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"html"
 	"image"
+	"image/draw"
 	_ "image/gif"
 	_ "image/jpeg"
 	"image/png"
@@ -3483,8 +3484,10 @@ func normalizePaperImage(data []byte) ([]byte, int, int, error) {
 	if err != nil {
 		return nil, 0, 0, errors.New("PDF 图片解码失败")
 	}
+	converted := image.NewNRGBA(image.Rect(0, 0, config.Width, config.Height))
+	draw.Draw(converted, converted.Bounds(), decoded, decoded.Bounds().Min, draw.Src)
 	var normalized bytes.Buffer
-	if err := png.Encode(&normalized, decoded); err != nil {
+	if err := png.Encode(&normalized, converted); err != nil {
 		return nil, 0, 0, errors.New("PDF 图片转换失败")
 	}
 	return normalized.Bytes(), config.Width, config.Height, nil
