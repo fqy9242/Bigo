@@ -241,6 +241,30 @@ declare namespace Api {
       unlimited: boolean
     }
 
+    interface EmailSetting {
+      enabled: boolean
+      smtpHost: string
+      smtpPort: number
+      username: string
+      fromName: string
+      fromAddress: string
+      useTls: boolean
+      passwordConfigured: boolean
+      source: 'environment' | 'database'
+    }
+
+    interface SaveEmailSettingPayload {
+      enabled: boolean
+      smtpHost: string
+      smtpPort: number
+      username: string
+      password: string
+      clearPassword: boolean
+      fromName: string
+      fromAddress: string
+      useTls: boolean
+    }
+
     interface ImportResult {
       detectedCount: number
       importedCount: number

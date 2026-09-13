@@ -83,6 +83,9 @@ func main() {
 
 			driveHandler := handler.NewDriveHandler()
 			driveHandler.RegisterRoutes(protectedV1)
+
+			emailSettingsHandler := handler.NewEmailSettingsHandler()
+			emailSettingsHandler.RegisterRoutes(protectedV1)
 		}
 	}
 

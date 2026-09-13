@@ -38,3 +38,4 @@ email:
   from_name: "${BIGO_SMTP_FROM_NAME:Bigo 学习提醒}"
   from_address: "${BIGO_SMTP_FROM_ADDRESS:}"
   use_tls: ${BIGO_SMTP_USE_TLS:true}
+  encryption_key: "${BIGO_SETTINGS_ENCRYPTION_KEY:}"

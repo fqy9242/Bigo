@@ -84,17 +84,19 @@ type OSSConfig struct {
 }
 
 type EmailConfig struct {
-	SMTPHost    string `yaml:"smtp_host"`
-	SMTPPort    int    `yaml:"smtp_port"`
-	Username    string `yaml:"username"`
-	Password    string `yaml:"password"`
-	FromName    string `yaml:"from_name"`
-	FromAddress string `yaml:"from_address"`
-	UseTLS      bool   `yaml:"use_tls"`
+	SMTPHost      string `yaml:"smtp_host"`
+	SMTPPort      int    `yaml:"smtp_port"`
+	Username      string `yaml:"username"`
+	Password      string `yaml:"password"`
+	FromName      string `yaml:"from_name"`
+	FromAddress   string `yaml:"from_address"`
+	UseTLS        bool   `yaml:"use_tls"`
+	EncryptionKey string `yaml:"encryption_key"`
+	Disabled      bool   `yaml:"-"`
 }
 
 func (c EmailConfig) Enabled() bool {
-	return strings.TrimSpace(c.SMTPHost) != "" && c.SMTPPort > 0 && strings.TrimSpace(c.FromAddress) != ""
+	return !c.Disabled && strings.TrimSpace(c.SMTPHost) != "" && c.SMTPPort > 0 && strings.TrimSpace(c.FromAddress) != ""
 }
 
 func Load() (*Config, error) {
@@ -291,6 +293,7 @@ func applyEnvOverrides(cfg *Config) {
 	setStringFromEnv(&cfg.Email.FromName, "BIGO_SMTP_FROM_NAME")
 	setStringFromEnv(&cfg.Email.FromAddress, "BIGO_SMTP_FROM_ADDRESS")
 	setBoolFromEnv(&cfg.Email.UseTLS, "BIGO_SMTP_USE_TLS")
+	setStringFromEnv(&cfg.Email.EncryptionKey, "BIGO_SETTINGS_ENCRYPTION_KEY")
 }
 
 func normalizeAIConfig(cfg *Config) {

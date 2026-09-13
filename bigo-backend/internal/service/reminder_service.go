@@ -10,6 +10,7 @@ import (
 	"net/smtp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"bigo-backend-go/internal/config"
@@ -18,6 +19,7 @@ import (
 )
 
 type ReminderService struct {
+	mu     sync.RWMutex
 	config config.EmailConfig
 }
 
@@ -30,21 +32,33 @@ type dueReminderGroup struct {
 }
 
 func InitReminderService(cfg config.EmailConfig) {
-	DefaultReminderService = &ReminderService{config: cfg}
+	effective, err := DefaultEmailSettingsService.Initialize(cfg)
+	if err != nil {
+		log.Printf("Failed to load database email settings, using environment config: %v", err)
+		effective = cfg
+	}
+	DefaultReminderService = &ReminderService{config: effective}
 }
 
 func (s *ReminderService) Start() {
-	if s == nil || !s.config.Enabled() {
-		log.Println("Wrong-book email reminders disabled: SMTP is not configured.")
+	if s == nil {
 		return
 	}
+	if !s.currentConfig().Enabled() {
+		log.Println("Wrong-book email reminders disabled: SMTP is not configured.")
+	}
 	go func() {
-		if err := s.SendDueReminders(); err != nil {
-			log.Printf("wrong-book reminder scan failed: %v", err)
+		if s.currentConfig().Enabled() {
+			if err := s.SendDueReminders(); err != nil {
+				log.Printf("wrong-book reminder scan failed: %v", err)
+			}
 		}
 		ticker := time.NewTicker(time.Hour)
 		defer ticker.Stop()
 		for range ticker.C {
+			if !s.currentConfig().Enabled() {
+				continue
+			}
 			if err := s.SendDueReminders(); err != nil {
 				log.Printf("wrong-book reminder scan failed: %v", err)
 			}
@@ -52,8 +66,41 @@ func (s *ReminderService) Start() {
 	}()
 }
 
+func (s *ReminderService) ApplyConfig(cfg config.EmailConfig) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.config = cfg
+	s.mu.Unlock()
+	if cfg.Enabled() {
+		go func() {
+			if err := s.SendDueReminders(); err != nil {
+				log.Printf("wrong-book reminder scan after config update failed: %v", err)
+			}
+		}()
+	}
+}
+
+func (s *ReminderService) currentConfig() config.EmailConfig {
+	if s == nil {
+		return config.EmailConfig{Disabled: true}
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.config
+}
+
+func (s *ReminderService) SendTestAddress(recipient string) error {
+	return s.sendMail(
+		recipient,
+		"[Bigo] 邮件服务测试",
+		"这是一封来自 Bigo 管理后台的测试邮件。收到此邮件表示 SMTP 配置已经生效。",
+	)
+}
+
 func (s *ReminderService) SendDueReminders() error {
-	if s == nil || !s.config.Enabled() {
+	if s == nil || !s.currentConfig().Enabled() {
 		return errors.New("邮件服务尚未配置")
 	}
 	now := time.Now()
@@ -144,18 +191,19 @@ func (s *ReminderService) sendGroup(group dueReminderGroup) error {
 }
 
 func (s *ReminderService) sendMail(to, subject, body string) error {
-	if s == nil || !s.config.Enabled() {
+	cfg := s.currentConfig()
+	if !cfg.Enabled() {
 		return errors.New("邮件服务尚未配置")
 	}
 	if !isValidEmail(to) {
 		return errors.New("收件邮箱格式不正确")
 	}
-	host := strings.TrimSpace(s.config.SMTPHost)
-	address := net.JoinHostPort(host, fmt.Sprintf("%d", s.config.SMTPPort))
+	host := strings.TrimSpace(cfg.SMTPHost)
+	address := net.JoinHostPort(host, fmt.Sprintf("%d", cfg.SMTPPort))
 	tlsConfig := &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}
 
 	var client *smtp.Client
-	if s.config.UseTLS && s.config.SMTPPort == 465 {
+	if cfg.UseTLS && cfg.SMTPPort == 465 {
 		connection, err := tls.Dial("tcp", address, tlsConfig)
 		if err != nil {
 			return err
@@ -171,7 +219,7 @@ func (s *ReminderService) sendMail(to, subject, body string) error {
 		if err != nil {
 			return err
 		}
-		if s.config.UseTLS {
+		if cfg.UseTLS {
 			if err := client.StartTLS(tlsConfig); err != nil {
 				_ = client.Close()
 				return err
@@ -180,12 +228,12 @@ func (s *ReminderService) sendMail(to, subject, body string) error {
 	}
 	defer client.Close()
 
-	if username := strings.TrimSpace(s.config.Username); username != "" {
-		if err := client.Auth(smtp.PlainAuth("", username, s.config.Password, host)); err != nil {
+	if username := strings.TrimSpace(cfg.Username); username != "" {
+		if err := client.Auth(smtp.PlainAuth("", username, cfg.Password, host)); err != nil {
 			return err
 		}
 	}
-	from := strings.TrimSpace(s.config.FromAddress)
+	from := strings.TrimSpace(cfg.FromAddress)
 	if err := client.Mail(from); err != nil {
 		return err
 	}
@@ -197,7 +245,7 @@ func (s *ReminderService) sendMail(to, subject, body string) error {
 		return err
 	}
 	fromHeader := from
-	if name := strings.TrimSpace(s.config.FromName); name != "" {
+	if name := strings.TrimSpace(cfg.FromName); name != "" {
 		fromHeader = fmt.Sprintf("%s <%s>", mime.BEncoding.Encode("UTF-8", name), from)
 	}
 	message := strings.Join([]string{

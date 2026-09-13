@@ -594,6 +594,25 @@ export async function fetchDownloadLearningDriveFile(fileId: number): Promise<Bl
   return response.blob()
 }
 
+export function fetchEmailSetting() {
+  return request.get<Api.Bigo.EmailSetting>({ url: '/admin/email-settings' })
+}
+
+export function fetchSaveEmailSetting(payload: Api.Bigo.SaveEmailSettingPayload) {
+  return request.put<Api.Bigo.EmailSetting>({
+    url: '/admin/email-settings',
+    params: payload
+  })
+}
+
+export function fetchTestEmailSetting(recipient: string) {
+  return request.post<boolean>({
+    url: '/admin/email-settings/test',
+    params: { recipient },
+    timeout: 60000
+  })
+}
+
 export function fetchAiCurrentSession(contextBankId?: number) {
   return request.get<Api.Bigo.AiChatSession | null>({
     url: '/ai/chat/current',

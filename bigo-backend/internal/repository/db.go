@@ -76,6 +76,7 @@ func autoMigrate() {
 		&model.WrongBookItem{},
 		&model.WrongBookAIMessage{},
 		&model.LearningDriveFile{},
+		&model.SystemEmailSetting{},
 		&model.QuestionNote{},
 		&model.PaperExam{},
 		&model.GradingRule{},

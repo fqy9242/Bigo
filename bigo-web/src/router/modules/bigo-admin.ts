@@ -64,6 +64,17 @@ export const bigoAdminRoutes: AppRouteRecord = {
         keepAlive: true,
         roles: ['R_ADMIN', 'R_SUPER']
       }
+    },
+    {
+      path: 'email-settings',
+      name: 'AdminEmailSettings',
+      component: '/bigo/admin/email-settings',
+      meta: {
+        title: '邮件设置',
+        icon: 'ri:mail-settings-line',
+        keepAlive: true,
+        roles: ['R_ADMIN', 'R_SUPER']
+      }
     }
   ]
 }
