@@ -577,7 +577,7 @@ export function fetchUploadLearningDriveFile(file: File) {
   return request.post<Api.Bigo.LearningDriveFile>({
     url: '/drive/files',
     data: formData,
-    timeout: 600000,
+    timeout: 1800000,
     headers: {
       'Content-Type': 'multipart/form-data'
     }

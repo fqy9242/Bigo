@@ -109,6 +109,24 @@ func (s *StorageService) putOSSObject(objectKey string, contentType string, data
 }
 
 func (s *StorageService) putOSSObjectWithACL(objectKey string, contentType string, data []byte, acl string) error {
+	return s.putOSSObjectStreamWithACL(
+		objectKey,
+		contentType,
+		bytes.NewReader(data),
+		int64(len(data)),
+		acl,
+		5*time.Minute,
+	)
+}
+
+func (s *StorageService) putOSSObjectStreamWithACL(
+	objectKey string,
+	contentType string,
+	reader io.Reader,
+	contentLength int64,
+	acl string,
+	timeout time.Duration,
+) error {
 	endpoint := normalizeOSSEndpoint(s.oss.Endpoint)
 	scheme := "https"
 	if !s.oss.UseSSL {
@@ -116,10 +134,11 @@ func (s *StorageService) putOSSObjectWithACL(objectKey string, contentType strin
 	}
 
 	uploadURL := fmt.Sprintf("%s://%s.%s/%s", scheme, s.oss.Bucket, endpoint, objectKey)
-	req, err := http.NewRequest(http.MethodPut, uploadURL, bytes.NewReader(data))
+	req, err := http.NewRequest(http.MethodPut, uploadURL, reader)
 	if err != nil {
 		return err
 	}
+	req.ContentLength = contentLength
 
 	date := time.Now().UTC().Format(http.TimeFormat)
 	req.Header.Set("Date", date)
@@ -134,7 +153,7 @@ func (s *StorageService) putOSSObjectWithACL(objectKey string, contentType strin
 	auth := s.buildOSSAuthorization(http.MethodPut, contentType, date, objectKey, req.Header)
 	req.Header.Set("Authorization", auth)
 
-	client := &http.Client{Timeout: 5 * time.Minute}
+	client := &http.Client{Timeout: timeout}
 	res, err := client.Do(req)
 	if err != nil {
 		return err
@@ -149,7 +168,13 @@ func (s *StorageService) putOSSObjectWithACL(objectKey string, contentType strin
 	return fmt.Errorf("OSS 上传失败: HTTP %d %s", res.StatusCode, strings.TrimSpace(string(body)))
 }
 
-func (s *StorageService) UploadPrivateFile(userID int64, filename, contentType string, data []byte) (string, error) {
+func (s *StorageService) UploadPrivateFile(
+	userID int64,
+	filename string,
+	contentType string,
+	reader io.Reader,
+	contentLength int64,
+) (string, error) {
 	if err := s.validateOSSConfig(); err != nil {
 		return "", err
 	}
@@ -163,7 +188,14 @@ func (s *StorageService) UploadPrivateFile(userID int64, filename, contentType s
 		time.Now().Format("2006/01/02"),
 		uuid.NewString()+ext,
 	)
-	if err := s.putOSSObjectWithACL(objectKey, contentType, data, "private"); err != nil {
+	if err := s.putOSSObjectStreamWithACL(
+		objectKey,
+		contentType,
+		reader,
+		contentLength,
+		"private",
+		30*time.Minute,
+	); err != nil {
 		return "", err
 	}
 	return objectKey, nil

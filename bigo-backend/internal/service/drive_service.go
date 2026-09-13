@@ -22,7 +22,7 @@ import (
 
 const (
 	LearningDriveQuotaBytes   int64 = 1 << 30
-	MaxLearningDriveFileBytes int64 = 100 << 20
+	MaxLearningDriveFileBytes int64 = 300 << 20
 )
 
 type DriveService struct{}
@@ -63,7 +63,7 @@ func (s *DriveService) Upload(userID int64, header *multipart.FileHeader) (*dto.
 		return nil, err
 	}
 	if header.Size > MaxLearningDriveFileBytes {
-		return nil, errors.New("单个文件不能超过 100MB")
+		return nil, errors.New("单个文件不能超过 300MB")
 	}
 	if user.Account != "admin" {
 		used, err := learningDriveUsedBytes(repository.DB, userID)
@@ -79,22 +79,26 @@ func (s *DriveService) Upload(userID int64, header *multipart.FileHeader) (*dto.
 	if err != nil {
 		return nil, err
 	}
-	data, readErr := io.ReadAll(io.LimitReader(opened, MaxLearningDriveFileBytes+1))
-	closeErr := opened.Close()
-	if readErr != nil {
+	defer opened.Close()
+	sample := make([]byte, 512)
+	sampleSize, readErr := io.ReadFull(opened, sample)
+	if readErr != nil && !errors.Is(readErr, io.ErrUnexpectedEOF) && !errors.Is(readErr, io.EOF) {
 		return nil, readErr
 	}
-	if closeErr != nil {
-		return nil, closeErr
-	}
-	if len(data) == 0 {
+	if sampleSize == 0 || header.Size <= 0 {
 		return nil, errors.New("不能上传空文件")
 	}
-	if int64(len(data)) > MaxLearningDriveFileBytes {
-		return nil, errors.New("单个文件不能超过 100MB")
+	if _, err := opened.Seek(0, io.SeekStart); err != nil {
+		return nil, err
 	}
-	contentType := resolveLearningDriveContentType(header, data)
-	objectKey, err := DefaultStorageService.UploadPrivateFile(userID, filename, contentType, data)
+	contentType := resolveLearningDriveContentType(header, sample[:sampleSize])
+	objectKey, err := DefaultStorageService.UploadPrivateFile(
+		userID,
+		filename,
+		contentType,
+		opened,
+		header.Size,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -104,7 +108,7 @@ func (s *DriveService) Upload(userID int64, header *multipart.FileHeader) (*dto.
 		OriginalName: filename,
 		ObjectKey:    objectKey,
 		ContentType:  contentType,
-		SizeBytes:    int64(len(data)),
+		SizeBytes:    header.Size,
 	}
 	err = repository.DB.Transaction(func(tx *gorm.DB) error {
 		var lockedUser model.UserAccount

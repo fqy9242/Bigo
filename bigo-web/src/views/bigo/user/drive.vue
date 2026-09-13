@@ -13,7 +13,9 @@
 
     <section v-loading="loading" class="storage-card">
       <div class="storage-summary">
-        <span class="storage-icon"><ElIcon><FolderOpened /></ElIcon></span>
+        <span class="storage-icon"
+          ><ElIcon><FolderOpened /></ElIcon
+        ></span>
         <div>
           <div class="summary-title">
             <strong>存储空间</strong>
@@ -53,7 +55,7 @@
         <ElIcon class="upload-icon"><UploadFilled /></ElIcon>
         <div class="upload-copy">
           <strong>拖入学习资料，或点击选择文件</strong>
-          <span>单个文件最大 100MB，每次最多选择 10 个</span>
+          <span>单个文件最大 300MB，每次最多选择 10 个</span>
         </div>
       </ElUpload>
       <div v-if="fileList.length" class="upload-actions">
@@ -79,7 +81,9 @@
         <ElTableColumn label="文件" min-width="320">
           <template #default="{ row }">
             <div class="file-name">
-              <span><ElIcon><Document /></ElIcon></span>
+              <span
+                ><ElIcon><Document /></ElIcon
+              ></span>
               <div>
                 <strong>{{ row.originalName }}</strong>
                 <small>{{ fileTypeLabel(row) }}</small>
@@ -139,6 +143,7 @@
   const loading = ref(false)
   const uploading = ref(false)
   const downloadingId = ref<number>()
+  const maxDriveFileBytes = 300 * 1024 * 1024
   const drive = reactive<Api.Bigo.LearningDrive>({
     files: [],
     usedBytes: 0,
@@ -159,7 +164,9 @@
   }
 
   function openFilePicker(): void {
-    const input = uploadRef.value?.$el?.querySelector('input[type="file"]') as HTMLInputElement | null
+    const input = uploadRef.value?.$el?.querySelector(
+      'input[type="file"]'
+    ) as HTMLInputElement | null
     input?.click()
   }
 
@@ -168,9 +175,9 @@
   }
 
   function validateSelectedFile(file: UploadFile): void {
-    if ((file.size || 0) <= 100 * 1024 * 1024) return
+    if ((file.size || 0) <= maxDriveFileBytes) return
     fileList.value = fileList.value.filter((item) => item.uid !== file.uid)
-    ElMessage.warning(`${file.name} 超过 100MB，已从队列移除`)
+    ElMessage.warning(`${file.name} 超过 300MB，已从队列移除`)
   }
 
   function clearFiles(): void {
@@ -191,7 +198,7 @@
       clearFiles()
       await loadDrive()
       ElMessage.success(`已上传 ${succeeded} 个文件`)
-    } catch (error) {
+    } catch {
       if (succeeded) await loadDrive()
     } finally {
       uploading.value = false
@@ -249,20 +256,192 @@
 </script>
 
 <style lang="scss" scoped>
-  .drive-page { min-height: 100%; padding: 24px; background: #f5f7fa; }
-  .page-header { display: flex; align-items: center; justify-content: space-between; max-width: 1180px; margin: 0 auto 20px; h1 { margin: 5px 0; font-size: 28px; color: #0f172a; } p { margin: 0; color: #64748b; } > div > span { font-size: 11px; font-weight: 700; color: #64748b; letter-spacing: .12em; } }
-  .storage-card, .upload-card, .file-card { max-width: 1180px; padding: 22px; margin: 0 auto 16px; background: #fff; border: 1px solid #e5e7eb; border-radius: 14px; }
-  .storage-summary { display: flex; gap: 14px; align-items: center; margin-bottom: 15px; > div { flex: 1; } p { margin: 6px 0 0; color: #64748b; } }
-  .storage-icon { display: grid; width: 44px; height: 44px; font-size: 21px; color: #2563eb; background: #eff6ff; border-radius: 10px; place-items: center; }
-  .summary-title { display: flex; gap: 10px; align-items: center; color: #0f172a; }
-  .usage-number { color: #334155; }
-  .unlimited-line { height: 8px; overflow: hidden; background: #e2e8f0; border-radius: 999px; span { display: block; width: 100%; height: 100%; background: #22c55e; opacity: .72; } }
-  .drive-upload :deep(.el-upload-dragger) { display: flex; gap: 15px; align-items: center; justify-content: center; padding: 26px; background: #fafbfc; border-color: #cbd5e1; }
-  .upload-icon { margin: 0; font-size: 30px; color: #2563eb; }
-  .upload-copy { display: flex; text-align: left; flex-direction: column; strong { color: #1e293b; } span { margin-top: 5px; font-size: 12px; color: #94a3b8; } }
-  .upload-actions { display: flex; align-items: center; justify-content: space-between; padding-top: 14px; color: #64748b; }
-  .section-heading { display: flex; align-items: center; justify-content: space-between; padding-bottom: 16px; h2 { margin: 0; font-size: 20px; color: #0f172a; } p { margin: 5px 0 0; font-size: 13px; color: #64748b; } }
-  .file-table { width: 100%; }
-  .file-name { display: flex; gap: 11px; align-items: center; > span { display: grid; width: 36px; height: 36px; font-size: 18px; color: #475569; background: #f1f5f9; border-radius: 8px; place-items: center; } > div { display: flex; min-width: 0; flex-direction: column; strong { overflow: hidden; color: #1e293b; text-overflow: ellipsis; white-space: nowrap; } small { margin-top: 3px; color: #94a3b8; } } }
-  @media (max-width: 700px) { .drive-page { padding: 16px; } .page-header { gap: 15px; align-items: stretch; flex-direction: column; } .storage-card, .upload-card, .file-card { padding: 16px; } .upload-actions { gap: 10px; align-items: stretch; flex-direction: column; } .file-card { overflow-x: auto; } }
+  .drive-page {
+    min-height: 100%;
+    padding: 24px;
+    background: #f5f7fa;
+  }
+  .page-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    max-width: 1180px;
+    margin: 0 auto 20px;
+    h1 {
+      margin: 5px 0;
+      font-size: 28px;
+      color: #0f172a;
+    }
+    p {
+      margin: 0;
+      color: #64748b;
+    }
+    > div > span {
+      font-size: 11px;
+      font-weight: 700;
+      color: #64748b;
+      letter-spacing: 0.12em;
+    }
+  }
+  .storage-card,
+  .upload-card,
+  .file-card {
+    max-width: 1180px;
+    padding: 22px;
+    margin: 0 auto 16px;
+    background: #fff;
+    border: 1px solid #e5e7eb;
+    border-radius: 14px;
+  }
+  .storage-summary {
+    display: flex;
+    gap: 14px;
+    align-items: center;
+    margin-bottom: 15px;
+    > div {
+      flex: 1;
+    }
+    p {
+      margin: 6px 0 0;
+      color: #64748b;
+    }
+  }
+  .storage-icon {
+    display: grid;
+    width: 44px;
+    height: 44px;
+    font-size: 21px;
+    color: #2563eb;
+    background: #eff6ff;
+    border-radius: 10px;
+    place-items: center;
+  }
+  .summary-title {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    color: #0f172a;
+  }
+  .usage-number {
+    color: #334155;
+  }
+  .unlimited-line {
+    height: 8px;
+    overflow: hidden;
+    background: #e2e8f0;
+    border-radius: 999px;
+    span {
+      display: block;
+      width: 100%;
+      height: 100%;
+      background: #22c55e;
+      opacity: 0.72;
+    }
+  }
+  .drive-upload :deep(.el-upload-dragger) {
+    display: flex;
+    gap: 15px;
+    align-items: center;
+    justify-content: center;
+    padding: 26px;
+    background: #fafbfc;
+    border-color: #cbd5e1;
+  }
+  .upload-icon {
+    margin: 0;
+    font-size: 30px;
+    color: #2563eb;
+  }
+  .upload-copy {
+    display: flex;
+    text-align: left;
+    flex-direction: column;
+    strong {
+      color: #1e293b;
+    }
+    span {
+      margin-top: 5px;
+      font-size: 12px;
+      color: #94a3b8;
+    }
+  }
+  .upload-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-top: 14px;
+    color: #64748b;
+  }
+  .section-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-bottom: 16px;
+    h2 {
+      margin: 0;
+      font-size: 20px;
+      color: #0f172a;
+    }
+    p {
+      margin: 5px 0 0;
+      font-size: 13px;
+      color: #64748b;
+    }
+  }
+  .file-table {
+    width: 100%;
+  }
+  .file-name {
+    display: flex;
+    gap: 11px;
+    align-items: center;
+    > span {
+      display: grid;
+      width: 36px;
+      height: 36px;
+      font-size: 18px;
+      color: #475569;
+      background: #f1f5f9;
+      border-radius: 8px;
+      place-items: center;
+    }
+    > div {
+      display: flex;
+      min-width: 0;
+      flex-direction: column;
+      strong {
+        overflow: hidden;
+        color: #1e293b;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      small {
+        margin-top: 3px;
+        color: #94a3b8;
+      }
+    }
+  }
+  @media (max-width: 700px) {
+    .drive-page {
+      padding: 16px;
+    }
+    .page-header {
+      gap: 15px;
+      align-items: stretch;
+      flex-direction: column;
+    }
+    .storage-card,
+    .upload-card,
+    .file-card {
+      padding: 16px;
+    }
+    .upload-actions {
+      gap: 10px;
+      align-items: stretch;
+      flex-direction: column;
+    }
+    .file-card {
+      overflow-x: auto;
+    }
+  }
 </style>

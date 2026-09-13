@@ -17,3 +17,10 @@ func TestNormalizeLearningDriveFilenameRejectsEmptyName(t *testing.T) {
 		t.Fatal("expected an invalid filename error")
 	}
 }
+
+func TestLearningDriveFileLimitIsThreeHundredMegabytes(t *testing.T) {
+	const expected int64 = 300 * 1024 * 1024
+	if MaxLearningDriveFileBytes != expected {
+		t.Fatalf("expected file limit %d, got %d", expected, MaxLearningDriveFileBytes)
+	}
+}

@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -39,9 +40,18 @@ func (h *DriveHandler) List(c *gin.Context) {
 }
 
 func (h *DriveHandler) Upload(c *gin.Context) {
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 101<<20)
+	c.Request.Body = http.MaxBytesReader(
+		c.Writer,
+		c.Request.Body,
+		service.MaxLearningDriveFileBytes+(1<<20),
+	)
 	file, err := c.FormFile("file")
 	if err != nil {
+		var maxBytesError *http.MaxBytesError
+		if errors.As(err, &maxBytesError) {
+			response.Error(c, 400, "单个文件不能超过 300MB")
+			return
+		}
 		response.Error(c, 400, "请选择要上传的文件")
 		return
 	}
