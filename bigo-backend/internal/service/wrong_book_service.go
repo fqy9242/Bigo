@@ -368,7 +368,7 @@ func (s *WrongBookService) createReviewPaper(
 	if err != nil {
 		return nil, "", 0, err
 	}
-	data, err := buildPaperPDF(book.Name+" · 错题复习", "", questions, paperBuildOptions{
+	data, err := buildPaperPDF(book.Name+"错题复习卷", "", questions, paperBuildOptions{
 		IncludeAnswerSheet: includeAnswerSheet,
 		PaperCode:          paperCode,
 	})
@@ -384,7 +384,7 @@ func (s *WrongBookService) createReviewPaper(
 		0,
 		paperSourceWrongBook,
 		book.ID,
-		book.Name+" · 错题复习",
+		book.Name+"错题复习卷",
 		paperCode,
 		questionIDs,
 		questions,
@@ -405,7 +405,7 @@ func buildCustomWrongBookPDF(
 	paperCode string,
 ) ([]byte, error) {
 	questions := paperQuestionsInRenderOrder(wrongBookPaperQuestions(items))
-	return buildPaperPDF(book.Name+" · 错题复习", "", questions, paperBuildOptions{
+	return buildPaperPDF(book.Name+"错题复习卷", "", questions, paperBuildOptions{
 		IncludeAnswerSheet: includeAnswerSheet,
 		PaperCode:          paperCode,
 	})
@@ -418,12 +418,15 @@ func wrongBookPaperQuestions(items []model.WrongBookItem) []dto.BankQuestionVO {
 		imageURLs := parseStringSlice(item.ImageURLsJSON)
 		options := parseStringSlice(item.OptionsJSON)
 		if item.SourceType == wrongBookSourceAI && len(imageURLs) > 0 {
-			title = "请根据题图作答。"
+			title = ""
 			options = nil
 		}
 		for _, imageURL := range imageURLs {
 			if imageURL != "" && !strings.Contains(title, imageURL) {
-				title += "\n\n![](" + imageURL + ")"
+				if title != "" {
+					title += "\n\n"
+				}
+				title += "![](" + imageURL + ")"
 			}
 		}
 		if strings.TrimSpace(title) == "" {

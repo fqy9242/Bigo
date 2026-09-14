@@ -123,6 +123,12 @@ func TestWrongBookPaperQuestionsPreferOriginalImageForAIRecordedItem(t *testing.
 	if strings.Contains(questions[0].Title, `begin{cases}`) {
 		t.Fatalf("expected OCR text to be omitted when a full question image is available: %q", questions[0].Title)
 	}
+	if strings.Contains(questions[0].Title, "请根据题图作答") {
+		t.Fatalf("expected the exported image question to omit placeholder instructions: %q", questions[0].Title)
+	}
+	if questions[0].Title != "![](https://example.com/full-question.png)" {
+		t.Fatalf("expected an image-only exported title, got %q", questions[0].Title)
+	}
 	if count := strings.Count(questions[0].Title, "https://example.com/full-question.png"); count != 1 {
 		t.Fatalf("expected the original question image exactly once, got %d in %q", count, questions[0].Title)
 	}

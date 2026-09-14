@@ -2759,7 +2759,7 @@ func buildPaperPDF(bankName string, chapterName string, questions []dto.BankQues
 			return
 		}
 		pdf.SetY(8)
-		pdf.SetTextColor(100, 110, 122)
+		pdf.SetTextColor(0, 0, 0)
 		pdf.SetFont("cn", "", 8.5)
 		pdf.CellFormat(116, 5, fitPaperText(pdf, title, 112), "", 0, "L", false, 0, "")
 		paperCode := strings.TrimSpace(options.PaperCode)
@@ -2768,18 +2768,18 @@ func buildPaperPDF(bankName string, chapterName string, questions []dto.BankQues
 		} else {
 			pdf.Ln(5)
 		}
-		pdf.SetDrawColor(211, 217, 225)
-		pdf.SetLineWidth(0.25)
+		pdf.SetDrawColor(0, 0, 0)
+		pdf.SetLineWidth(0.2)
 		pdf.Line(18, 14.5, 192, 14.5)
 		pdf.SetY(18)
 		resetPaperPDFColors(pdf)
 	}, true)
 	pdf.SetFooterFunc(func() {
-		pdf.SetDrawColor(221, 225, 230)
+		pdf.SetDrawColor(0, 0, 0)
 		pdf.SetLineWidth(0.2)
 		pdf.Line(18, 282.5, 192, 282.5)
 		pdf.SetY(-13)
-		pdf.SetTextColor(112, 120, 130)
+		pdf.SetTextColor(0, 0, 0)
 		pdf.SetFont("cn", "", 8.5)
 		pdf.CellFormat(0, 6, fmt.Sprintf("第 %d / {nb} 页", pdf.PageNo()), "", 0, "C", false, 0, "")
 		resetPaperPDFColors(pdf)
@@ -2836,11 +2836,11 @@ func writePaperCover(
 	generatedAt time.Time,
 	options paperBuildOptions,
 ) {
-	pdf.SetY(23)
-	pdf.SetTextColor(26, 35, 48)
-	pdf.SetFont("cn", "B", 20)
+	pdf.SetY(21)
+	pdf.SetTextColor(0, 0, 0)
+	pdf.SetFont("cn", "B", 18)
 	pdf.MultiCell(0, 10, title, "", "C", false)
-	pdf.Ln(1)
+	pdf.Ln(2)
 
 	metaParts := make([]string, 0, 4)
 	if chapter := strings.TrimSpace(chapterName); chapter != "" {
@@ -2852,27 +2852,23 @@ func writePaperCover(
 	}
 	metaParts = append(metaParts, "生成日期 "+generatedAt.Format("2006-01-02"))
 
-	meta := strings.Join(metaParts, "    ·    ")
+	meta := strings.Join(metaParts, "        ")
 	pdf.SetFont("cn", "", 9.5)
-	metaLineCount := math.Max(1, float64(len(pdf.SplitText(meta, 166))))
-	boxY := pdf.GetY() + 3
-	boxHeight := math.Max(14, metaLineCount*5+6)
-	if strings.TrimSpace(options.PaperCode) != "" {
-		boxHeight = math.Max(20, metaLineCount*5+11)
-	}
-	pdf.SetFillColor(246, 248, 251)
-	pdf.Rect(18, boxY, 174, boxHeight, "F")
-	pdf.SetXY(22, boxY+3)
-	pdf.SetTextColor(78, 88, 102)
-	pdf.MultiCell(166, 5, meta, "", "C", false)
+	pdf.SetTextColor(0, 0, 0)
+	pdf.SetX(18)
+	pdf.MultiCell(174, 5, meta, "", "C", false)
 	if paperCode := strings.TrimSpace(options.PaperCode); paperCode != "" {
-		pdf.SetTextColor(100, 110, 122)
+		pdf.SetTextColor(0, 0, 0)
 		pdf.SetFont("cn", "", 8.5)
-		pdf.SetX(22)
-		pdf.CellFormat(166, 5, "试卷编号："+paperCode, "", 1, "C", false, 0, "")
+		pdf.SetX(18)
+		pdf.CellFormat(174, 5, "试卷编号："+paperCode, "", 1, "C", false, 0, "")
 	}
 
-	fieldsY := boxY + boxHeight + 9
+	ruleY := pdf.GetY() + 2.5
+	pdf.SetDrawColor(0, 0, 0)
+	pdf.SetLineWidth(0.25)
+	pdf.Line(18, ruleY, 192, ruleY)
+	fieldsY := ruleY + 5
 	fields := paperCandidateFields()
 	gap := 12.0
 	fieldWidth := (174 - gap) / float64(len(fields))
@@ -2880,7 +2876,7 @@ func writePaperCover(
 		x := 18 + float64(index)*(fieldWidth+gap)
 		writePaperCandidateField(pdf, x, fieldsY, fieldWidth, field)
 	}
-	pdf.SetY(fieldsY + 15)
+	pdf.SetY(fieldsY + 14)
 	resetPaperPDFColors(pdf)
 }
 
@@ -2890,38 +2886,38 @@ func paperCandidateFields() []string {
 
 func writePaperCandidateField(pdf *gofpdf.Fpdf, x float64, y float64, width float64, label string) {
 	pdf.SetXY(x, y)
-	pdf.SetTextColor(45, 55, 72)
+	pdf.SetTextColor(0, 0, 0)
 	pdf.SetFont("cn", "B", 10.5)
 	labelText := label + "："
 	labelWidth := pdf.GetStringWidth(labelText) + 1.5
 	pdf.CellFormat(labelWidth, 8, labelText, "", 0, "L", false, 0, "")
-	pdf.SetDrawColor(119, 128, 141)
-	pdf.SetLineWidth(0.35)
+	pdf.SetDrawColor(0, 0, 0)
+	pdf.SetLineWidth(0.25)
 	pdf.Line(x+labelWidth, y+7, x+width, y+7)
 }
 
 func writePaperAnswerTitle(pdf *gofpdf.Fpdf, title string, paperCode string) {
 	pdf.SetY(23)
-	pdf.SetTextColor(26, 35, 48)
+	pdf.SetTextColor(0, 0, 0)
 	pdf.SetFont("cn", "B", 18)
 	pdf.CellFormat(0, 10, "参考答案与解析", "", 1, "C", false, 0, "")
-	pdf.SetTextColor(100, 110, 122)
+	pdf.SetTextColor(0, 0, 0)
 	pdf.SetFont("cn", "", 9)
 	subtitle := title
 	if code := strings.TrimSpace(paperCode); code != "" {
-		subtitle += "    ·    试卷编号：" + code
+		subtitle += "        试卷编号：" + code
 	}
 	pdf.CellFormat(0, 6, fitPaperText(pdf, subtitle, 170), "", 1, "C", false, 0, "")
-	pdf.SetDrawColor(211, 217, 225)
-	pdf.SetLineWidth(0.3)
+	pdf.SetDrawColor(0, 0, 0)
+	pdf.SetLineWidth(0.25)
 	pdf.Line(18, pdf.GetY()+2, 192, pdf.GetY()+2)
 	pdf.Ln(8)
 	resetPaperPDFColors(pdf)
 }
 
 func resetPaperPDFColors(pdf *gofpdf.Fpdf) {
-	pdf.SetTextColor(26, 35, 48)
-	pdf.SetDrawColor(26, 35, 48)
+	pdf.SetTextColor(0, 0, 0)
+	pdf.SetDrawColor(0, 0, 0)
 	pdf.SetFillColor(255, 255, 255)
 }
 
@@ -3006,14 +3002,12 @@ func writePaperSectionHeader(
 	ensurePaperVerticalSpace(pdf, 12.5+leadingContentHeight)
 	x := 18.0
 	y := pdf.GetY()
-	pdf.SetFillColor(240, 244, 248)
-	pdf.Rect(x, y, 174, 9.5, "F")
-	pdf.SetFillColor(71, 85, 105)
-	pdf.Rect(x, y, 1.4, 9.5, "F")
-	pdf.SetXY(x+4, y)
-	pdf.SetTextColor(37, 48, 64)
+	pdf.SetXY(x, y)
+	pdf.SetTextColor(0, 0, 0)
+	pdf.SetDrawColor(0, 0, 0)
+	pdf.SetLineWidth(0.25)
 	pdf.SetFont("cn", "B", 12)
-	pdf.CellFormat(170, 9.5, header, "", 1, "L", false, 0, "")
+	pdf.CellFormat(174, 9.5, header, "B", 1, "L", false, 0, "")
 	pdf.Ln(3)
 	resetPaperPDFColors(pdf)
 }
@@ -3216,7 +3210,7 @@ func writePaperAnswerArea(pdf *gofpdf.Fpdf, height float64) {
 	}
 	ensurePaperVerticalSpace(pdf, height+2)
 	startY := pdf.GetY() + 1
-	pdf.SetDrawColor(210, 216, 224)
+	pdf.SetDrawColor(170, 170, 170)
 	pdf.SetLineWidth(0.18)
 	for y := startY + 7; y <= startY+height; y += 7 {
 		pdf.Line(24, y, 192, y)
@@ -3278,7 +3272,7 @@ func writeAnswerPDF(renderer *paperPDFRenderer, index int, question dto.BankQues
 		}
 	}
 	pdf.Ln(2)
-	pdf.SetDrawColor(229, 232, 236)
+	pdf.SetDrawColor(190, 190, 190)
 	pdf.SetLineWidth(0.18)
 	pdf.Line(18, pdf.GetY(), 192, pdf.GetY())
 	pdf.Ln(3)
