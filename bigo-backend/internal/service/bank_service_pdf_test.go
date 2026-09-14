@@ -8,6 +8,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -57,12 +58,65 @@ func TestBuildPaperHTMLDocumentHydratesMarkdownLatexAndKeepsBlankAnswerSpace(t *
 	}
 }
 
+func TestBuildPaperHTMLPDFRendersNestedDelimitedCases(t *testing.T) {
+	if _, err := resolvePaperChromePath(); err != nil {
+		t.Skip(err)
+	}
+	data, err := buildPaperHTMLPDF(
+		"定期复盘错题复习卷",
+		"",
+		[]dto.BankQuestionVO{{
+			ID:      48,
+			Type:    "open",
+			Title:   `(2) 求方程 $\begin{cases}2yy''=y'^2+y^2, \\ y(0)=1,y'(0)=-1\end{cases}$ 的特解。`,
+			Options: []string{},
+		}},
+		paperBuildOptions{PaperCode: "BGTESTNESTEDMATH"},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := extractPDFText(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(text, "BIGOMATH") || strings.Contains(text, `\begin{cases}`) {
+		t.Fatalf("expected rendered math without placeholders or raw LaTeX, got %q", text)
+	}
+}
+
+func TestPaperExportFilenameIncludesTimestampAndPaperCode(t *testing.T) {
+	generatedAt := time.Date(2026, 9, 14, 20, 47, 1, 0, time.Local)
+	if actual := paperExportFilename("wrong-book-review", "BG5E2EB2B4C611017B", generatedAt); actual != "wrong-book-review-20260914-204701-BG5E2EB2B4C611017B.pdf" {
+		t.Fatalf("unexpected unique paper filename: %q", actual)
+	}
+}
+
 func TestPaperHTMLOptionsUseTwoColumnsOnlyForShortText(t *testing.T) {
 	if !paperHTMLOptionsUseTwoColumns([]string{"$O(n)$", "$O(n^2)$"}) {
 		t.Fatal("expected short Markdown/LaTeX options to use two columns")
 	}
 	if paperHTMLOptionsUseTwoColumns([]string{"![图](https://example.com/a.png)", "普通选项"}) {
 		t.Fatal("expected image options to use one column")
+	}
+}
+
+func TestCleanOptionListRemovesParenthesizedLabels(t *testing.T) {
+	actual := cleanOptionList([]string{"(A) $f(x)$", "（B） 中文选项", "C. 普通选项", "D、另一项"})
+	expected := []string{"$f(x)$", "中文选项", "普通选项", "另一项"}
+	if !reflect.DeepEqual(actual, expected) {
+		t.Fatalf("expected option labels to be normalized, got %#v", actual)
+	}
+}
+
+func TestPaperChromeVersionRecognizesOnlySupportedBrowsers(t *testing.T) {
+	for _, version := range []string{"Google Chrome 140.0.0", "Chromium 140.0.0", "Microsoft Edge 140.0.0"} {
+		if !isSupportedPaperChromeVersion(version) {
+			t.Fatalf("expected supported browser version %q", version)
+		}
+	}
+	if isSupportedPaperChromeVersion("true (GNU coreutils) 9.4") {
+		t.Fatal("a /bin/true shim must not be accepted as Chrome")
 	}
 }
 

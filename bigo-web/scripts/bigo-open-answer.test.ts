@@ -3,6 +3,7 @@ import { getMarkdownEditorValue } from '../src/utils/bigo/markdown-editor'
 import { renderQuestionMarkdown } from '../src/utils/bigo/markdown'
 import { createLatestRequestGuard } from '../src/utils/bigo/latest-request'
 import { normalizeWrongBookItem } from '../src/utils/bigo/wrong-book'
+import { buildPaperDownloadFilename } from '../src/utils/bigo/wrong-book'
 import {
   buildOpenUserAnswer,
   getOpenAnswerSlots,
@@ -28,6 +29,21 @@ assert.equal(latestItemsRequest.isLatest(secondItemsRequest), true)
 const normalizedWrongBookItem = normalizeWrongBookItem({ options: null, imageUrls: null })
 assert.deepEqual(normalizedWrongBookItem.options, [])
 assert.deepEqual(normalizedWrongBookItem.imageUrls, [])
+
+const nestedCasesMarkdown = String.raw`(2) 求方程 $\begin{cases}2yy''=y'^2+y^2, \\ y(0)=1,y'(0)=-1\end{cases}$ 的特解。`
+const nestedCasesHTML = renderQuestionMarkdown(nestedCasesMarkdown)
+const nestedCasesVisibleText = nestedCasesHTML.replace(/<[^>]+>/g, '')
+assert.doesNotMatch(nestedCasesVisibleText, /BIGOMATH/)
+assert.match(nestedCasesHTML, /class="mtable"/)
+
+assert.equal(
+  buildPaperDownloadFilename(
+    '定期复盘-错题复习',
+    'BG5E2EB2B4C611017B',
+    new Date(2026, 8, 14, 20, 47, 1)
+  ),
+  '定期复盘-错题复习-20260914-204701-BG5E2EB2B4C611017B.pdf'
+)
 
 assert.equal(
   renderQuestionMarkdown(

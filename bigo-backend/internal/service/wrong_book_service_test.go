@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"bigo-backend-go/internal/model"
+	"bigo-backend-go/internal/model/dto"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 )
@@ -190,6 +191,17 @@ func TestWrongBookPaperQuestionsRespectAIImageFallbackDecision(t *testing.T) {
 	}
 }
 
+func TestWrongBookPaperQuestionsDeduplicatesEquivalentAIItems(t *testing.T) {
+	items := []model.WrongBookItem{
+		{ID: 58, SourceType: wrongBookSourceAI, QuestionType: "blank", QuestionTitle: `求 $f'(x)$。`, OptionsJSON: `[]`},
+		{ID: 59, SourceType: wrongBookSourceAI, QuestionType: "blank", QuestionTitle: "  求 $f'(x)$。  ", OptionsJSON: `[]`},
+	}
+	questions := wrongBookPaperQuestions(items)
+	if len(questions) != 1 || questions[0].ID != 58 {
+		t.Fatalf("expected equivalent AI items to be exported once, got %#v", questions)
+	}
+}
+
 func TestBuildItemVOKeepsHiddenAIImageCollectionsNonNil(t *testing.T) {
 	useOriginalImage := false
 	item := model.WrongBookItem{
@@ -211,5 +223,45 @@ func TestBuildItemVOKeepsHiddenAIImageCollectionsNonNil(t *testing.T) {
 	}
 	if len(result.ImageURLs) != 0 {
 		t.Fatalf("expected hidden AI images to stay empty, got %#v", result.ImageURLs)
+	}
+}
+
+func TestBuildItemVONormalizesExistingOptionLabels(t *testing.T) {
+	item := model.WrongBookItem{
+		ID:            50,
+		WrongBookID:   2,
+		SourceType:    wrongBookSourceAI,
+		QuestionTitle: "选择正确结论。",
+		QuestionType:  "single",
+		OptionsJSON:   `["(A) 第一项","（B） 第二项","C. 第三项"]`,
+	}
+	result, err := DefaultWrongBookService.buildItemVO(item, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := []string{"第一项", "第二项", "第三项"}
+	if !reflect.DeepEqual(result.Options, expected) {
+		t.Fatalf("expected normalized option labels, got %#v", result.Options)
+	}
+}
+
+func TestDeduplicateWrongBookAIDraftsSkipsExistingAndBatchDuplicates(t *testing.T) {
+	existing := []model.WrongBookItem{{
+		ID:            58,
+		QuestionTitle: `求 $f'(x)$。`,
+		QuestionType:  "blank",
+	}}
+	drafts := []dto.AIQuestionDraftVO{
+		{Title: ` 求 $f'(x)$。 `, Type: "fill"},
+		{Title: "选择正确结论。", Type: "single", Options: []string{"(A) 第一项", "(B) 第二项"}},
+		{Title: "选择正确结论。", Type: "single", Options: []string{"A. 第一项", "B. 第二项"}},
+	}
+
+	accepted, skipped := deduplicateWrongBookAIDrafts(drafts, existing)
+	if skipped != 2 || len(accepted) != 1 {
+		t.Fatalf("expected one accepted and two skipped questions, got accepted=%#v skipped=%d", accepted, skipped)
+	}
+	if !reflect.DeepEqual(accepted[0].Options, []string{"第一项", "第二项"}) {
+		t.Fatalf("expected accepted options to be normalized, got %#v", accepted[0].Options)
 	}
 }

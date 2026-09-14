@@ -151,6 +151,7 @@
 <script setup lang="ts">
   import WrongBookManager from './components/wrong-book-manager.vue'
   import { fetchBankDetail, fetchBankList, fetchExportWrongBookPdf } from '@/api/bigo'
+  import { buildPaperDownloadFilename } from '@/utils/bigo/wrong-book'
   import {
     CircleCheck,
     ChatDotRound,
@@ -271,7 +272,7 @@
       const url = URL.createObjectURL(result.blob)
       const anchor = document.createElement('a')
       anchor.href = url
-      anchor.download = `${bankName}-错题本.pdf`
+      anchor.download = buildPaperDownloadFilename(`${bankName}-错题本`, result.paperCode)
       document.body.appendChild(anchor)
       anchor.click()
       anchor.remove()

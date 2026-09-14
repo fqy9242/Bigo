@@ -43,10 +43,6 @@
     }
 
     let source = value
-    source = source.replace(
-      /\\begin\{(cases|aligned|alignedat|array|matrix|pmatrix|bmatrix|Bmatrix|vmatrix|Vmatrix|gathered)\}[\s\S]+?\\end\{\1\}/g,
-      (original) => store(original, true, original)
-    )
     source = source.replace(/\$\$([\s\S]+?)\$\$/g, (original, formula) =>
       store(formula, true, original)
     )
@@ -62,6 +58,10 @@
     source = source.replace(/(^|[^\\])\$([^$\n]+?)\$/g, (original, prefix, formula) => {
       return prefix + store(formula, false, original.slice(prefix.length))
     })
+    source = source.replace(
+      /\\begin\{(cases|aligned|alignedat|array|matrix|pmatrix|bmatrix|Bmatrix|vmatrix|Vmatrix|gathered)\}[\s\S]+?\\end\{\1\}/g,
+      (original) => store(original, true, original)
+    )
     return { source, rendered }
   }
 

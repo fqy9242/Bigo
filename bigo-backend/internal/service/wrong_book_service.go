@@ -259,15 +259,13 @@ func (s *WrongBookService) ExportPDF(
 		}
 		return nil, "", 0, "", 0, errors.New("当前错题本没有可导出的题目")
 	}
+	questionCount := len(wrongBookPaperQuestions(items))
 	data, paperCode, paperID, err := s.createReviewPaper(userID, *book, items, req.IncludeAnswerSheet)
 	if err != nil {
 		return nil, "", 0, "", 0, err
 	}
-	filename := sanitizeASCIIFilename(book.Name + "-review")
-	if filename == "" {
-		filename = "wrong-book-review"
-	}
-	return data, filename + ".pdf", len(items), paperCode, paperID, nil
+	filename := paperExportFilename(book.Name+"-review", paperCode, time.Now())
+	return data, filename, questionCount, paperCode, paperID, nil
 }
 
 func (s *WrongBookService) ListPapers(userID, bookID int64) ([]dto.PaperExamVO, error) {
@@ -442,10 +440,11 @@ func buildCustomWrongBookPDF(
 
 func wrongBookPaperQuestions(items []model.WrongBookItem) []dto.BankQuestionVO {
 	questions := make([]dto.BankQuestionVO, 0, len(items))
+	seen := make(map[string]struct{}, len(items))
 	for _, item := range items {
 		title := strings.TrimSpace(item.QuestionTitle)
 		imageURLs := parseStringSlice(item.ImageURLsJSON)
-		options := parseStringSlice(item.OptionsJSON)
+		options := cleanOptionList(parseStringSlice(item.OptionsJSON))
 		useOriginalImage := wrongBookItemUsesOriginalImage(item, options, imageURLs)
 		if useOriginalImage {
 			title = ""
@@ -468,7 +467,7 @@ func wrongBookPaperQuestions(items []model.WrongBookItem) []dto.BankQuestionVO {
 		if questionType == "" {
 			questionType = "open"
 		}
-		questions = append(questions, dto.BankQuestionVO{
+		question := dto.BankQuestionVO{
 			ID:       item.ID,
 			Title:    title,
 			Type:     questionType,
@@ -476,9 +475,26 @@ func wrongBookPaperQuestions(items []model.WrongBookItem) []dto.BankQuestionVO {
 			Options:  options,
 			Answer:   item.Answer,
 			Analysis: item.Analysis,
-		})
+		}
+		key := wrongBookPaperQuestionKey(question)
+		if _, exists := seen[key]; exists {
+			continue
+		}
+		seen[key] = struct{}{}
+		questions = append(questions, question)
 	}
 	return questions
+}
+
+func wrongBookPaperQuestionKey(question dto.BankQuestionVO) string {
+	normalize := func(value string) string {
+		return strings.ToLower(strings.Join(strings.Fields(strings.TrimSpace(value)), ""))
+	}
+	parts := []string{normalizeQuestionType(question.Type), normalize(question.Title)}
+	for _, option := range cleanOptionList(question.Options) {
+		parts = append(parts, normalize(option))
+	}
+	return strings.Join(parts, "\x00")
 }
 
 func aiQuestionUsesOriginalImage(question dto.AIQuestionDraftVO, imageCount int) bool {
@@ -766,13 +782,24 @@ func (s *WrongBookService) AIAdd(
 	}
 
 	created := make([]model.WrongBookItem, 0, len(questions))
-	reply := buildWrongBookAIReply(questions, warnings)
+	reply := ""
 	if err := repository.DB.Transaction(func(tx *gorm.DB) error {
+		var existingItems []model.WrongBookItem
+		if err := tx.Where("wrong_book_id = ?", bookID).Find(&existingItems).Error; err != nil {
+			return err
+		}
+		acceptedQuestions, skippedCount := deduplicateWrongBookAIDrafts(questions, existingItems)
+		replyWarnings := append([]string(nil), warnings...)
+		if skippedCount > 0 {
+			replyWarnings = append(replyWarnings, fmt.Sprintf("已跳过 %d 道重复错题", skippedCount))
+		}
+		reply = buildWrongBookAIReply(acceptedQuestions, replyWarnings)
+
 		userMessage := model.WrongBookAIMessage{WrongBookID: bookID, UserID: userID, RoleType: "user", Content: userContent, ImageURLsJSON: imageJSON}
 		if err := tx.Create(&userMessage).Error; err != nil {
 			return err
 		}
-		for _, question := range questions {
+		for _, question := range acceptedQuestions {
 			useOriginalImage := aiQuestionUsesOriginalImage(question, len(imageURLs))
 			item := model.WrongBookItem{
 				WrongBookID:      bookID,
@@ -781,7 +808,7 @@ func (s *WrongBookService) AIAdd(
 				QuestionTitle:    strings.TrimSpace(question.Title),
 				QuestionType:     normalizeQuestionType(question.Type),
 				QuestionChapter:  strings.TrimSpace(question.Chapter),
-				OptionsJSON:      marshalStringSlice(question.Options),
+				OptionsJSON:      marshalStringSlice(cleanOptionList(question.Options)),
 				Answer:           strings.TrimSpace(question.Answer),
 				Analysis:         strings.TrimSpace(question.Analysis),
 				ImageURLsJSON:    imageJSON,
@@ -811,7 +838,11 @@ func (s *WrongBookService) AIAdd(
 }
 
 func buildWrongBookAIReply(questions []dto.AIQuestionDraftVO, warnings []string) string {
-	lines := []string{fmt.Sprintf("已识别并收录 **%d 道错题**。", len(questions))}
+	intro := fmt.Sprintf("已识别并收录 **%d 道错题**。", len(questions))
+	if len(questions) == 0 {
+		intro = "本次没有新增错题。"
+	}
+	lines := []string{intro}
 	for index, question := range questions {
 		lines = append(lines, fmt.Sprintf("%d. %s", index+1, truncateWrongBookRunes(strings.TrimSpace(question.Title), 80)))
 	}
@@ -819,6 +850,33 @@ func buildWrongBookAIReply(questions []dto.AIQuestionDraftVO, warnings []string)
 		lines = append(lines, "", "提示："+strings.Join(warnings, "；"))
 	}
 	return strings.Join(lines, "\n")
+}
+
+func deduplicateWrongBookAIDrafts(
+	questions []dto.AIQuestionDraftVO,
+	existingItems []model.WrongBookItem,
+) ([]dto.AIQuestionDraftVO, int) {
+	seen := make(map[string]struct{}, len(existingItems)+len(questions))
+	for _, question := range wrongBookPaperQuestions(existingItems) {
+		seen[wrongBookPaperQuestionKey(question)] = struct{}{}
+	}
+	accepted := make([]dto.AIQuestionDraftVO, 0, len(questions))
+	for _, question := range questions {
+		question.Title = strings.TrimSpace(question.Title)
+		question.Type = normalizeQuestionType(question.Type)
+		question.Options = cleanOptionList(question.Options)
+		key := wrongBookPaperQuestionKey(dto.BankQuestionVO{
+			Title:   question.Title,
+			Type:    question.Type,
+			Options: question.Options,
+		})
+		if _, exists := seen[key]; exists {
+			continue
+		}
+		seen[key] = struct{}{}
+		accepted = append(accepted, question)
+	}
+	return accepted, len(questions) - len(accepted)
 }
 
 func marshalStringSlice(values []string) string {
@@ -1054,7 +1112,7 @@ func (s *WrongBookService) buildItemVO(item model.WrongBookItem, now time.Time) 
 			bankName = bank.Name
 		}
 	}
-	options := parseStringSlice(item.OptionsJSON)
+	options := cleanOptionList(parseStringSlice(item.OptionsJSON))
 	imageURLs := parseStringSlice(item.ImageURLsJSON)
 	if item.SourceType == wrongBookSourceAI && !wrongBookItemUsesOriginalImage(item, options, imageURLs) {
 		imageURLs = []string{}

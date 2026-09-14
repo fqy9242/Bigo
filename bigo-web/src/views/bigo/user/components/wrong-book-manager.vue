@@ -289,7 +289,7 @@
   import { Notebook, Plus } from '@element-plus/icons-vue'
   import { createLatestRequestGuard } from '@/utils/bigo/latest-request'
   import { renderQuestionMarkdown } from '@/utils/bigo/markdown'
-  import { normalizeWrongBookItem } from '@/utils/bigo/wrong-book'
+  import { buildPaperDownloadFilename, normalizeWrongBookItem } from '@/utils/bigo/wrong-book'
   import WrongBookAiRecorder from './wrong-book-ai-recorder.vue'
   import WrongBookPaperGrader from './wrong-book-paper-grader.vue'
   import '@/assets/styles/core/md.scss'
@@ -501,7 +501,10 @@
       const objectURL = URL.createObjectURL(result.blob)
       const anchor = document.createElement('a')
       anchor.href = objectURL
-      anchor.download = `${selectedBook.value?.name || '错题本'}-复习.pdf`
+      anchor.download = buildPaperDownloadFilename(
+        `${selectedBook.value?.name || '错题本'}-错题复习`,
+        result.paperCode
+      )
       document.body.appendChild(anchor)
       anchor.click()
       anchor.remove()

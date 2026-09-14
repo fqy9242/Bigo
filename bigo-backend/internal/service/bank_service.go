@@ -1172,11 +1172,7 @@ func (s *BankService) ExportPaperPDF(userID int64, bankID int64, req dto.ExportP
 		return nil, "", "", err
 	}
 
-	filename := sanitizeASCIIFilename(bank.Name)
-	if filename == "" {
-		filename = "paper"
-	}
-	return data, filename + ".pdf", paperCode, nil
+	return data, paperExportFilename(bank.Name, paperCode, time.Now()), paperCode, nil
 }
 
 func (s *BankService) ExportWrongBookPDF(
@@ -1216,11 +1212,7 @@ func (s *BankService) ExportWrongBookPDF(
 		return nil, "", "", 0, err
 	}
 
-	filename := sanitizeASCIIFilename(bank.Name + "-wrong-book")
-	if filename == "" {
-		filename = "wrong-book"
-	}
-	return data, filename + ".pdf", paperCode, len(questionIDs), nil
+	return data, paperExportFilename(bank.Name+"-wrong-book", paperCode, time.Now()), paperCode, len(questionIDs), nil
 }
 
 func (s *BankService) ParseQuestionsWithAI(

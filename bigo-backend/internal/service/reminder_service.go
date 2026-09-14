@@ -243,8 +243,9 @@ func (s *ReminderService) SendTest(userID, bookID int64) error {
 }
 
 func (s *ReminderService) sendGroup(group dueReminderGroup) error {
+	questionCount := len(wrongBookPaperQuestions(group.Items))
 	lines := []string{
-		fmt.Sprintf("你的错题本“%s”有 %d 道题已到复习时间。", group.Book.Name, len(group.ItemIDs)),
+		fmt.Sprintf("你的错题本“%s”有 %d 道题已到复习时间。", group.Book.Name, questionCount),
 		"",
 	}
 	for index, title := range group.Questions {
@@ -272,15 +273,12 @@ func (s *ReminderService) sendGroup(group dueReminderGroup) error {
 		"打印附件并完成作答后，登录 Bigo 进入对应错题本，点击“上传答卷 AI 阅卷”即可提交。",
 		"答对后进入下一复习阶段；答错后会重置为第一阶段，并从第 1 天重新开始。低置信度结果请人工核对。",
 	)
-	filename := sanitizeASCIIFilename(group.Book.Name + "-due-review")
-	if filename == "" {
-		filename = "wrong-book-due-review"
-	}
+	filename := paperExportFilename(group.Book.Name+"-due-review", paperCode, time.Now())
 	return s.sendMailWithAttachment(
 		group.Book.ReminderEmail,
-		fmt.Sprintf("[Bigo] %s 有 %d 道错题待复习", group.Book.Name, len(group.ItemIDs)),
+		fmt.Sprintf("[Bigo] %s 有 %d 道错题待复习", group.Book.Name, questionCount),
 		strings.Join(lines, "\n"),
-		&mailAttachment{Filename: filename + ".pdf", ContentType: "application/pdf", Data: pdfData},
+		&mailAttachment{Filename: filename, ContentType: "application/pdf", Data: pdfData},
 	)
 }
 

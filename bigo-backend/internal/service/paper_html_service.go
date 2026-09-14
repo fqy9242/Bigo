@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -22,18 +23,46 @@ import (
 //go:embed pdf_assets/* pdf_assets/fonts/*
 var paperPDFAssets embed.FS
 
-const paperHTMLRenderTimeout = 45 * time.Second
+const (
+	paperHTMLRenderTimeout    = 45 * time.Second
+	paperChromeVersionTimeout = 3 * time.Second
+)
 
 func buildPaperPDF(bankName string, chapterName string, questions []dto.BankQuestionVO, options paperBuildOptions) ([]byte, error) {
 	data, htmlErr := buildPaperHTMLPDF(bankName, chapterName, questions, options)
 	if htmlErr == nil {
 		return data, nil
 	}
+	if paperQuestionsRequireHTMLRenderer(questions) {
+		return nil, fmt.Errorf("HTML 试卷渲染失败，含 Markdown/LaTeX 的试卷不能降级输出: %w", htmlErr)
+	}
 	data, fallbackErr := buildPaperGofpdf(bankName, chapterName, questions, options)
 	if fallbackErr != nil {
 		return nil, fmt.Errorf("HTML 试卷渲染失败: %v；备用渲染失败: %w", htmlErr, fallbackErr)
 	}
 	return data, nil
+}
+
+func paperQuestionsRequireHTMLRenderer(questions []dto.BankQuestionVO) bool {
+	for _, question := range questions {
+		values := []string{question.Title, question.Answer, question.Analysis}
+		for _, option := range question.Options {
+			values = append(values, option)
+		}
+		for _, subQuestion := range question.SubQuestions {
+			values = append(values, subQuestion.Title, subQuestion.Answer, subQuestion.Analysis)
+		}
+		for _, value := range values {
+			if strings.ContainsAny(value, "$`|") ||
+				strings.Contains(value, `\begin{`) ||
+				strings.Contains(value, `\frac`) ||
+				strings.Contains(value, "**") ||
+				strings.Contains(value, "![") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func buildPaperHTMLPDF(bankName string, chapterName string, questions []dto.BankQuestionVO, options paperBuildOptions) ([]byte, error) {
@@ -143,11 +172,34 @@ func resolvePaperChromePath() (string, error) {
 		`C:\Program Files\Microsoft\Edge\Application\msedge.exe`,
 	)
 	for _, candidate := range candidates {
-		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() && paperChromeExecutableSupported(candidate) {
 			return candidate, nil
 		}
 	}
-	return "", errors.New("未找到 Chrome/Chromium，无法启用 Markdown 与 LaTeX PDF 渲染")
+	return "", errors.New("未找到可用的 Chrome/Chromium，无法启用 Markdown 与 LaTeX PDF 渲染")
+}
+
+func paperChromeExecutableSupported(candidate string) bool {
+	resolved, err := filepath.EvalSymlinks(candidate)
+	if err != nil {
+		return false
+	}
+	name := strings.ToLower(filepath.Base(resolved))
+	if !strings.Contains(name, "chrome") && !strings.Contains(name, "chromium") && !strings.Contains(name, "msedge") {
+		return false
+	}
+	if runtime.GOOS == "windows" {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), paperChromeVersionTimeout)
+	defer cancel()
+	output, err := exec.CommandContext(ctx, resolved, "--version").CombinedOutput()
+	return err == nil && isSupportedPaperChromeVersion(string(output))
+}
+
+func isSupportedPaperChromeVersion(version string) bool {
+	value := strings.ToLower(strings.TrimSpace(version))
+	return strings.Contains(value, "chrome") || strings.Contains(value, "chromium") || strings.Contains(value, "edge")
 }
 
 func writePaperPDFAssets(targetDir string) error {

@@ -124,6 +124,18 @@ func generatePaperCode() (string, error) {
 	return "BG" + strings.ToUpper(hex.EncodeToString(buffer)), nil
 }
 
+func paperExportFilename(baseName, paperCode string, generatedAt time.Time) string {
+	base := sanitizeASCIIFilename(strings.TrimSuffix(strings.TrimSpace(baseName), ".pdf"))
+	if base == "" {
+		base = "paper"
+	}
+	parts := []string{base, generatedAt.Format("20060102-150405")}
+	if code := sanitizeASCIIFilename(paperCode); code != "" {
+		parts = append(parts, code)
+	}
+	return strings.Join(parts, "-") + ".pdf"
+}
+
 func persistPaperExam(
 	userID int64,
 	bankID int64,

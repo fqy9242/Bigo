@@ -1870,16 +1870,13 @@ func normalizeQuestionType(value string) string {
 	}
 }
 
+var optionLabelPattern = regexp.MustCompile(`(?i)^(?:[（(]\s*[A-H]\s*[)）]|[A-H]\s*[.．、:：)）])\s*`)
+
 func cleanOptionList(options []string) []string {
 	results := make([]string, 0, len(options))
 	for _, option := range options {
 		value := strings.TrimSpace(option)
-		if len(value) >= 2 {
-			prefix := strings.ToUpper(value[:1])
-			if prefix >= "A" && prefix <= "H" {
-				value = strings.TrimLeft(strings.TrimSpace(value[1:]), ".、:： \t")
-			}
-		}
+		value = optionLabelPattern.ReplaceAllString(value, "")
 		if value != "" {
 			results = append(results, value)
 		}
