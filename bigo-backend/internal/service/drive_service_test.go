@@ -18,9 +18,9 @@ func TestNormalizeLearningDriveFilenameRejectsEmptyName(t *testing.T) {
 	}
 }
 
-func TestLearningDriveFileLimitIsThreeHundredMegabytes(t *testing.T) {
-	const expected int64 = 300 * 1024 * 1024
-	if MaxLearningDriveFileBytes != expected {
-		t.Fatalf("expected file limit %d, got %d", expected, MaxLearningDriveFileBytes)
+func TestLearningDriveFileLimitIsFiveHundredMegabytes(t *testing.T) {
+	const expected int64 = 500 * 1024 * 1024
+	if DefaultMaxLearningDriveFileBytes != expected {
+		t.Fatalf("expected file limit %d, got %d", expected, DefaultMaxLearningDriveFileBytes)
 	}
 }

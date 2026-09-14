@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"reflect"
 	"testing"
 	"time"
@@ -55,5 +56,52 @@ func TestApplyWrongBookReviewResultResetsAfterWrongAnswer(t *testing.T) {
 	}
 	if expected := now.AddDate(0, 0, 1); !item.NextReviewAt.Equal(expected) {
 		t.Fatalf("expected next-day review %v, got %v", expected, item.NextReviewAt)
+	}
+}
+
+func TestApplyWrongBookMoveUsesTargetSchedule(t *testing.T) {
+	now := time.Date(2026, 9, 14, 8, 0, 0, 0, time.Local)
+	target := model.WrongBook{
+		ID:               9,
+		ReminderEnabled:  true,
+		ReminderDaysJSON: `[2,7]`,
+	}
+	item := model.WrongBookItem{WrongBookID: 3, ReviewStage: 2, Mastered: true}
+
+	applyWrongBookMove(&item, target, now)
+
+	if item.WrongBookID != target.ID || item.ReviewStage != 0 || item.Mastered {
+		t.Fatalf("unexpected moved item state: %+v", item)
+	}
+	want := now.AddDate(0, 0, 2)
+	if item.NextReviewAt == nil || !item.NextReviewAt.Equal(want) {
+		t.Fatalf("expected first target review at %v, got %v", want, item.NextReviewAt)
+	}
+}
+
+func TestApplyWrongBookMoveClearsScheduleWhenTargetReminderDisabled(t *testing.T) {
+	now := time.Date(2026, 9, 14, 8, 0, 0, 0, time.Local)
+	next := now.AddDate(0, 0, 30)
+	item := model.WrongBookItem{WrongBookID: 3, ReviewStage: 2, NextReviewAt: &next, Mastered: true}
+
+	applyWrongBookMove(&item, model.WrongBook{ID: 10}, now)
+
+	if item.NextReviewAt != nil || item.ReviewStage != 0 || item.Mastered {
+		t.Fatalf("expected disabled target schedule to be cleared, got %+v", item)
+	}
+}
+
+func TestBuildCustomWrongBookPDF(t *testing.T) {
+	data, err := buildCustomWrongBookPDF(model.WrongBook{Name: "定期复盘"}, []model.WrongBookItem{{
+		ID:            1,
+		QuestionTitle: "计算 $1+1$ 的结果。",
+		QuestionType:  "open",
+		Answer:        "2",
+	}}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasPrefix(data, []byte("%PDF")) {
+		t.Fatal("expected generated PDF data")
 	}
 }

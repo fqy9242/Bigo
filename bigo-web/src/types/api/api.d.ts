@@ -253,7 +253,44 @@ declare namespace Api {
       files: LearningDriveFile[]
       usedBytes: number
       quotaBytes: number
+      maxFileBytes: number
       unlimited: boolean
+    }
+
+    interface DriveSetting {
+      maxFileSizeMb: number
+      userQuotaMb: number
+      source: 'default' | 'database'
+    }
+
+    interface SaveDriveSettingPayload {
+      maxFileSizeMb: number
+      userQuotaMb: number
+    }
+
+    interface AIProviderSetting {
+      model: string
+      baseUrl: string
+      apiKeyConfigured: boolean
+      maskedApiKey: string
+    }
+
+    interface AISetting {
+      chat: AIProviderSetting
+      multimodal: AIProviderSetting
+      source: 'environment' | 'database'
+    }
+
+    interface SaveAIProviderSettingPayload {
+      model: string
+      baseUrl: string
+      apiKey: string
+      clearApiKey: boolean
+    }
+
+    interface SaveAISettingPayload {
+      chat: SaveAIProviderSettingPayload
+      multimodal: SaveAIProviderSettingPayload
     }
 
     interface EmailSetting {

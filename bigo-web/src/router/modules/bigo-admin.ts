@@ -57,10 +57,21 @@ export const bigoAdminRoutes: AppRouteRecord = {
     {
       path: 'drive',
       name: 'AdminDrive',
-      component: '/bigo/user/drive',
+      component: '/bigo/admin/drive-settings',
       meta: {
-        title: '学习云盘',
+        title: '云盘设置',
         icon: 'ri:cloud-line',
+        keepAlive: true,
+        roles: ['R_ADMIN', 'R_SUPER']
+      }
+    },
+    {
+      path: 'ai-settings',
+      name: 'AdminAISettings',
+      component: '/bigo/admin/ai-settings',
+      meta: {
+        title: 'AI 设置',
+        icon: 'ri:brain-line',
         keepAlive: true,
         roles: ['R_ADMIN', 'R_SUPER']
       }

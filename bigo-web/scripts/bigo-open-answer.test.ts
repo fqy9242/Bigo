@@ -18,9 +18,21 @@ assert.equal(
 )
 
 assert.equal(
-  renderQuestionMarkdown('![哈夫曼树](https://example.com/huffman.png)\n\n| 顶点 | 次数 |\n| --- | ---: |\n| 0 | 3 |'),
+  renderQuestionMarkdown(
+    '![哈夫曼树](https://example.com/huffman.png)\n\n| 顶点 | 次数 |\n| --- | ---: |\n| 0 | 3 |'
+  ),
   '<p><img src="https://example.com/huffman.png" alt="哈夫曼树" loading="lazy"></p>\n<table><thead><tr><th>顶点</th><th>次数</th></tr></thead><tbody><tr><td>0</td><td>3</td></tr></tbody></table>'
 )
+
+const renderedEscapedMath = renderQuestionMarkdown(
+  String.raw`求方程 \$(x+1)y'' + y' = \ln(x+1)\$ 的通解`
+)
+assert.match(renderedEscapedMath, /class="katex"/)
+
+const renderedCases = renderQuestionMarkdown(
+  String.raw`\[\begin{cases}2yy''=y'^2+y^2\\y(0)=1\end{cases}\]`
+)
+assert.match(renderedCases, /class="katex-display"/)
 
 assert.equal(isOpenQuestionType('问答题'), true)
 assert.equal(isChoiceQuestionType('问答题'), false)

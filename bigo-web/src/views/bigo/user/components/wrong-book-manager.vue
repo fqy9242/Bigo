@@ -48,6 +48,7 @@
             </div>
           </div>
           <div class="action-row">
+            <ElButton @click="openExportDialog">导出 PDF</ElButton>
             <ElButton @click="openEditDialog(selectedBook)">设置</ElButton>
             <ElButton
               v-if="!selectedBook.isDefault"
@@ -69,7 +70,12 @@
           <div
             ><span>已掌握</span><strong>{{ selectedBook.masteredCount }}</strong></div
           >
-          <label><ElSwitch v-model="includeMastered" /><span>显示已掌握</span></label>
+          <label><ElSwitch v-model="dueOnly" /><span>仅今日到期</span></label>
+          <label
+            ><ElSwitch v-model="includeMastered" :disabled="dueOnly" /><span
+              >显示已掌握</span
+            ></label
+          >
         </div>
 
         <div v-loading="itemsLoading" class="item-list">
@@ -87,7 +93,12 @@
                 <ElTag v-if="item.reminderDue" size="small" type="danger">该复习了</ElTag>
                 <ElTag v-else-if="item.mastered" size="small" type="success">已掌握</ElTag>
               </div>
-              <ElButton link type="danger" @click="removeItem(item)">移除</ElButton>
+              <div class="item-top-actions">
+                <ElButton link :disabled="books.length < 2" @click="openMoveDialog(item)">
+                  移动
+                </ElButton>
+                <ElButton link type="danger" @click="removeItem(item)">移除</ElButton>
+              </div>
             </div>
             <div class="item-title markdown-body" v-html="renderQuestionMarkdown(item.title)" />
             <div v-if="item.imageUrls.length" class="item-images">
@@ -148,6 +159,63 @@
       />
     </ElDrawer>
 
+    <ElDialog v-model="moveDialogVisible" title="移动到其他错题本" width="460px">
+      <ElForm label-position="top">
+        <ElFormItem label="目标错题本" required>
+          <ElSelect v-model="moveTargetBookId" placeholder="请选择目标错题本" style="width: 100%">
+            <ElOption
+              v-for="book in moveTargetBooks"
+              :key="book.id"
+              :label="book.name"
+              :value="book.id"
+            >
+              <div class="move-book-option">
+                <span>{{ book.name }}</span>
+                <small>{{ book.reminderEnabled ? '已开启定期复习' : '未开启提醒' }}</small>
+              </div>
+            </ElOption>
+          </ElSelect>
+        </ElFormItem>
+        <ElAlert
+          v-if="moveTargetBook"
+          :title="moveScheduleDescription"
+          type="info"
+          :closable="false"
+          show-icon
+        />
+      </ElForm>
+      <template #footer>
+        <ElButton @click="moveDialogVisible = false">取消</ElButton>
+        <ElButton type="primary" :loading="movingItem" @click="moveItem">确认移动</ElButton>
+      </template>
+    </ElDialog>
+
+    <ElDialog v-model="exportDialogVisible" title="导出错题练习 PDF" width="460px">
+      <ElForm label-position="top">
+        <ElFormItem label="导出范围">
+          <ElRadioGroup v-model="exportDueOnly">
+            <ElRadioButton :value="false">全部待巩固</ElRadioButton>
+            <ElRadioButton :value="true" :disabled="!selectedBook?.dueCount">
+              今日到期
+            </ElRadioButton>
+          </ElRadioGroup>
+        </ElFormItem>
+        <div class="setting-row">
+          <div>
+            <strong>附答案与解析</strong>
+            <small>关闭后可直接打印成空白练习卷</small>
+          </div>
+          <ElSwitch v-model="exportIncludeAnswers" />
+        </div>
+      </ElForm>
+      <template #footer>
+        <ElButton @click="exportDialogVisible = false">取消</ElButton>
+        <ElButton type="primary" :loading="exporting" @click="exportWrongBookPDF">
+          导出 PDF
+        </ElButton>
+      </template>
+    </ElDialog>
+
     <ElDialog
       v-model="dialogVisible"
       :title="editingBook ? '错题本设置' : '新建错题本'"
@@ -200,6 +268,8 @@
     fetchCreateWrongBook,
     fetchDeleteWrongBook,
     fetchDeleteWrongBookItem,
+    fetchExportCustomWrongBookPdf,
+    fetchMoveWrongBookItem,
     fetchReviewWrongBookItem,
     fetchTestWrongBookReminder,
     fetchUpdateWrongBook,
@@ -218,10 +288,19 @@
   const booksLoading = ref(false)
   const itemsLoading = ref(false)
   const includeMastered = ref(false)
+  const dueOnly = ref(false)
   const aiRecorderVisible = ref(false)
+  const moveDialogVisible = ref(false)
+  const exportDialogVisible = ref(false)
   const dialogVisible = ref(false)
   const savingBook = ref(false)
   const testingEmail = ref(false)
+  const movingItem = ref(false)
+  const exporting = ref(false)
+  const exportDueOnly = ref(false)
+  const exportIncludeAnswers = ref(false)
+  const itemToMove = ref<Api.Bigo.WrongBookItem>()
+  const moveTargetBookId = ref<number>()
   const editingBook = ref<Api.Bigo.WrongBook>()
   const reminderDaysText = ref('1, 7, 14, 30')
   const bookForm = reactive<Api.Bigo.SaveWrongBookRequest>({
@@ -233,6 +312,19 @@
     reminderEmail: ''
   })
   const selectedBook = computed(() => books.value.find((book) => book.id === selectedBookId.value))
+  const moveTargetBooks = computed(() =>
+    books.value.filter((book) => book.id !== selectedBookId.value)
+  )
+  const moveTargetBook = computed(() =>
+    moveTargetBooks.value.find((book) => book.id === moveTargetBookId.value)
+  )
+  const moveScheduleDescription = computed(() => {
+    const target = moveTargetBook.value
+    if (!target) return ''
+    return target.reminderEnabled
+      ? `移动后将按第 ${target.reminderDays.join('、')} 天的规则，从第一阶段重新复习。`
+      : '目标错题本未开启定期复习，移动后不会生成到期提醒。'
+  })
 
   async function loadBooks(preserveSelection = true): Promise<void> {
     booksLoading.value = true
@@ -251,7 +343,11 @@
     if (!selectedBookId.value) return void (items.value = [])
     itemsLoading.value = true
     try {
-      items.value = await fetchWrongBookItems(selectedBookId.value, includeMastered.value)
+      items.value = await fetchWrongBookItems(
+        selectedBookId.value,
+        includeMastered.value,
+        dueOnly.value
+      )
     } finally {
       itemsLoading.value = false
     }
@@ -276,6 +372,10 @@
   }
   function openAIRecorder(): void {
     aiRecorderVisible.value = true
+  }
+  function openExportDialog(): void {
+    exportDueOnly.value = dueOnly.value && Boolean(selectedBook.value?.dueCount)
+    exportDialogVisible.value = true
   }
   function openEditDialog(book: Api.Bigo.WrongBook): void {
     editingBook.value = book
@@ -337,6 +437,59 @@
     await fetchDeleteWrongBookItem(selectedBookId.value, item.id)
     await Promise.all([loadItems(), loadBooks()])
   }
+  function openMoveDialog(item: Api.Bigo.WrongBookItem): void {
+    if (!moveTargetBooks.value.length) {
+      ElMessage.warning('请先创建另一个错题本')
+      return
+    }
+    itemToMove.value = item
+    moveTargetBookId.value = moveTargetBooks.value[0]?.id
+    moveDialogVisible.value = true
+  }
+  async function moveItem(): Promise<void> {
+    const sourceBookId = selectedBookId.value
+    const item = itemToMove.value
+    const targetBookId = moveTargetBookId.value
+    if (!sourceBookId || !item || !targetBookId) {
+      ElMessage.warning('请选择目标错题本')
+      return
+    }
+    const targetName = moveTargetBook.value?.name || '目标错题本'
+    movingItem.value = true
+    try {
+      await fetchMoveWrongBookItem(sourceBookId, item.id, targetBookId)
+      moveDialogVisible.value = false
+      await Promise.all([loadItems(), loadBooks()])
+      ElMessage.success(`已移动到“${targetName}”`)
+    } finally {
+      movingItem.value = false
+    }
+  }
+  async function exportWrongBookPDF(): Promise<void> {
+    const bookId = selectedBookId.value
+    if (!bookId) return
+    exporting.value = true
+    try {
+      const result = await fetchExportCustomWrongBookPdf(bookId, {
+        dueOnly: exportDueOnly.value,
+        includeAnswerSheet: exportIncludeAnswers.value
+      })
+      const objectURL = URL.createObjectURL(result.blob)
+      const anchor = document.createElement('a')
+      anchor.href = objectURL
+      anchor.download = `${selectedBook.value?.name || '错题本'}-复习.pdf`
+      document.body.appendChild(anchor)
+      anchor.click()
+      anchor.remove()
+      URL.revokeObjectURL(objectURL)
+      exportDialogVisible.value = false
+      ElMessage.success(`已导出 ${result.questionCount} 道错题`)
+    } catch (error) {
+      ElMessage.error(error instanceof Error ? error.message : '导出错题本失败')
+    } finally {
+      exporting.value = false
+    }
+  }
   async function recordReview(item: Api.Bigo.WrongBookItem, correct: boolean): Promise<void> {
     if (!selectedBookId.value) return
     const updated = await fetchReviewWrongBookItem(selectedBookId.value, item.id, correct)
@@ -384,7 +537,7 @@
     await loadBooks()
     if (selectedBookId.value === bookId) await loadItems()
   }
-  watch([selectedBookId, includeMastered], () => void loadItems())
+  watch([selectedBookId, includeMastered, dueOnly], () => void loadItems())
   onMounted(() => void loadBooks())
   defineExpose({ openAIRecorder })
 </script>
@@ -499,10 +652,20 @@
   }
   .title-row,
   .tag-row,
-  .action-row {
+  .action-row,
+  .item-top-actions {
     display: flex;
     gap: 8px;
     align-items: center;
+  }
+  .move-book-option {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    small {
+      margin-left: 16px;
+      color: #94a3b8;
+    }
   }
   .schedule-line {
     margin-top: 8px;
@@ -511,7 +674,7 @@
   }
   .stats-row {
     display: grid;
-    grid-template-columns: repeat(3, minmax(90px, 1fr)) auto;
+    grid-template-columns: repeat(3, minmax(90px, 1fr)) repeat(2, auto);
     gap: 10px;
     padding: 12px;
     margin-bottom: 16px;

@@ -208,6 +208,73 @@ func (s *WrongBookService) ListItems(userID, bookID int64, dueOnly, includeMaste
 	return result, nil
 }
 
+func (s *WrongBookService) ExportPDF(
+	userID, bookID int64,
+	req dto.ExportCustomWrongBookPDFRequest,
+) ([]byte, string, int, error) {
+	book, err := s.ensureBookOwner(userID, bookID)
+	if err != nil {
+		return nil, "", 0, err
+	}
+	if book.IsDefault {
+		if err := s.syncLegacyItems(userID, book); err != nil {
+			return nil, "", 0, err
+		}
+	}
+	now := time.Now()
+	query := repository.DB.Where("wrong_book_id = ? AND user_id = ? AND mastered = ?", bookID, userID, false)
+	if req.DueOnly {
+		query = query.Where("next_review_at IS NOT NULL AND next_review_at <= ?", now)
+	}
+	var items []model.WrongBookItem
+	if err := query.Order("next_review_at asc, updated_at desc").Find(&items).Error; err != nil {
+		return nil, "", 0, err
+	}
+	if len(items) == 0 {
+		if req.DueOnly {
+			return nil, "", 0, errors.New("今天没有到期错题")
+		}
+		return nil, "", 0, errors.New("当前错题本没有可导出的题目")
+	}
+	data, err := buildCustomWrongBookPDF(*book, items, req.IncludeAnswerSheet)
+	if err != nil {
+		return nil, "", 0, err
+	}
+	filename := sanitizeASCIIFilename(book.Name + "-review")
+	if filename == "" {
+		filename = "wrong-book-review"
+	}
+	return data, filename + ".pdf", len(items), nil
+}
+
+func buildCustomWrongBookPDF(book model.WrongBook, items []model.WrongBookItem, includeAnswerSheet bool) ([]byte, error) {
+	questions := make([]dto.BankQuestionVO, 0, len(items))
+	for _, item := range items {
+		title := strings.TrimSpace(item.QuestionTitle)
+		for _, imageURL := range parseStringSlice(item.ImageURLsJSON) {
+			if imageURL != "" && !strings.Contains(title, imageURL) {
+				title += "\n\n![](" + imageURL + ")"
+			}
+		}
+		questionType := strings.TrimSpace(item.QuestionType)
+		if questionType == "" {
+			questionType = "open"
+		}
+		questions = append(questions, dto.BankQuestionVO{
+			ID:       item.ID,
+			Title:    title,
+			Type:     questionType,
+			Chapter:  item.QuestionChapter,
+			Options:  parseStringSlice(item.OptionsJSON),
+			Answer:   item.Answer,
+			Analysis: item.Analysis,
+		})
+	}
+	return buildPaperPDF(book.Name+" · 错题复习", "", paperQuestionsInRenderOrder(questions), paperBuildOptions{
+		IncludeAnswerSheet: includeAnswerSheet,
+	})
+}
+
 func (s *WrongBookService) DeleteItem(userID, bookID, itemID int64) error {
 	if _, err := s.ensureBookOwner(userID, bookID); err != nil {
 		return err
@@ -221,6 +288,48 @@ func (s *WrongBookService) DeleteItem(userID, bookID, itemID int64) error {
 		return errors.New("错题不存在")
 	}
 	return nil
+}
+
+func (s *WrongBookService) MoveItem(userID, sourceBookID, itemID, targetBookID int64) (*dto.WrongBookItemVO, error) {
+	if sourceBookID == targetBookID {
+		return nil, errors.New("题目已在当前错题本中")
+	}
+	if _, err := s.ensureBookOwner(userID, sourceBookID); err != nil {
+		return nil, err
+	}
+	targetBook, err := s.ensureBookOwner(userID, targetBookID)
+	if err != nil {
+		return nil, err
+	}
+
+	var moved model.WrongBookItem
+	err = repository.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("id = ? AND wrong_book_id = ? AND user_id = ?", itemID, sourceBookID, userID).
+			First(&moved).Error; err != nil {
+			return errors.New("错题不存在")
+		}
+		if moved.QuestionID != nil {
+			var existing model.WrongBookItem
+			err := tx.Unscoped().Where("wrong_book_id = ? AND question_id = ?", targetBookID, *moved.QuestionID).
+				First(&existing).Error
+			if err == nil {
+				if !existing.DeletedAt.Valid {
+					return errors.New("目标错题本已包含这道题")
+				}
+				if err := tx.Unscoped().Delete(&existing).Error; err != nil {
+					return err
+				}
+			} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+				return err
+			}
+		}
+		applyWrongBookMove(&moved, *targetBook, time.Now())
+		return tx.Save(&moved).Error
+	})
+	if err != nil {
+		return nil, err
+	}
+	return s.buildItemVO(moved, time.Now())
 }
 
 func (s *WrongBookService) ReviewItem(userID, bookID, itemID int64, correct bool) (*dto.WrongBookItemVO, error) {
@@ -471,6 +580,16 @@ func (s *WrongBookService) ensureBookOwner(userID, bookID int64) (*model.WrongBo
 func (s *WrongBookService) syncLegacyItems(userID int64, book *model.WrongBook) error {
 	type legacyKey struct{ BankID, QuestionID int64 }
 	sources := make(map[legacyKey]string)
+	var relocatedQuestionIDs []int64
+	if err := repository.DB.Model(&model.WrongBookItem{}).
+		Where("user_id = ? AND wrong_book_id <> ? AND question_id IS NOT NULL", userID, book.ID).
+		Pluck("question_id", &relocatedQuestionIDs).Error; err != nil {
+		return err
+	}
+	relocated := make(map[int64]struct{}, len(relocatedQuestionIDs))
+	for _, questionID := range relocatedQuestionIDs {
+		relocated[questionID] = struct{}{}
+	}
 	var progresses []model.UserQuestionProgress
 	if err := repository.DB.Where("user_id = ? AND completed = ? AND correct_flag = ?", userID, true, false).Find(&progresses).Error; err != nil {
 		return err
@@ -486,6 +605,9 @@ func (s *WrongBookService) syncLegacyItems(userID int64, book *model.WrongBook) 
 		sources[legacyKey{bookmark.BankID, bookmark.QuestionID}] = wrongBookSourceManual
 	}
 	for key, source := range sources {
+		if _, movedToCustomBook := relocated[key.QuestionID]; movedToCustomBook {
+			continue
+		}
 		question, err := DefaultBankService.getBankQuestion(key.BankID, key.QuestionID)
 		if err != nil {
 			continue
@@ -567,6 +689,14 @@ func applyWrongBookReviewResult(item *model.WrongBookItem, book model.WrongBook,
 	next := now.AddDate(0, 0, days[item.ReviewStage])
 	item.NextReviewAt = &next
 	item.Mastered = false
+}
+
+func applyWrongBookMove(item *model.WrongBookItem, targetBook model.WrongBook, now time.Time) {
+	item.WrongBookID = targetBook.ID
+	item.ReviewStage = 0
+	item.Mastered = false
+	item.ReminderSentAt = nil
+	item.NextReviewAt = firstWrongBookReviewAt(targetBook, now)
 }
 
 func firstWrongBookReviewAt(book model.WrongBook, now time.Time) *time.Time {

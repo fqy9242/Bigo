@@ -55,7 +55,7 @@
         <ElIcon class="upload-icon"><UploadFilled /></ElIcon>
         <div class="upload-copy">
           <strong>拖入学习资料，或点击选择文件</strong>
-          <span>单个文件最大 300MB，每次最多选择 10 个</span>
+          <span>单个文件最大 {{ maxDriveFileSizeLabel }}，每次最多选择 10 个</span>
         </div>
       </ElUpload>
       <div v-if="fileList.length" class="upload-actions">
@@ -143,13 +143,15 @@
   const loading = ref(false)
   const uploading = ref(false)
   const downloadingId = ref<number>()
-  const maxDriveFileBytes = 300 * 1024 * 1024
   const drive = reactive<Api.Bigo.LearningDrive>({
     files: [],
     usedBytes: 0,
     quotaBytes: 1 << 30,
+    maxFileBytes: 500 * 1024 * 1024,
     unlimited: false
   })
+  const maxDriveFileBytes = computed(() => drive.maxFileBytes || 500 * 1024 * 1024)
+  const maxDriveFileSizeLabel = computed(() => formatSize(maxDriveFileBytes.value))
   const usagePercent = computed(() =>
     Math.min(100, Math.round((drive.usedBytes / Math.max(1, drive.quotaBytes)) * 100))
   )
@@ -175,9 +177,9 @@
   }
 
   function validateSelectedFile(file: UploadFile): void {
-    if ((file.size || 0) <= maxDriveFileBytes) return
+    if ((file.size || 0) <= maxDriveFileBytes.value) return
     fileList.value = fileList.value.filter((item) => item.uid !== file.uid)
-    ElMessage.warning(`${file.name} 超过 300MB，已从队列移除`)
+    ElMessage.warning(`${file.name} 超过 ${maxDriveFileSizeLabel.value}，已从队列移除`)
   }
 
   function clearFiles(): void {

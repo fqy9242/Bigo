@@ -26,9 +26,11 @@ func (h *WrongBookHandler) RegisterRoutes(r *gin.RouterGroup) {
 		group.POST("", h.Create)
 		group.PUT("/:bookId", h.Update)
 		group.DELETE("/:bookId", h.Delete)
+		group.POST("/:bookId/export", h.ExportPDF)
 		group.GET("/:bookId/items", h.ListItems)
 		group.POST("/:bookId/items", h.AddQuestion)
 		group.DELETE("/:bookId/items/:itemId", h.DeleteItem)
+		group.POST("/:bookId/items/:itemId/move", h.MoveItem)
 		group.POST("/:bookId/items/:itemId/review", h.ReviewItem)
 		group.POST("/:bookId/test-reminder", h.TestReminder)
 		group.GET("/:bookId/ai/history", h.AIHistory)
@@ -139,6 +141,27 @@ func (h *WrongBookHandler) Delete(c *gin.Context) {
 	response.Success(c, true)
 }
 
+func (h *WrongBookHandler) ExportPDF(c *gin.Context) {
+	bookID, ok := positivePathID(c, "bookId")
+	if !ok {
+		return
+	}
+	var req dto.ExportCustomWrongBookPDFRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Error(c, 400, "参数错误")
+		return
+	}
+	data, filename, questionCount, err := h.service.ExportPDF(c.GetInt64("userID"), bookID, req)
+	if err != nil {
+		response.Error(c, 400, err.Error())
+		return
+	}
+	c.Header("Content-Type", "application/pdf")
+	c.Header("Content-Disposition", `attachment; filename="`+filename+`"`)
+	c.Header("X-Bigo-Question-Count", strconv.Itoa(questionCount))
+	c.Data(200, "application/pdf", data)
+}
+
 func (h *WrongBookHandler) ListItems(c *gin.Context) {
 	bookID, ok := positivePathID(c, "bookId")
 	if !ok {
@@ -186,6 +209,28 @@ func (h *WrongBookHandler) DeleteItem(c *gin.Context) {
 		return
 	}
 	response.Success(c, true)
+}
+
+func (h *WrongBookHandler) MoveItem(c *gin.Context) {
+	bookID, ok := positivePathID(c, "bookId")
+	if !ok {
+		return
+	}
+	itemID, ok := positivePathID(c, "itemId")
+	if !ok {
+		return
+	}
+	var req dto.MoveWrongBookItemRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Error(c, 400, "请选择目标错题本")
+		return
+	}
+	result, err := h.service.MoveItem(c.GetInt64("userID"), bookID, itemID, req.TargetBookID)
+	if err != nil {
+		response.Error(c, 400, err.Error())
+		return
+	}
+	response.Success(c, result)
 }
 
 func (h *WrongBookHandler) ReviewItem(c *gin.Context) {

@@ -17,25 +17,33 @@ func main() {
 	if err != nil {
 		log.Fatalf("Failed to load config: %v", err)
 	}
-	log.Printf(
-		"AI chat config: model=%s base_url=%s api_key=%s",
-		cfg.AI.Chat.Model,
-		cfg.AI.Chat.BaseURL,
-		cfg.AI.Chat.MaskedAPIKey(),
-	)
-	log.Printf(
-		"AI multimodal config: model=%s base_url=%s api_key=%s",
-		cfg.AI.Multimodal.Model,
-		cfg.AI.Multimodal.BaseURL,
-		cfg.AI.Multimodal.MaskedAPIKey(),
-	)
-
 	repository.InitDB(cfg.Database)
+	if err := service.DefaultDriveSettingsService.Initialize(); err != nil {
+		log.Printf("Failed to load drive settings, using defaults: %v", err)
+		service.DefaultDriveSettingsService.Apply(service.DefaultMaxLearningDriveFileBytes, service.DefaultLearningDriveQuotaBytes)
+	}
 
-	// 初始化 AI 模块
-	if err := service.InitAiService(cfg.AI); err != nil {
+	// 初始化 AI 模块，数据库中的后台配置优先于环境变量。
+	effectiveAI, err := service.DefaultAISettingsService.Initialize(cfg.AI, cfg.Email.EncryptionKey)
+	if err != nil {
+		log.Printf("Failed to load database AI settings, using environment config: %v", err)
+		effectiveAI = cfg.AI
+	}
+	if err := service.InitAiService(effectiveAI); err != nil {
 		log.Fatalf("Failed to init AI service: %v", err)
 	}
+	log.Printf(
+		"Effective AI chat config: model=%s base_url=%s api_key=%s",
+		effectiveAI.Chat.Model,
+		effectiveAI.Chat.BaseURL,
+		effectiveAI.Chat.MaskedAPIKey(),
+	)
+	log.Printf(
+		"Effective AI multimodal config: model=%s base_url=%s api_key=%s",
+		effectiveAI.Multimodal.Model,
+		effectiveAI.Multimodal.BaseURL,
+		effectiveAI.Multimodal.MaskedAPIKey(),
+	)
 	service.InitStorageService(cfg.Storage)
 	service.InitReminderService(cfg.Email)
 	service.DefaultReminderService.Start()
@@ -84,8 +92,14 @@ func main() {
 			driveHandler := handler.NewDriveHandler()
 			driveHandler.RegisterRoutes(protectedV1)
 
+			driveSettingsHandler := handler.NewDriveSettingsHandler()
+			driveSettingsHandler.RegisterRoutes(protectedV1)
+
 			emailSettingsHandler := handler.NewEmailSettingsHandler()
 			emailSettingsHandler.RegisterRoutes(protectedV1)
+
+			aiSettingsHandler := handler.NewAISettingsHandler()
+			aiSettingsHandler.RegisterRoutes(protectedV1)
 		}
 	}
 

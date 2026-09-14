@@ -246,7 +246,7 @@ func ensureSystemAdmin(userID int64) error {
 		return err
 	}
 	if count == 0 {
-		return errors.New("仅管理员可以修改邮件服务配置")
+		return errors.New("仅管理员可以修改系统配置")
 	}
 	return nil
 }

@@ -1,3 +1,5 @@
+import katex from 'katex'
+
 const URL_SAFE_PATTERN = /^(https?:\/\/|data:image\/)/i
 
 export function renderQuestionMarkdown(markdown: string | undefined): string {
@@ -31,7 +33,9 @@ export function renderQuestionMarkdown(markdown: string | undefined): string {
         index++
       }
       const lang = escapeHtml(codeStart[1] || '')
-      blocks.push(`<pre><code class="language-${lang}">${escapeHtml(codeLines.join('\n'))}</code></pre>`)
+      blocks.push(
+        `<pre><code class="language-${lang}">${escapeHtml(codeLines.join('\n'))}</code></pre>`
+      )
       continue
     }
 
@@ -108,15 +112,19 @@ export function renderQuestionMarkdown(markdown: string | undefined): string {
 }
 
 function renderInline(value: string): string {
-  let html = escapeHtml(value)
+  const protectedMath = protectMath(value)
+  let html = escapeHtml(protectedMath.source)
 
-  html = html.replace(/!\[([^\]]*)\]\(([^)\s]+)(?:\s+&quot;[^&]*&quot;)?\)/g, (_match, alt, url) => {
-    const safeUrl = normalizeSafeUrl(url)
-    if (!safeUrl) {
-      return escapeHtml(alt)
+  html = html.replace(
+    /!\[([^\]]*)\]\(([^)\s]+)(?:\s+&quot;[^&]*&quot;)?\)/g,
+    (_match, alt, url) => {
+      const safeUrl = normalizeSafeUrl(url)
+      if (!safeUrl) {
+        return escapeHtml(alt)
+      }
+      return `<img src="${safeUrl}" alt="${escapeAttr(alt)}" loading="lazy">`
     }
-    return `<img src="${safeUrl}" alt="${escapeAttr(alt)}" loading="lazy">`
-  })
+  )
 
   html = html.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_match, label, url) => {
     const safeUrl = normalizeSafeUrl(url)
@@ -129,7 +137,51 @@ function renderInline(value: string): string {
   html = html.replace(/`([^`]+)`/g, '<code>$1</code>')
   html = html.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
   html = html.replace(/\*([^*]+)\*/g, '<em>$1</em>')
+  protectedMath.rendered.forEach((math, index) => {
+    html = html.split(mathPlaceholder(index)).join(math)
+  })
   return html
+}
+
+function protectMath(value: string): { source: string; rendered: string[] } {
+  const rendered: string[] = []
+  const store = (formula: string, displayMode: boolean, original: string): string => {
+    const normalized = formula.trim()
+    if (!normalized) return original
+    const index = rendered.length
+    rendered.push(
+      katex.renderToString(normalized, {
+        displayMode,
+        throwOnError: false,
+        strict: false,
+        output: 'html'
+      })
+    )
+    return mathPlaceholder(index)
+  }
+
+  let source = value
+  source = source.replace(/\$\$([\s\S]+?)\$\$/g, (original, formula) =>
+    store(formula, true, original)
+  )
+  source = source.replace(/\\\[([\s\S]+?)\\\]/g, (original, formula) =>
+    store(formula, true, original)
+  )
+  source = source.replace(/\\\$([\s\S]+?)\\\$/g, (original, formula) =>
+    store(formula, false, original)
+  )
+  source = source.replace(/\\\(([\s\S]+?)\\\)/g, (original, formula) =>
+    store(formula, false, original)
+  )
+  source = source.replace(
+    /(^|[^\\])\$([^$\n]+?)\$/g,
+    (original, prefix, formula) => prefix + store(formula, false, original.slice(prefix.length))
+  )
+  return { source, rendered }
+}
+
+function mathPlaceholder(index: number): string {
+  return `@@BIGOMATH${index}@@`
 }
 
 function isBlockStart(lines: string[], index: number): boolean {

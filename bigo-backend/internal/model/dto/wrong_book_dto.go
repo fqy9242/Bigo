@@ -41,6 +41,15 @@ type ReviewWrongBookItemRequest struct {
 	Correct bool `json:"correct"`
 }
 
+type MoveWrongBookItemRequest struct {
+	TargetBookID int64 `json:"targetBookId" binding:"required"`
+}
+
+type ExportCustomWrongBookPDFRequest struct {
+	IncludeAnswerSheet bool `json:"includeAnswerSheet"`
+	DueOnly            bool `json:"dueOnly"`
+}
+
 type WrongBookItemVO struct {
 	ID              int64    `json:"id"`
 	WrongBookID     int64    `json:"wrongBookId"`

@@ -25,6 +25,7 @@ import (
 )
 
 type AiService struct {
+	mu                   sync.RWMutex
 	chatLLM              llms.Model
 	chatModel            string
 	multimodalLLM        llms.Model
@@ -33,7 +34,16 @@ type AiService struct {
 	multimodalHTTPClient *http.Client
 }
 
-var DefaultAiService *AiService
+var DefaultAiService = &AiService{}
+
+type aiServiceRuntime struct {
+	chatLLM              llms.Model
+	chatModel            string
+	multimodalLLM        llms.Model
+	multimodalModel      string
+	multimodalConfig     config.AIProviderConfig
+	multimodalHTTPClient *http.Client
+}
 
 const (
 	aiImportQuestionFilesPerBatch = 4
@@ -146,25 +156,62 @@ type aiAnswerBatch struct {
 }
 
 func InitAiService(cfg config.AIConfig) error {
+	runtime, err := buildAiServiceRuntime(cfg)
+	if err != nil {
+		return err
+	}
+	DefaultAiService.applyRuntime(runtime)
+	return nil
+}
+
+func buildAiServiceRuntime(cfg config.AIConfig) (aiServiceRuntime, error) {
 	chatLLM, chatModel, err := newOpenAIModel(cfg.Chat, false)
 	if err != nil {
-		return fmt.Errorf("init chat AI model: %w", err)
+		return aiServiceRuntime{}, fmt.Errorf("init chat AI model: %w", err)
 	}
 
 	multimodalLLM, multimodalModel, err := newOpenAIModel(cfg.Multimodal, true)
 	if err != nil {
-		return fmt.Errorf("init multimodal AI model: %w", err)
+		return aiServiceRuntime{}, fmt.Errorf("init multimodal AI model: %w", err)
 	}
 
-	DefaultAiService = &AiService{
+	return aiServiceRuntime{
 		chatLLM:              chatLLM,
 		chatModel:            chatModel,
 		multimodalLLM:        multimodalLLM,
 		multimodalModel:      multimodalModel,
 		multimodalConfig:     cfg.Multimodal,
 		multimodalHTTPClient: &http.Client{Timeout: 5 * time.Minute},
+	}, nil
+}
+
+func (s *AiService) applyRuntime(runtime aiServiceRuntime) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.chatLLM = runtime.chatLLM
+	s.chatModel = runtime.chatModel
+	s.multimodalLLM = runtime.multimodalLLM
+	s.multimodalModel = runtime.multimodalModel
+	s.multimodalConfig = runtime.multimodalConfig
+	s.multimodalHTTPClient = runtime.multimodalHTTPClient
+}
+
+func (s *AiService) chatRuntime() (llms.Model, string) {
+	if s == nil {
+		return nil, ""
 	}
-	return nil
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.chatLLM, s.chatModel
+}
+
+func (s *AiService) multimodalRuntime() (llms.Model, string, config.AIProviderConfig, *http.Client) {
+	if s == nil {
+		return nil, "", config.AIProviderConfig{}, nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.multimodalLLM, s.multimodalModel, s.multimodalConfig, s.multimodalHTTPClient
 }
 
 func newOpenAIModel(cfg config.AIProviderConfig, structuredOutput bool) (llms.Model, string, error) {
@@ -256,7 +303,8 @@ func (t *aiRequestTransport) RoundTrip(req *http.Request) (*http.Response, error
 }
 
 func (s *AiService) Chat(ctx context.Context, userID int64, req dto.AiChatRequest) (*dto.AiChatResponse, error) {
-	if s == nil || s.chatLLM == nil {
+	chatLLM, chatModel := s.chatRuntime()
+	if chatLLM == nil {
 		return nil, errors.New("AI 服务未初始化")
 	}
 	message := strings.TrimSpace(req.Message)
@@ -278,7 +326,7 @@ func (s *AiService) Chat(ctx context.Context, userID int64, req dto.AiChatReques
 		return nil, err
 	}
 	messages := buildChatMemoryMessages(scope, history, req.Context, message)
-	result, err := s.chatLLM.GenerateContent(ctx, messages, llms.WithModel(s.chatModel))
+	result, err := chatLLM.GenerateContent(ctx, messages, llms.WithModel(chatModel))
 	if err != nil {
 		return nil, err
 	}
@@ -455,17 +503,19 @@ func truncateChatMemoryText(value string) string {
 }
 
 func (s *AiService) GenerateQuestionExplanation(ctx context.Context, prompt string) (string, error) {
-	if s == nil || s.chatLLM == nil {
+	chatLLM, chatModel := s.chatRuntime()
+	if chatLLM == nil {
 		return "", errors.New("AI 服务未初始化")
 	}
-	return llms.GenerateFromSinglePrompt(ctx, s.chatLLM, prompt, llms.WithModel(s.chatModel))
+	return llms.GenerateFromSinglePrompt(ctx, chatLLM, prompt, llms.WithModel(chatModel))
 }
 
 func (s *AiService) GenerateMissingAnswers(
 	ctx context.Context,
 	questions []aiAnswerQuestion,
 ) ([]aiAnswerSuggestion, []string, error) {
-	if s == nil || s.multimodalLLM == nil {
+	multimodalLLM, _, _, _ := s.multimodalRuntime()
+	if multimodalLLM == nil {
 		return nil, nil, errors.New("AI 服务未初始化")
 	}
 
@@ -510,7 +560,11 @@ func (s *AiService) generateMissingAnswerBatch(
 	ctx context.Context,
 	batch aiAnswerBatch,
 ) ([]aiAnswerSuggestion, error) {
-	if shouldForceJSONObjectMode(s.multimodalConfig) {
+	multimodalLLM, multimodalModel, multimodalConfig, _ := s.multimodalRuntime()
+	if multimodalLLM == nil {
+		return nil, errors.New("AI 服务未初始化")
+	}
+	if shouldForceJSONObjectMode(multimodalConfig) {
 		return s.generateMissingAnswerBatchDirect(ctx, batch)
 	}
 
@@ -519,7 +573,7 @@ func (s *AiService) generateMissingAnswerBatch(
 		parts = append(parts, markdownImageParts(batch.Questions[0].Title, aiAnswerMaxImagesPerQuestion)...)
 	}
 
-	response, err := s.multimodalLLM.GenerateContent(
+	response, err := multimodalLLM.GenerateContent(
 		ctx,
 		[]llms.MessageContent{
 			{
@@ -530,7 +584,7 @@ func (s *AiService) generateMissingAnswerBatch(
 			},
 			{Role: schema.ChatMessageTypeHuman, Parts: parts},
 		},
-		llms.WithModel(s.multimodalModel),
+		llms.WithModel(multimodalModel),
 		llms.WithTemperature(0),
 		llms.WithMaxTokens(answerBatchMaxTokens(batch)),
 	)
@@ -574,6 +628,7 @@ func (s *AiService) generateMissingAnswerBatchDirect(
 	ctx context.Context,
 	batch aiAnswerBatch,
 ) ([]aiAnswerSuggestion, error) {
+	_, multimodalModel, multimodalConfig, multimodalHTTPClient := s.multimodalRuntime()
 	prompt := buildMissingAnswerPrompt(batch.Questions)
 	var userContent interface{} = prompt
 	if batch.HasImages && len(batch.Questions) == 1 {
@@ -588,7 +643,7 @@ func (s *AiService) generateMissingAnswerBatchDirect(
 	}
 
 	payload := directChatRequest{
-		Model: s.multimodalModel,
+		Model: multimodalModel,
 		Messages: []directChatMessage{
 			{Role: "system", Content: "你是严谨的题库答案生成助手。只返回合法 JSON，不输出 Markdown 代码块。"},
 			{Role: "user", Content: userContent},
@@ -601,16 +656,16 @@ func (s *AiService) generateMissingAnswerBatchDirect(
 	if err != nil {
 		return nil, err
 	}
-	endpoint := strings.TrimRight(strings.TrimSpace(s.multimodalConfig.BaseURL), "/") + "/chat/completions"
+	endpoint := strings.TrimRight(strings.TrimSpace(multimodalConfig.BaseURL), "/") + "/chat/completions"
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(requestBody))
 	if err != nil {
 		return nil, err
 	}
 	request.Header.Set("Content-Type", "application/json")
-	if apiKey := strings.TrimSpace(s.multimodalConfig.APIKey); apiKey != "" {
+	if apiKey := strings.TrimSpace(multimodalConfig.APIKey); apiKey != "" {
 		request.Header.Set("Authorization", "Bearer "+apiKey)
 	}
-	client := s.multimodalHTTPClient
+	client := multimodalHTTPClient
 	if client == nil {
 		client = &http.Client{Timeout: 5 * time.Minute}
 	}
@@ -756,7 +811,8 @@ func (s *AiService) GradeOpenQuestion(
 	analysis string,
 	userAnswer string,
 ) (int, bool, string, error) {
-	if s == nil || s.multimodalLLM == nil {
+	multimodalLLM, multimodalModel, _, _ := s.multimodalRuntime()
+	if multimodalLLM == nil {
 		return 0, false, "", errors.New("AI 服务未初始化")
 	}
 
@@ -766,7 +822,7 @@ func (s *AiService) GradeOpenQuestion(
 	parts = append(parts, markdownImageParts(questionMarkdown, 8)...)
 	parts = append(parts, markdownImageParts(userAnswer, 8)...)
 
-	response, err := s.multimodalLLM.GenerateContent(
+	response, err := multimodalLLM.GenerateContent(
 		ctx,
 		[]llms.MessageContent{
 			{
@@ -780,7 +836,7 @@ func (s *AiService) GradeOpenQuestion(
 				Parts: parts,
 			},
 		},
-		llms.WithModel(s.multimodalModel),
+		llms.WithModel(multimodalModel),
 		llms.WithTemperature(0),
 		llms.WithMaxTokens(1024),
 	)
@@ -811,7 +867,8 @@ func (s *AiService) GradePaperImages(
 	questions []aiPaperQuestion,
 	answerImages []aiImportFilePart,
 ) (aiPaperGradePayload, error) {
-	if s == nil || s.multimodalLLM == nil {
+	multimodalLLM, _, _, _ := s.multimodalRuntime()
+	if multimodalLLM == nil {
 		return aiPaperGradePayload{}, errors.New("AI 服务未初始化")
 	}
 	if len(questions) == 0 {
@@ -843,6 +900,10 @@ func (s *AiService) gradePaperImageBatch(
 	questions []aiPaperQuestion,
 	answerImages []aiImportFilePart,
 ) (aiPaperGradePayload, error) {
+	multimodalLLM, multimodalModel, _, _ := s.multimodalRuntime()
+	if multimodalLLM == nil {
+		return aiPaperGradePayload{}, errors.New("AI 服务未初始化")
+	}
 	parts := []llms.ContentPart{llms.TextPart(buildPaperGradePrompt(questions))}
 	parts = append(parts, buildImportContentParts("学生答卷图片（按上传顺序排列）", answerImages)...)
 	questionImageCount := 0
@@ -866,7 +927,7 @@ func (s *AiService) gradePaperImageBatch(
 		questionImageCount += len(questionImages)
 	}
 
-	response, err := s.multimodalLLM.GenerateContent(
+	response, err := multimodalLLM.GenerateContent(
 		ctx,
 		[]llms.MessageContent{
 			{
@@ -880,7 +941,7 @@ func (s *AiService) gradePaperImageBatch(
 				Parts: parts,
 			},
 		},
-		llms.WithModel(s.multimodalModel),
+		llms.WithModel(multimodalModel),
 		llms.WithTemperature(0),
 		llms.WithMaxTokens(aiPaperGradeMaxTokens),
 	)
@@ -899,7 +960,8 @@ func (s *AiService) ParseQuestionImport(
 	answerParts []aiImportFilePart,
 	fileWarnings []string,
 ) (*dto.AIQuestionParseResultVO, error) {
-	if s == nil || s.multimodalLLM == nil {
+	multimodalLLM, _, _, _ := s.multimodalRuntime()
+	if multimodalLLM == nil {
 		return nil, errors.New("AI 服务未初始化")
 	}
 
@@ -922,7 +984,8 @@ func (s *AiService) ParseWrongBookQuestions(
 	imageParts []aiImportFilePart,
 	history []model.WrongBookAIMessage,
 ) ([]dto.AIQuestionDraftVO, error) {
-	if s == nil || s.multimodalLLM == nil {
+	multimodalLLM, multimodalModel, _, _ := s.multimodalRuntime()
+	if multimodalLLM == nil {
 		return nil, errors.New("AI 服务未初始化")
 	}
 
@@ -947,10 +1010,10 @@ func (s *AiService) ParseWrongBookQuestions(
 		}
 	}
 	messages = append(messages, llms.MessageContent{Role: schema.ChatMessageTypeHuman, Parts: currentParts})
-	response, err := s.multimodalLLM.GenerateContent(
+	response, err := multimodalLLM.GenerateContent(
 		ctx,
 		messages,
-		llms.WithModel(s.multimodalModel),
+		llms.WithModel(multimodalModel),
 		llms.WithTemperature(0),
 		llms.WithMaxTokens(6000),
 	)
@@ -1049,13 +1112,17 @@ func (s *AiService) parseQuestionImportBatch(
 	questionParts []aiImportFilePart,
 	answerParts []aiImportFilePart,
 ) (aiQuestionParsePayload, string, error) {
+	multimodalLLM, multimodalModel, _, _ := s.multimodalRuntime()
+	if multimodalLLM == nil {
+		return aiQuestionParsePayload{}, "", errors.New("AI 服务未初始化")
+	}
 	parts := []llms.ContentPart{
 		llms.TextPart(buildQuestionImportPrompt()),
 	}
 	parts = append(parts, buildImportContentParts("题目材料", questionParts)...)
 	parts = append(parts, buildImportContentParts("答案材料（可空）", answerParts)...)
 
-	response, err := s.multimodalLLM.GenerateContent(
+	response, err := multimodalLLM.GenerateContent(
 		ctx,
 		[]llms.MessageContent{
 			{
@@ -1069,7 +1136,7 @@ func (s *AiService) parseQuestionImportBatch(
 				Parts: parts,
 			},
 		},
-		llms.WithModel(s.multimodalModel),
+		llms.WithModel(multimodalModel),
 		llms.WithTemperature(0.1),
 		llms.WithMaxTokens(aiImportMaxTokens),
 	)

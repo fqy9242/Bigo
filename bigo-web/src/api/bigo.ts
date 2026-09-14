@@ -513,11 +513,47 @@ export function fetchDeleteWrongBook(bookId: number) {
   return request.del<boolean>({ url: `/wrong-books/${bookId}` })
 }
 
-export function fetchWrongBookItems(bookId: number, includeMastered: boolean = false) {
+export function fetchWrongBookItems(
+  bookId: number,
+  includeMastered: boolean = false,
+  dueOnly: boolean = false
+) {
   return request.get<Api.Bigo.WrongBookItem[]>({
     url: `/wrong-books/${bookId}/items`,
-    params: { includeMastered }
+    params: { includeMastered, dueOnly }
   })
+}
+
+export async function fetchExportCustomWrongBookPdf(
+  bookId: number,
+  payload: { includeAnswerSheet: boolean; dueOnly: boolean }
+): Promise<{ blob: Blob; questionCount: number }> {
+  const userStore = useUserStore()
+  const accessToken = userStore.accessToken
+  const normalizedToken = accessToken?.startsWith('Bearer ')
+    ? accessToken
+    : accessToken
+      ? `Bearer ${accessToken}`
+      : ''
+  const response = await fetch(`${import.meta.env.VITE_API_URL}/wrong-books/${bookId}/export`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(normalizedToken ? { Authorization: normalizedToken } : {}),
+      ...(userStore.info?.userId ? { 'X-USER-ID': String(userStore.info.userId) } : {})
+    },
+    body: JSON.stringify(payload)
+  })
+  const contentType = response.headers.get('content-type') || ''
+  if (contentType.includes('application/json')) {
+    const result = await response.json()
+    throw new Error(result?.message || '导出错题本失败')
+  }
+  if (!response.ok) throw new Error('导出错题本失败')
+  return {
+    blob: await response.blob(),
+    questionCount: Number(response.headers.get('x-bigo-question-count') || 0)
+  }
 }
 
 export function fetchAddQuestionToCustomWrongBook(
@@ -533,6 +569,13 @@ export function fetchAddQuestionToCustomWrongBook(
 
 export function fetchDeleteWrongBookItem(bookId: number, itemId: number) {
   return request.del<boolean>({ url: `/wrong-books/${bookId}/items/${itemId}` })
+}
+
+export function fetchMoveWrongBookItem(bookId: number, itemId: number, targetBookId: number) {
+  return request.post<Api.Bigo.WrongBookItem>({
+    url: `/wrong-books/${bookId}/items/${itemId}/move`,
+    params: { targetBookId }
+  })
 }
 
 export function fetchReviewWrongBookItem(bookId: number, itemId: number, correct: boolean) {
@@ -627,6 +670,28 @@ export function fetchTestEmailSetting(recipient: string) {
     url: '/admin/email-settings/test',
     params: { recipient },
     timeout: 60000
+  })
+}
+
+export function fetchAISetting() {
+  return request.get<Api.Bigo.AISetting>({ url: '/admin/ai-settings' })
+}
+
+export function fetchSaveAISetting(payload: Api.Bigo.SaveAISettingPayload) {
+  return request.put<Api.Bigo.AISetting>({
+    url: '/admin/ai-settings',
+    params: payload
+  })
+}
+
+export function fetchDriveSetting() {
+  return request.get<Api.Bigo.DriveSetting>({ url: '/admin/drive-settings' })
+}
+
+export function fetchSaveDriveSetting(payload: Api.Bigo.SaveDriveSettingPayload) {
+  return request.put<Api.Bigo.DriveSetting>({
+    url: '/admin/drive-settings',
+    params: payload
   })
 }
 

@@ -9,8 +9,9 @@ type LearningDriveFileVO struct {
 }
 
 type LearningDriveVO struct {
-	Files      []LearningDriveFileVO `json:"files"`
-	UsedBytes  int64                 `json:"usedBytes"`
-	QuotaBytes int64                 `json:"quotaBytes"`
-	Unlimited  bool                  `json:"unlimited"`
+	Files        []LearningDriveFileVO `json:"files"`
+	UsedBytes    int64                 `json:"usedBytes"`
+	QuotaBytes   int64                 `json:"quotaBytes"`
+	MaxFileBytes int64                 `json:"maxFileBytes"`
+	Unlimited    bool                  `json:"unlimited"`
 }

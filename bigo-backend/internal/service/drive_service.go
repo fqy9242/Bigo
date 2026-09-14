@@ -21,8 +21,8 @@ import (
 )
 
 const (
-	LearningDriveQuotaBytes   int64 = 1 << 30
-	MaxLearningDriveFileBytes int64 = 300 << 20
+	DefaultLearningDriveQuotaBytes   int64 = 1 << 30
+	DefaultMaxLearningDriveFileBytes int64 = 500 << 20
 )
 
 type DriveService struct{}
@@ -39,9 +39,10 @@ func (s *DriveService) List(userID int64) (*dto.LearningDriveVO, error) {
 		return nil, err
 	}
 	result := &dto.LearningDriveVO{
-		Files:      make([]dto.LearningDriveFileVO, 0, len(files)),
-		QuotaBytes: LearningDriveQuotaBytes,
-		Unlimited:  user.Account == "admin",
+		Files:        make([]dto.LearningDriveFileVO, 0, len(files)),
+		QuotaBytes:   DefaultDriveSettingsService.UserQuotaBytes(),
+		MaxFileBytes: DefaultDriveSettingsService.MaxFileBytes(),
+		Unlimited:    user.Account == "admin",
 	}
 	for _, file := range files {
 		result.UsedBytes += file.SizeBytes
@@ -62,16 +63,17 @@ func (s *DriveService) Upload(userID int64, header *multipart.FileHeader) (*dto.
 	if err != nil {
 		return nil, err
 	}
-	if header.Size > MaxLearningDriveFileBytes {
-		return nil, errors.New("单个文件不能超过 300MB")
+	maxFileBytes := DefaultDriveSettingsService.MaxFileBytes()
+	if header.Size > maxFileBytes {
+		return nil, errors.New("单个文件不能超过当前系统上限")
 	}
 	if user.Account != "admin" {
 		used, err := learningDriveUsedBytes(repository.DB, userID)
 		if err != nil {
 			return nil, err
 		}
-		if used+header.Size > LearningDriveQuotaBytes {
-			return nil, errors.New("云盘空间不足，普通用户容量为 1GB")
+		if used+header.Size > DefaultDriveSettingsService.UserQuotaBytes() {
+			return nil, errors.New("云盘空间不足，已超过普通用户容量")
 		}
 	}
 
@@ -120,8 +122,8 @@ func (s *DriveService) Upload(userID int64, header *multipart.FileHeader) (*dto.
 			if err != nil {
 				return err
 			}
-			if used+file.SizeBytes > LearningDriveQuotaBytes {
-				return errors.New("云盘空间不足，普通用户容量为 1GB")
+			if used+file.SizeBytes > DefaultDriveSettingsService.UserQuotaBytes() {
+				return errors.New("云盘空间不足，已超过普通用户容量")
 			}
 		}
 		return tx.Create(&file).Error

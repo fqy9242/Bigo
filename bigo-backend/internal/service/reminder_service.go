@@ -1,13 +1,18 @@
 package service
 
 import (
+	"bytes"
 	"crypto/tls"
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"mime"
+	mimeMultipart "mime/multipart"
 	"net"
 	"net/smtp"
+	"net/textproto"
 	"sort"
 	"strings"
 	"sync"
@@ -28,7 +33,14 @@ var DefaultReminderService = &ReminderService{}
 type dueReminderGroup struct {
 	Book      model.WrongBook
 	ItemIDs   []int64
+	Items     []model.WrongBookItem
 	Questions []string
+}
+
+type mailAttachment struct {
+	Filename    string
+	ContentType string
+	Data        []byte
 }
 
 func InitReminderService(cfg config.EmailConfig) {
@@ -128,6 +140,7 @@ func (s *ReminderService) SendDueReminders() error {
 			groups[item.WrongBookID] = group
 		}
 		group.ItemIDs = append(group.ItemIDs, item.ID)
+		group.Items = append(group.Items, item)
 		if len(group.Questions) < 20 {
 			group.Questions = append(group.Questions, truncateWrongBookRunes(strings.TrimSpace(item.QuestionTitle), 80))
 		}
@@ -183,14 +196,27 @@ func (s *ReminderService) sendGroup(group dueReminderGroup) error {
 		lines = append(lines, fmt.Sprintf("……另有 %d 道题", len(group.ItemIDs)-len(group.Questions)))
 	}
 	lines = append(lines, "", "登录 Bigo 后进入错题本即可开始重做。答对会进入下一复习阶段，答错会从第一阶段重新开始。")
-	return s.sendMail(
+	pdfData, err := buildCustomWrongBookPDF(group.Book, group.Items, false)
+	if err != nil {
+		return fmt.Errorf("生成当日复习 PDF 失败: %w", err)
+	}
+	filename := sanitizeASCIIFilename(group.Book.Name + "-due-review")
+	if filename == "" {
+		filename = "wrong-book-due-review"
+	}
+	return s.sendMailWithAttachment(
 		group.Book.ReminderEmail,
 		fmt.Sprintf("[Bigo] %s 有 %d 道错题待复习", group.Book.Name, len(group.ItemIDs)),
 		strings.Join(lines, "\n"),
+		&mailAttachment{Filename: filename + ".pdf", ContentType: "application/pdf", Data: pdfData},
 	)
 }
 
 func (s *ReminderService) sendMail(to, subject, body string) error {
+	return s.sendMailWithAttachment(to, subject, body, nil)
+}
+
+func (s *ReminderService) sendMailWithAttachment(to, subject, body string, attachment *mailAttachment) error {
 	cfg := s.currentConfig()
 	if !cfg.Enabled() {
 		return errors.New("邮件服务尚未配置")
@@ -240,7 +266,7 @@ func (s *ReminderService) sendMail(to, subject, body string) error {
 	if err := client.Rcpt(to); err != nil {
 		return err
 	}
-	writer, err := client.Data()
+	dataWriter, err := client.Data()
 	if err != nil {
 		return err
 	}
@@ -248,22 +274,72 @@ func (s *ReminderService) sendMail(to, subject, body string) error {
 	if name := strings.TrimSpace(cfg.FromName); name != "" {
 		fromHeader = fmt.Sprintf("%s <%s>", mime.BEncoding.Encode("UTF-8", name), from)
 	}
-	message := strings.Join([]string{
+	headers := []string{
 		"From: " + fromHeader,
 		"To: " + to,
 		"Subject: " + mime.BEncoding.Encode("UTF-8", subject),
 		"MIME-Version: 1.0",
-		"Content-Type: text/plain; charset=UTF-8",
-		"Content-Transfer-Encoding: 8bit",
-		"",
-		body,
-	}, "\r\n")
-	if _, err := writer.Write([]byte(message)); err != nil {
-		_ = writer.Close()
+	}
+	var content bytes.Buffer
+	if attachment == nil {
+		headers = append(headers, "Content-Type: text/plain; charset=UTF-8", "Content-Transfer-Encoding: 8bit")
+		content.WriteString(body)
+	} else {
+		mimeWriter := mimeMultipart.NewWriter(&content)
+		headers = append(headers, `Content-Type: multipart/mixed; boundary="`+mimeWriter.Boundary()+`"`)
+		textHeader := make(textproto.MIMEHeader)
+		textHeader.Set("Content-Type", "text/plain; charset=UTF-8")
+		textHeader.Set("Content-Transfer-Encoding", "8bit")
+		textPart, err := mimeWriter.CreatePart(textHeader)
+		if err != nil {
+			_ = dataWriter.Close()
+			return err
+		}
+		if _, err := textPart.Write([]byte(body)); err != nil {
+			_ = dataWriter.Close()
+			return err
+		}
+		attachmentHeader := make(textproto.MIMEHeader)
+		attachmentHeader.Set("Content-Type", attachment.ContentType+`; name="`+attachment.Filename+`"`)
+		attachmentHeader.Set("Content-Disposition", `attachment; filename="`+attachment.Filename+`"`)
+		attachmentHeader.Set("Content-Transfer-Encoding", "base64")
+		attachmentPart, err := mimeWriter.CreatePart(attachmentHeader)
+		if err != nil {
+			_ = dataWriter.Close()
+			return err
+		}
+		if err := writeBase64MailPart(attachmentPart, attachment.Data); err != nil {
+			_ = dataWriter.Close()
+			return err
+		}
+		if err := mimeWriter.Close(); err != nil {
+			_ = dataWriter.Close()
+			return err
+		}
+	}
+	message := strings.Join(headers, "\r\n") + "\r\n\r\n" + content.String()
+	if _, err := dataWriter.Write([]byte(message)); err != nil {
+		_ = dataWriter.Close()
 		return err
 	}
-	if err := writer.Close(); err != nil {
+	if err := dataWriter.Close(); err != nil {
 		return err
 	}
 	return client.Quit()
+}
+
+func writeBase64MailPart(writer io.Writer, data []byte) error {
+	encoded := base64.StdEncoding.EncodeToString(data)
+	for len(encoded) > 76 {
+		if _, err := io.WriteString(writer, encoded[:76]+"\r\n"); err != nil {
+			return err
+		}
+		encoded = encoded[76:]
+	}
+	if encoded != "" {
+		if _, err := io.WriteString(writer, encoded+"\r\n"); err != nil {
+			return err
+		}
+	}
+	return nil
 }

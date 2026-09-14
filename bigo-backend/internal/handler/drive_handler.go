@@ -40,16 +40,17 @@ func (h *DriveHandler) List(c *gin.Context) {
 }
 
 func (h *DriveHandler) Upload(c *gin.Context) {
+	maxFileBytes := service.DefaultDriveSettingsService.MaxFileBytes()
 	c.Request.Body = http.MaxBytesReader(
 		c.Writer,
 		c.Request.Body,
-		service.MaxLearningDriveFileBytes+(1<<20),
+		maxFileBytes+(1<<20),
 	)
 	file, err := c.FormFile("file")
 	if err != nil {
 		var maxBytesError *http.MaxBytesError
 		if errors.As(err, &maxBytesError) {
-			response.Error(c, 400, "单个文件不能超过 300MB")
+			response.Error(c, 400, fmt.Sprintf("单个文件不能超过 %dMB", maxFileBytes/(1<<20)))
 			return
 		}
 		response.Error(c, 400, "请选择要上传的文件")
