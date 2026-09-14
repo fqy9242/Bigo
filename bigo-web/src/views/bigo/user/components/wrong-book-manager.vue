@@ -148,6 +148,18 @@
       </main>
     </div>
 
+    <ElTooltip v-if="!aiRecorderVisible" content="AI 录入错题" placement="left" :show-after="300">
+      <button
+        class="ai-recorder-fab"
+        type="button"
+        aria-label="AI 录入错题"
+        @click="openAIRecorder"
+      >
+        <ElIcon><EditPen /></ElIcon>
+        <span class="ai-fab-mark">AI</span>
+      </button>
+    </ElTooltip>
+
     <ElDrawer
       v-model="aiRecorderVisible"
       title="AI 录入错题"
@@ -286,7 +298,7 @@
     fetchWrongBookItems,
     fetchWrongBooks
   } from '@/api/bigo'
-  import { Notebook, Plus } from '@element-plus/icons-vue'
+  import { EditPen, Notebook, Plus } from '@element-plus/icons-vue'
   import { createLatestRequestGuard } from '@/utils/bigo/latest-request'
   import { renderQuestionMarkdown } from '@/utils/bigo/markdown'
   import { buildPaperDownloadFilename, normalizeWrongBookItem } from '@/utils/bigo/wrong-book'
@@ -572,7 +584,6 @@
   }
   watch([selectedBookId, includeMastered, dueOnly], () => void loadItems())
   onMounted(() => void loadBooks())
-  defineExpose({ openAIRecorder })
 </script>
 
 <style lang="scss" scoped>
@@ -582,6 +593,61 @@
     background: #fff;
     border: 1px solid #e5e7eb;
     border-radius: 14px;
+  }
+  .ai-recorder-fab {
+    position: fixed;
+    right: 24px;
+    bottom: 100px;
+    z-index: 1000;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 48px;
+    height: 48px;
+    padding: 0;
+    font-size: 21px;
+    color: #2563eb;
+    cursor: pointer;
+    background: #fff;
+    border: 1px solid #bfdbfe;
+    border-radius: 50%;
+    box-shadow: 0 8px 22px rgb(15 23 42 / 14%);
+    transition:
+      color 0.18s ease,
+      background-color 0.18s ease,
+      border-color 0.18s ease,
+      transform 0.18s ease;
+
+    &:hover {
+      color: #1d4ed8;
+      background: #eff6ff;
+      border-color: #93c5fd;
+      transform: translateY(-1px);
+    }
+
+    &:focus-visible {
+      outline: 3px solid rgb(59 130 246 / 28%);
+      outline-offset: 2px;
+    }
+  }
+  .ai-fab-mark {
+    position: absolute;
+    top: -4px;
+    right: -4px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 22px;
+    height: 18px;
+    padding: 0 4px;
+    font-size: 9px;
+    font-weight: 700;
+    line-height: 1;
+    color: #fff;
+    letter-spacing: 0.02em;
+    background: #2563eb;
+    border: 2px solid #fff;
+    border-radius: 9px;
   }
   .manager-header,
   .detail-heading,
@@ -836,6 +902,10 @@
     }
     .item-footer .action-row {
       flex-wrap: wrap;
+    }
+    .ai-recorder-fab {
+      right: 16px;
+      bottom: 88px;
     }
   }
 </style>

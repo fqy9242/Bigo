@@ -8,10 +8,6 @@
         </div>
       </div>
       <div class="hero-actions">
-        <ElButton type="primary" @click="openAIRecorder">
-          <ElIcon><ChatDotRound /></ElIcon>
-          AI 录入错题
-        </ElButton>
         <ElButton :loading="banksLoading || detailLoading" @click="refreshAll">
           <ElIcon><Refresh /></ElIcon>
           刷新
@@ -144,7 +140,7 @@
       </div>
     </section>
 
-    <WrongBookManager ref="wrongBookManagerRef" />
+    <WrongBookManager />
   </div>
 </template>
 
@@ -154,7 +150,6 @@
   import { buildPaperDownloadFilename } from '@/utils/bigo/wrong-book'
   import {
     CircleCheck,
-    ChatDotRound,
     Collection,
     DocumentChecked,
     Download,
@@ -167,7 +162,6 @@
   defineOptions({ name: 'BigoUserWrongBook' })
 
   const router = useRouter()
-  const wrongBookManagerRef = ref<InstanceType<typeof WrongBookManager>>()
   const banks = ref<Api.Bigo.BankItem[]>([])
   const selectedBankId = ref<number>()
   const selectedBankDetail = ref<Api.Bigo.BankDetail>()
@@ -255,7 +249,6 @@
       query: { mode: 'sequential' }
     })
   const goToBanks = () => router.push({ name: 'UserBanks' })
-  const openAIRecorder = () => wrongBookManagerRef.value?.openAIRecorder()
   const refreshAll = () => loadBanks()
   const reloadSelectedBank = () => void loadSelectedBank(selectedBankId.value)
 
@@ -1007,7 +1000,7 @@
 
     .hero-actions {
       display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-template-columns: 1fr;
     }
 
     .hero-copy p {
