@@ -289,6 +289,7 @@
   import { Notebook, Plus } from '@element-plus/icons-vue'
   import { createLatestRequestGuard } from '@/utils/bigo/latest-request'
   import { renderQuestionMarkdown } from '@/utils/bigo/markdown'
+  import { normalizeWrongBookItem } from '@/utils/bigo/wrong-book'
   import WrongBookAiRecorder from './wrong-book-ai-recorder.vue'
   import WrongBookPaperGrader from './wrong-book-paper-grader.vue'
   import '@/assets/styles/core/md.scss'
@@ -366,7 +367,7 @@
     try {
       const nextItems = await fetchWrongBookItems(bookId, includeMastered.value, dueOnly.value)
       if (itemsRequestGuard.isLatest(requestId) && selectedBookId.value === bookId) {
-        items.value = nextItems
+        items.value = nextItems.map(normalizeWrongBookItem)
       }
     } finally {
       if (itemsRequestGuard.isLatest(requestId)) itemsLoading.value = false

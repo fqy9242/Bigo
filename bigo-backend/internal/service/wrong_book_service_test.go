@@ -189,3 +189,27 @@ func TestWrongBookPaperQuestionsRespectAIImageFallbackDecision(t *testing.T) {
 		t.Fatalf("expected AI fallback decision to retain original image, got %#v", questions)
 	}
 }
+
+func TestBuildItemVOKeepsHiddenAIImageCollectionsNonNil(t *testing.T) {
+	useOriginalImage := false
+	item := model.WrongBookItem{
+		ID:               48,
+		WrongBookID:      2,
+		SourceType:       wrongBookSourceAI,
+		QuestionTitle:    `求函数 $f(x)=x^2$ 的导数。`,
+		QuestionType:     "open",
+		ImageURLsJSON:    `["https://example.com/original.png"]`,
+		UseOriginalImage: &useOriginalImage,
+	}
+
+	result, err := DefaultWrongBookService.buildItemVO(item, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.ImageURLs == nil {
+		t.Fatal("hidden AI images must serialize as [] instead of null")
+	}
+	if len(result.ImageURLs) != 0 {
+		t.Fatalf("expected hidden AI images to stay empty, got %#v", result.ImageURLs)
+	}
+}

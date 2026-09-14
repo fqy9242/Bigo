@@ -1057,7 +1057,7 @@ func (s *WrongBookService) buildItemVO(item model.WrongBookItem, now time.Time) 
 	options := parseStringSlice(item.OptionsJSON)
 	imageURLs := parseStringSlice(item.ImageURLsJSON)
 	if item.SourceType == wrongBookSourceAI && !wrongBookItemUsesOriginalImage(item, options, imageURLs) {
-		imageURLs = nil
+		imageURLs = []string{}
 	}
 	return &dto.WrongBookItemVO{
 		ID:              item.ID,
@@ -1152,6 +1152,9 @@ func parseStringSlice(value string) []string {
 	}
 	var result []string
 	if err := json.Unmarshal([]byte(value), &result); err != nil {
+		return []string{}
+	}
+	if result == nil {
 		return []string{}
 	}
 	return result

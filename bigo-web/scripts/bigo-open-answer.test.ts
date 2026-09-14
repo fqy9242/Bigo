@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { getMarkdownEditorValue } from '../src/utils/bigo/markdown-editor'
 import { renderQuestionMarkdown } from '../src/utils/bigo/markdown'
 import { createLatestRequestGuard } from '../src/utils/bigo/latest-request'
+import { normalizeWrongBookItem } from '../src/utils/bigo/wrong-book'
 import {
   buildOpenUserAnswer,
   getOpenAnswerSlots,
@@ -23,6 +24,10 @@ const firstItemsRequest = latestItemsRequest.begin()
 const secondItemsRequest = latestItemsRequest.begin()
 assert.equal(latestItemsRequest.isLatest(firstItemsRequest), false)
 assert.equal(latestItemsRequest.isLatest(secondItemsRequest), true)
+
+const normalizedWrongBookItem = normalizeWrongBookItem({ options: null, imageUrls: null })
+assert.deepEqual(normalizedWrongBookItem.options, [])
+assert.deepEqual(normalizedWrongBookItem.imageUrls, [])
 
 assert.equal(
   renderQuestionMarkdown(
