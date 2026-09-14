@@ -992,7 +992,7 @@ func (s *AiService) ParseWrongBookQuestions(
 	messages := []llms.MessageContent{llms.TextParts(
 		schema.ChatMessageTypeSystem,
 		`你是 Bigo 的错题录入助手。请只根据用户本次发送的文字和题图提取需要收录的题目；历史对话仅用于理解用户的补充说明，不得重复提取历史题目。
-必须返回 JSON 对象：{"questions":[{"title":"题干 Markdown","type":"single|multi|judge|blank|open","chapter":"章节，可空","options":["A. ..."],"answer":"答案，可空","analysis":"解析，可空","subQuestions":[]}],"warnings":[]}。
+必须返回 JSON 对象：{"questions":[{"title":"题干 Markdown","type":"single|multi|judge|blank|open","chapter":"章节，可空","options":["A. ..."],"answer":"答案，可空","analysis":"解析，可空","subQuestions":[]}],"warnings":[]}。questions 数组中的每一项必须是 JSON 对象，禁止返回字符串。
 图片中有多道题时全部提取；看不清的内容应在 warnings 说明，不得臆造。即使用户只描述了一道错题，也要整理为一条 question。不要输出 JSON 之外的文字。`,
 	)}
 	for _, historyMessage := range history {
@@ -1652,10 +1652,79 @@ func parseAIQuestionPayload(raw string) (aiQuestionParsePayload, error) {
 		}
 		return payload, errors.New("未找到完整 JSON 对象，模型输出可能被截断")
 	}
-	if err := json.Unmarshal([]byte(jsonText), &payload); err != nil {
+	var envelope struct {
+		Questions json.RawMessage `json:"questions"`
+		Warnings  []string        `json:"warnings"`
+	}
+	if err := json.Unmarshal([]byte(jsonText), &envelope); err != nil {
 		return payload, err
 	}
+	questions, err := decodeAIQuestionDrafts(envelope.Questions, 0)
+	if err != nil {
+		return payload, err
+	}
+	payload.Questions = questions
+	payload.Warnings = envelope.Warnings
 	return payload, nil
+}
+
+func decodeAIQuestionDrafts(raw json.RawMessage, depth int) ([]dto.AIQuestionDraftVO, error) {
+	if depth > 4 {
+		return nil, errors.New("questions 字段嵌套层级过深")
+	}
+	value := bytes.TrimSpace(raw)
+	if len(value) == 0 || bytes.Equal(value, []byte("null")) {
+		return nil, nil
+	}
+
+	switch value[0] {
+	case '[':
+		var items []json.RawMessage
+		if err := json.Unmarshal(value, &items); err != nil {
+			return nil, err
+		}
+		questions := make([]dto.AIQuestionDraftVO, 0, len(items))
+		for _, item := range items {
+			decoded, err := decodeAIQuestionDrafts(item, depth+1)
+			if err != nil {
+				return nil, err
+			}
+			questions = append(questions, decoded...)
+		}
+		return questions, nil
+	case '{':
+		var object map[string]json.RawMessage
+		if err := json.Unmarshal(value, &object); err != nil {
+			return nil, err
+		}
+		if nested, ok := object["questions"]; ok {
+			if _, hasTitle := object["title"]; !hasTitle {
+				return decodeAIQuestionDrafts(nested, depth+1)
+			}
+		}
+		var question dto.AIQuestionDraftVO
+		if err := json.Unmarshal(value, &question); err != nil {
+			return nil, err
+		}
+		return []dto.AIQuestionDraftVO{question}, nil
+	case '"':
+		var text string
+		if err := json.Unmarshal(value, &text); err != nil {
+			return nil, err
+		}
+		text = strings.TrimSpace(text)
+		if text == "" {
+			return nil, nil
+		}
+		nested := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(text, "```json"), "```"))
+		nested = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(nested, "```"), "```"))
+		if json.Valid([]byte(nested)) {
+			return decodeAIQuestionDrafts(json.RawMessage(nested), depth+1)
+		}
+		return []dto.AIQuestionDraftVO{{Title: text, Type: "open"}}, nil
+	default:
+		return nil, errors.New("questions 字段必须是题目对象、数组或题目文字")
+	}
 }
 
 func parseOpenQuestionGradePayload(raw string) (aiOpenQuestionGradePayload, error) {

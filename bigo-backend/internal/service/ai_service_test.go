@@ -278,6 +278,52 @@ func TestParseAIQuestionPayloadExtractsFencedJSONObject(t *testing.T) {
 	}
 }
 
+func TestParseAIQuestionPayloadAcceptsStringQuestions(t *testing.T) {
+	tests := []struct {
+		name          string
+		raw           string
+		expectedTitle string
+		expectedType  string
+	}{
+		{
+			name:          "plain string item",
+			raw:           `{"questions":["请说明时间复杂度与空间复杂度的区别"],"warnings":[]}`,
+			expectedTitle: "请说明时间复杂度与空间复杂度的区别",
+			expectedType:  "open",
+		},
+		{
+			name:          "encoded object item",
+			raw:           `{"questions":["{\"title\":\"2+2 等于多少？\",\"type\":\"single\",\"options\":[\"3\",\"4\"],\"answer\":\"B\"}"],"warnings":[]}`,
+			expectedTitle: "2+2 等于多少？",
+			expectedType:  "single",
+		},
+		{
+			name:          "encoded questions array",
+			raw:           `{"questions":"[{\"title\":\"什么是虚拟内存？\",\"type\":\"open\"}]","warnings":[]}`,
+			expectedTitle: "什么是虚拟内存？",
+			expectedType:  "open",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			payload, err := parseAIQuestionPayload(test.raw)
+			if err != nil {
+				t.Fatalf("expected string question payload to be accepted, got: %v", err)
+			}
+			if len(payload.Questions) != 1 {
+				t.Fatalf("expected one question, got %d", len(payload.Questions))
+			}
+			if payload.Questions[0].Title != test.expectedTitle {
+				t.Fatalf("expected title %q, got %q", test.expectedTitle, payload.Questions[0].Title)
+			}
+			if payload.Questions[0].Type != test.expectedType {
+				t.Fatalf("expected type %q, got %q", test.expectedType, payload.Questions[0].Type)
+			}
+		})
+	}
+}
+
 func TestParseAIQuestionPayloadReportsTruncatedJSON(t *testing.T) {
 	_, err := parseAIQuestionPayload("{\"questions\":[{\"title\":\"题干\"")
 
