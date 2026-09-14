@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+	"time"
+
+	"bigo-backend-go/internal/model"
 )
 
 func TestWriteBase64MailPartWrapsLines(t *testing.T) {
@@ -15,5 +18,55 @@ func TestWriteBase64MailPartWrapsLines(t *testing.T) {
 		if len(line) > 76 {
 			t.Fatalf("base64 line exceeds 76 characters: %d", len(line))
 		}
+	}
+}
+
+func TestNextDailyReminderRunUsesSixThirty(t *testing.T) {
+	location := time.FixedZone("CST", 8*60*60)
+	tests := []struct {
+		name string
+		now  time.Time
+		want time.Time
+	}{
+		{
+			name: "before daily run",
+			now:  time.Date(2026, time.September, 14, 6, 29, 0, 0, location),
+			want: time.Date(2026, time.September, 14, 6, 30, 0, 0, location),
+		},
+		{
+			name: "after daily run",
+			now:  time.Date(2026, time.September, 14, 6, 31, 0, 0, location),
+			want: time.Date(2026, time.September, 15, 6, 30, 0, 0, location),
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := nextDailyReminderRun(test.now); !got.Equal(test.want) {
+				t.Fatalf("expected next run %v, got %v", test.want, got)
+			}
+		})
+	}
+}
+
+func TestReminderWasSentForDueDateIgnoresTimeOfDay(t *testing.T) {
+	location := time.FixedZone("CST", 8*60*60)
+	due := time.Date(2026, time.September, 14, 18, 20, 0, 0, location)
+	sentSameDay := time.Date(2026, time.September, 14, 6, 30, 0, 0, location)
+	sentPreviousDay := time.Date(2026, time.September, 13, 6, 30, 0, 0, location)
+
+	if !reminderWasSentForDueDate(model.WrongBookItem{NextReviewAt: &due, ReminderSentAt: &sentSameDay}) {
+		t.Fatal("expected a same-day reminder to count as sent")
+	}
+	if reminderWasSentForDueDate(model.WrongBookItem{NextReviewAt: &due, ReminderSentAt: &sentPreviousDay}) {
+		t.Fatal("expected a previous-day reminder not to cover a later due date")
+	}
+}
+
+func TestReminderDueDayEndIncludesWholeCalendarDay(t *testing.T) {
+	location := time.FixedZone("CST", 8*60*60)
+	now := time.Date(2026, time.September, 14, 6, 30, 0, 0, location)
+	want := time.Date(2026, time.September, 15, 0, 0, 0, 0, location)
+	if got := reminderDueDayEnd(now); !got.Equal(want) {
+		t.Fatalf("expected due day end %v, got %v", want, got)
 	}
 }

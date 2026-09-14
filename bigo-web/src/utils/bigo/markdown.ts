@@ -161,6 +161,10 @@ function protectMath(value: string): { source: string; rendered: string[] } {
   }
 
   let source = value
+  source = source.replace(
+    /\\begin\{(cases|aligned|alignedat|array|matrix|pmatrix|bmatrix|Bmatrix|vmatrix|Vmatrix|gathered)\}[\s\S]+?\\end\{\1\}/g,
+    (original) => store(original, true, original)
+  )
   source = source.replace(/\$\$([\s\S]+?)\$\$/g, (original, formula) =>
     store(formula, true, original)
   )

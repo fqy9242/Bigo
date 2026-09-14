@@ -992,7 +992,8 @@ func (s *AiService) ParseWrongBookQuestions(
 	messages := []llms.MessageContent{llms.TextParts(
 		schema.ChatMessageTypeSystem,
 		`你是 Bigo 的错题录入助手。请只根据用户本次发送的文字和题图提取需要收录的题目；历史对话仅用于理解用户的补充说明，不得重复提取历史题目。
-必须返回 JSON 对象：{"questions":[{"title":"题干 Markdown","type":"single|multi|judge|blank|open","chapter":"章节，可空","options":["A. ..."],"answer":"答案，可空","analysis":"解析，可空","subQuestions":[]}],"warnings":[]}。questions 数组中的每一项必须是 JSON 对象，禁止返回字符串。
+必须返回 JSON 对象：{"questions":[{"title":"题干 Markdown","type":"single|multi|judge|blank|open","chapter":"章节，可空","options":["A. ..."],"answer":"答案，可空","analysis":"解析，可空","subQuestions":[],"useOriginalImage":false}],"warnings":[]}。questions 数组中的每一项必须是 JSON 对象，禁止返回字符串。
+只有当题干、公式、表格和全部选项都能被完整准确地还原为 Markdown/LaTeX，且原图不是解题必要信息时，useOriginalImage 才能为 false；任何文字不清、公式结构不确定、选项缺失，或题目依赖图表、拓扑图、电路图、流程图时都必须为 true。LaTeX 必须使用 $...$、$$...$$、\\(...\\) 或 \\[...\\] 定界。
 图片中有多道题时全部提取；看不清的内容应在 warnings 说明，不得臆造。即使用户只描述了一道错题，也要整理为一条 question。不要输出 JSON 之外的文字。`,
 	)}
 	for _, historyMessage := range history {
@@ -1230,6 +1231,10 @@ func mergeAIQuestionDraft(existing dto.AIQuestionDraftVO, incoming dto.AIQuestio
 	}
 	if len(incoming.SubQuestions) > len(existing.SubQuestions) {
 		existing.SubQuestions = incoming.SubQuestions
+	}
+	if incoming.UseOriginalImage != nil &&
+		(existing.UseOriginalImage == nil || *incoming.UseOriginalImage) {
+		existing.UseOriginalImage = incoming.UseOriginalImage
 	}
 
 	return existing
@@ -1836,14 +1841,15 @@ func normalizeAIQuestionDrafts(items []dto.AIQuestionDraftVO) []dto.AIQuestionDr
 		}
 
 		results = append(results, dto.AIQuestionDraftVO{
-			TempID:       fmt.Sprintf("ai-%d", len(results)+1),
-			Title:        title,
-			Type:         questionType,
-			Chapter:      strings.TrimSpace(item.Chapter),
-			Options:      options,
-			Answer:       strings.TrimSpace(item.Answer),
-			Analysis:     strings.TrimSpace(item.Analysis),
-			SubQuestions: subQuestions,
+			TempID:           fmt.Sprintf("ai-%d", len(results)+1),
+			Title:            title,
+			Type:             questionType,
+			Chapter:          strings.TrimSpace(item.Chapter),
+			Options:          options,
+			Answer:           strings.TrimSpace(item.Answer),
+			Analysis:         strings.TrimSpace(item.Analysis),
+			SubQuestions:     subQuestions,
+			UseOriginalImage: item.UseOriginalImage,
 		})
 	}
 	return results

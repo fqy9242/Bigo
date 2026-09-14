@@ -183,14 +183,15 @@ type QuestionImportResultVO struct {
 }
 
 type AIQuestionDraftVO struct {
-	TempID       string              `json:"tempId"`
-	Title        string              `json:"title"`
-	Type         string              `json:"type"`
-	Chapter      string              `json:"chapter"`
-	Options      []string            `json:"options"`
-	Answer       string              `json:"answer"`
-	Analysis     string              `json:"analysis"`
-	SubQuestions []OpenSubQuestionVO `json:"subQuestions"`
+	TempID           string              `json:"tempId"`
+	Title            string              `json:"title"`
+	Type             string              `json:"type"`
+	Chapter          string              `json:"chapter"`
+	Options          []string            `json:"options"`
+	Answer           string              `json:"answer"`
+	Analysis         string              `json:"analysis"`
+	SubQuestions     []OpenSubQuestionVO `json:"subQuestions"`
+	UseOriginalImage *bool               `json:"useOriginalImage,omitempty"`
 }
 
 type AIQuestionParseResultVO struct {

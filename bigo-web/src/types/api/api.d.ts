@@ -333,6 +333,7 @@ declare namespace Api {
       answer?: string
       analysis?: string
       subQuestions?: OpenSubQuestion[]
+      useOriginalImage?: boolean
     }
 
     interface AIQuestionParseResult {

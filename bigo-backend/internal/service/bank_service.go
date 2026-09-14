@@ -2730,7 +2730,7 @@ func parseOptionsFromDB(raw string) []string {
 	return cleanOptionList(lines)
 }
 
-func buildPaperPDF(bankName string, chapterName string, questions []dto.BankQuestionVO, options paperBuildOptions) ([]byte, error) {
+func buildPaperGofpdf(bankName string, chapterName string, questions []dto.BankQuestionVO, options paperBuildOptions) ([]byte, error) {
 	fontPath, err := resolvePDFFontPath()
 	if err != nil {
 		return nil, err

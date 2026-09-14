@@ -9,11 +9,62 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
+	"time"
 
 	"bigo-backend-go/internal/model/dto"
 	"github.com/jung-kurt/gofpdf"
 )
+
+func TestBuildPaperHTMLDocumentHydratesMarkdownLatexAndKeepsBlankAnswerSpace(t *testing.T) {
+	document, err := buildPaperHTMLDocument(
+		"数据结构复习卷",
+		"树与图",
+		[]dto.BankQuestionVO{{
+			ID:       1,
+			Type:     "open",
+			Title:    "## 算法题\n请分析复杂度 $O(n\\log n)$，并求解：\\begin{cases}x+y=2 \\\\ x-y=0\\end{cases}",
+			Answer:   "**答案：** $x=1,y=1$",
+			Analysis: "| 步骤 | 说明 |\n| --- | --- |\n| 1 | 化简 |",
+		}},
+		paperBuildOptions{IncludeAnswerSheet: true},
+		time.Date(2026, 9, 14, 8, 0, 0, 0, time.Local),
+		"file:///paper-regular.ttf",
+		"file:///paper-bold.ttf",
+		"file:///katex.min.css",
+		"file:///katex.min.js",
+		"file:///paper-renderer.js",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, expected := range []string{
+		`data-markdown-index="0"`,
+		`id="paper-markdown-data"`,
+		`O(n\\log n)`,
+		`\\begin{cases}`,
+		`height:56mm`,
+		`参考答案与解析`,
+		`file:///katex.min.js`,
+	} {
+		if !strings.Contains(document, expected) {
+			t.Fatalf("expected HTML paper to contain %q", expected)
+		}
+	}
+	if strings.Contains(document, "答题留白</div>") {
+		t.Fatal("answer area should be visually blank")
+	}
+}
+
+func TestPaperHTMLOptionsUseTwoColumnsOnlyForShortText(t *testing.T) {
+	if !paperHTMLOptionsUseTwoColumns([]string{"$O(n)$", "$O(n^2)$"}) {
+		t.Fatal("expected short Markdown/LaTeX options to use two columns")
+	}
+	if paperHTMLOptionsUseTwoColumns([]string{"![图](https://example.com/a.png)", "普通选项"}) {
+		t.Fatal("expected image options to use one column")
+	}
+}
 
 func TestPaperAnswerAreaReservesBlankSpaceWithoutGuideLines(t *testing.T) {
 	pdf := gofpdf.New("P", "mm", "A4", "")

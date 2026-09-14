@@ -1,0 +1,254 @@
+(function () {
+  'use strict'
+
+  const safeURLPattern = /^(https?:\/\/|data:image\/)/i
+
+  function escapeHTML(value) {
+    return String(value || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;')
+  }
+
+  function escapeAttribute(value) {
+    return escapeHTML(value).replace(/`/g, '&#96;')
+  }
+
+  function normalizeSafeURL(value) {
+    const url = String(value || '').trim()
+    return safeURLPattern.test(url) ? escapeAttribute(url) : ''
+  }
+
+  function mathPlaceholder(index) {
+    return `@@BIGOMATH${index}@@`
+  }
+
+  function protectMath(value) {
+    const rendered = []
+    const store = (formula, displayMode, original) => {
+      const normalized = String(formula || '').trim()
+      if (!normalized) return original
+      const index = rendered.length
+      rendered.push(
+        window.katex.renderToString(normalized, {
+          displayMode,
+          throwOnError: false,
+          strict: false,
+          output: 'html'
+        })
+      )
+      return mathPlaceholder(index)
+    }
+
+    let source = value
+    source = source.replace(
+      /\\begin\{(cases|aligned|alignedat|array|matrix|pmatrix|bmatrix|Bmatrix|vmatrix|Vmatrix|gathered)\}[\s\S]+?\\end\{\1\}/g,
+      (original) => store(original, true, original)
+    )
+    source = source.replace(/\$\$([\s\S]+?)\$\$/g, (original, formula) =>
+      store(formula, true, original)
+    )
+    source = source.replace(/\\\[([\s\S]+?)\\\]/g, (original, formula) =>
+      store(formula, true, original)
+    )
+    source = source.replace(/\\\$([\s\S]+?)\\\$/g, (original, formula) =>
+      store(formula, false, original)
+    )
+    source = source.replace(/\\\(([\s\S]+?)\\\)/g, (original, formula) =>
+      store(formula, false, original)
+    )
+    source = source.replace(/(^|[^\\])\$([^$\n]+?)\$/g, (original, prefix, formula) => {
+      return prefix + store(formula, false, original.slice(prefix.length))
+    })
+    return { source, rendered }
+  }
+
+  function renderInline(value) {
+    const protectedMath = protectMath(value)
+    let html = escapeHTML(protectedMath.source)
+    html = html.replace(
+      /!\[([^\]]*)\]\(([^)\s]+)(?:\s+&quot;[^&]*&quot;)?\)/g,
+      (_match, alt, url) => {
+        const safeURL = normalizeSafeURL(url)
+        return safeURL
+          ? `<img src="${safeURL}" alt="${escapeAttribute(alt)}">`
+          : escapeHTML(alt)
+      }
+    )
+    html = html.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_match, label, url) => {
+      return normalizeSafeURL(url) ? label : escapeHTML(label)
+    })
+    html = html.replace(/`([^`]+)`/g, '<code>$1</code>')
+    html = html.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    html = html.replace(/__([^_]+)__/g, '<strong>$1</strong>')
+    html = html.replace(/\*([^*]+)\*/g, '<em>$1</em>')
+    protectedMath.rendered.forEach((math, index) => {
+      html = html.split(mathPlaceholder(index)).join(math)
+    })
+    return html
+  }
+
+  function splitTableRow(line) {
+    const value = String(line || '').trim()
+    const normalized = value.startsWith('|') ? value.slice(1) : value
+    return (normalized.endsWith('|') ? normalized.slice(0, -1) : normalized).split('|')
+  }
+
+  function isTableRow(line) {
+    const value = String(line || '').trim()
+    return value.includes('|') && value.replace(/\|/g, '').trim() !== ''
+  }
+
+  function isTableSeparator(line) {
+    const cells = splitTableRow(line)
+    return cells.length > 0 && cells.every((cell) => /^:?-{3,}:?$/.test(cell.trim()))
+  }
+
+  function isTableStart(lines, index) {
+    return isTableRow(lines[index]) && index + 1 < lines.length && isTableSeparator(lines[index + 1])
+  }
+
+  function isBlockStart(lines, index) {
+    const trimmed = lines[index].trim()
+    return (
+      /^```/.test(trimmed) ||
+      /^(#{1,6})\s+/.test(trimmed) ||
+      /^(-{3,}|\*{3,}|_{3,})$/.test(trimmed) ||
+      /^>\s?/.test(trimmed) ||
+      /^[-*]\s+/.test(trimmed) ||
+      /^\d+\.\s+/.test(trimmed) ||
+      isTableStart(lines, index)
+    )
+  }
+
+  function renderTable(lines) {
+    const header = splitTableRow(lines[0])
+    const body = lines.slice(2).map(splitTableRow)
+    return `<table><thead><tr>${header
+      .map((cell) => `<th>${renderInline(cell.trim())}</th>`)
+      .join('')}</tr></thead><tbody>${body
+      .map(
+        (row) => `<tr>${row.map((cell) => `<td>${renderInline(cell.trim())}</td>`).join('')}</tr>`
+      )
+      .join('')}</tbody></table>`
+  }
+
+  function renderMarkdown(markdown) {
+    const source = String(markdown || '').trim()
+    if (!source) return ''
+    const lines = source.replace(/\r\n/g, '\n').split('\n')
+    const blocks = []
+    let index = 0
+    while (index < lines.length) {
+      const trimmed = lines[index].trim()
+      if (!trimmed) {
+        index++
+        continue
+      }
+      const codeStart = trimmed.match(/^```([\w-]*)\s*$/)
+      if (codeStart) {
+        const codeLines = []
+        index++
+        while (index < lines.length && !lines[index].trim().startsWith('```')) {
+          codeLines.push(lines[index++])
+        }
+        if (index < lines.length) index++
+        blocks.push(`<pre><code>${escapeHTML(codeLines.join('\n'))}</code></pre>`)
+        continue
+      }
+      const heading = trimmed.match(/^(#{1,6})\s+(.+)$/)
+      if (heading) {
+        const level = Math.min(heading[1].length, 6)
+        blocks.push(`<h${level}>${renderInline(heading[2])}</h${level}>`)
+        index++
+        continue
+      }
+      if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+        blocks.push('<hr>')
+        index++
+        continue
+      }
+      if (isTableStart(lines, index)) {
+        const tableLines = [lines[index], lines[index + 1]]
+        index += 2
+        while (index < lines.length && isTableRow(lines[index])) tableLines.push(lines[index++])
+        blocks.push(renderTable(tableLines))
+        continue
+      }
+      if (/^>\s?/.test(trimmed)) {
+        const quoteLines = []
+        while (index < lines.length && /^>\s?/.test(lines[index].trim())) {
+          quoteLines.push(lines[index++].trim().replace(/^>\s?/, ''))
+        }
+        blocks.push(`<blockquote>${renderMarkdown(quoteLines.join('\n'))}</blockquote>`)
+        continue
+      }
+      if (/^[-*]\s+/.test(trimmed)) {
+        const items = []
+        while (index < lines.length && /^[-*]\s+/.test(lines[index].trim())) {
+          items.push(lines[index++].trim().replace(/^[-*]\s+/, ''))
+        }
+        blocks.push(`<ul>${items.map((item) => `<li>${renderInline(item)}</li>`).join('')}</ul>`)
+        continue
+      }
+      if (/^\d+\.\s+/.test(trimmed)) {
+        const items = []
+        while (index < lines.length && /^\d+\.\s+/.test(lines[index].trim())) {
+          items.push(lines[index++].trim().replace(/^\d+\.\s+/, ''))
+        }
+        blocks.push(`<ol>${items.map((item) => `<li>${renderInline(item)}</li>`).join('')}</ol>`)
+        continue
+      }
+      const paragraph = []
+      while (index < lines.length && lines[index].trim() && !isBlockStart(lines, index)) {
+        paragraph.push(lines[index++].trim())
+      }
+      if (paragraph.length === 0) {
+        paragraph.push(trimmed)
+        index++
+      }
+      blocks.push(`<p>${renderInline(paragraph.join('\n')).replace(/\n/g, '<br>')}</p>`)
+    }
+    return blocks.join('\n')
+  }
+
+  function fitWideMath() {
+    document.querySelectorAll('.katex-display').forEach((display) => {
+      const formula = display.querySelector('.katex')
+      if (!formula) return
+      const available = display.clientWidth
+      const actual = formula.scrollWidth
+      if (actual > available && available > 0) {
+        formula.style.fontSize = `${Math.max(0.68, available / actual)}em`
+      }
+    })
+  }
+
+  function hydrate() {
+    const payload = JSON.parse(document.getElementById('paper-markdown-data').textContent || '{}')
+    const values = Array.isArray(payload.values) ? payload.values : []
+    document.querySelectorAll('[data-markdown-index]').forEach((element) => {
+      const index = Number(element.getAttribute('data-markdown-index'))
+      element.innerHTML = renderMarkdown(values[index] || '')
+    })
+    fitWideMath()
+    const images = Array.from(document.images)
+    return Promise.all(
+      images.map((image) => {
+        if (image.complete) return Promise.resolve()
+        return new Promise((resolve) => {
+          image.addEventListener('load', resolve, { once: true })
+          image.addEventListener('error', resolve, { once: true })
+        })
+      })
+    )
+  }
+
+  Promise.resolve(document.fonts && document.fonts.ready)
+    .then(hydrate)
+    .then(() => {
+      document.documentElement.dataset.paperReady = 'true'
+    })
+})()

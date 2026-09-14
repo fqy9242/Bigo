@@ -1,0 +1,470 @@
+package service
+
+import (
+	"context"
+	"embed"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html"
+	"io/fs"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"bigo-backend-go/internal/model/dto"
+)
+
+//go:embed pdf_assets/* pdf_assets/fonts/*
+var paperPDFAssets embed.FS
+
+const paperHTMLRenderTimeout = 45 * time.Second
+
+func buildPaperPDF(bankName string, chapterName string, questions []dto.BankQuestionVO, options paperBuildOptions) ([]byte, error) {
+	data, htmlErr := buildPaperHTMLPDF(bankName, chapterName, questions, options)
+	if htmlErr == nil {
+		return data, nil
+	}
+	data, fallbackErr := buildPaperGofpdf(bankName, chapterName, questions, options)
+	if fallbackErr != nil {
+		return nil, fmt.Errorf("HTML 试卷渲染失败: %v；备用渲染失败: %w", htmlErr, fallbackErr)
+	}
+	return data, nil
+}
+
+func buildPaperHTMLPDF(bankName string, chapterName string, questions []dto.BankQuestionVO, options paperBuildOptions) ([]byte, error) {
+	chromePath, err := resolvePaperChromePath()
+	if err != nil {
+		return nil, err
+	}
+	fontPath, err := resolvePDFFontPath()
+	if err != nil {
+		return nil, err
+	}
+	boldFontPath := resolvePDFBoldFontPath(fontPath)
+	questions = localizePaperQuestionImages(questions)
+
+	tempDir, err := os.MkdirTemp("", "bigo-paper-*")
+	if err != nil {
+		return nil, fmt.Errorf("创建 PDF 临时目录失败: %w", err)
+	}
+	defer os.RemoveAll(tempDir)
+
+	assetsDir := filepath.Join(tempDir, "assets")
+	if err := writePaperPDFAssets(assetsDir); err != nil {
+		return nil, err
+	}
+	regularCopy := filepath.Join(assetsDir, "paper-regular.ttf")
+	boldCopy := filepath.Join(assetsDir, "paper-bold.ttf")
+	if err := copyPaperFile(fontPath, regularCopy); err != nil {
+		return nil, fmt.Errorf("复制 PDF 字体失败: %w", err)
+	}
+	if err := copyPaperFile(boldFontPath, boldCopy); err != nil {
+		return nil, fmt.Errorf("复制 PDF 粗体失败: %w", err)
+	}
+
+	document, err := buildPaperHTMLDocument(
+		bankName,
+		chapterName,
+		questions,
+		options,
+		time.Now(),
+		paperFileURL(filepath.Join(assetsDir, "paper-regular.ttf")),
+		paperFileURL(filepath.Join(assetsDir, "paper-bold.ttf")),
+		paperFileURL(filepath.Join(assetsDir, "katex.min.css")),
+		paperFileURL(filepath.Join(assetsDir, "katex.min.js")),
+		paperFileURL(filepath.Join(assetsDir, "paper-renderer.js")),
+	)
+	if err != nil {
+		return nil, err
+	}
+	htmlPath := filepath.Join(tempDir, "paper.html")
+	if err := os.WriteFile(htmlPath, []byte(document), 0o600); err != nil {
+		return nil, fmt.Errorf("写入 PDF 页面失败: %w", err)
+	}
+	pdfPath := filepath.Join(tempDir, "paper.pdf")
+	profileDir := filepath.Join(tempDir, "chrome-profile")
+
+	ctx, cancel := context.WithTimeout(context.Background(), paperHTMLRenderTimeout)
+	defer cancel()
+	command := exec.CommandContext(
+		ctx,
+		chromePath,
+		"--headless",
+		"--no-sandbox",
+		"--disable-gpu",
+		"--disable-dev-shm-usage",
+		"--allow-file-access-from-files",
+		"--run-all-compositor-stages-before-draw",
+		"--virtual-time-budget=8000",
+		"--no-pdf-header-footer",
+		"--user-data-dir="+profileDir,
+		"--print-to-pdf="+pdfPath,
+		paperFileURL(htmlPath),
+	)
+	if output, runErr := command.CombinedOutput(); runErr != nil {
+		if ctx.Err() != nil {
+			return nil, errors.New("HTML 试卷渲染超时")
+		}
+		message := strings.TrimSpace(string(output))
+		if len(message) > 500 {
+			message = message[:500]
+		}
+		return nil, fmt.Errorf("Chrome 生成 PDF 失败: %w (%s)", runErr, message)
+	}
+	data, err := os.ReadFile(pdfPath)
+	if err != nil {
+		return nil, fmt.Errorf("读取 HTML 试卷 PDF 失败: %w", err)
+	}
+	if len(data) < 5 || string(data[:5]) != "%PDF-" {
+		return nil, errors.New("HTML 试卷渲染结果不是有效 PDF")
+	}
+	return data, nil
+}
+
+func resolvePaperChromePath() (string, error) {
+	candidates := []string{}
+	if configured := strings.TrimSpace(os.Getenv("BIGO_PDF_CHROME")); configured != "" {
+		candidates = append(candidates, configured)
+	}
+	for _, executable := range []string{"google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "chrome", "msedge"} {
+		if resolved, err := exec.LookPath(executable); err == nil {
+			candidates = append(candidates, resolved)
+		}
+	}
+	candidates = append(candidates,
+		`C:\Program Files\Google\Chrome\Application\chrome.exe`,
+		`C:\Program Files (x86)\Google\Chrome\Application\chrome.exe`,
+		`C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe`,
+		`C:\Program Files\Microsoft\Edge\Application\msedge.exe`,
+	)
+	for _, candidate := range candidates {
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			return candidate, nil
+		}
+	}
+	return "", errors.New("未找到 Chrome/Chromium，无法启用 Markdown 与 LaTeX PDF 渲染")
+}
+
+func writePaperPDFAssets(targetDir string) error {
+	return fs.WalkDir(paperPDFAssets, "pdf_assets", func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		relative, err := filepath.Rel("pdf_assets", path)
+		if err != nil || relative == "." {
+			return err
+		}
+		target := filepath.Join(targetDir, relative)
+		if entry.IsDir() {
+			return os.MkdirAll(target, 0o700)
+		}
+		data, err := paperPDFAssets.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+			return err
+		}
+		return os.WriteFile(target, data, 0o600)
+	})
+}
+
+func copyPaperFile(source, target string) error {
+	data, err := os.ReadFile(source)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(target, data, 0o600)
+}
+
+func paperFileURL(filename string) string {
+	absolute, err := filepath.Abs(filename)
+	if err != nil {
+		absolute = filename
+	}
+	path := filepath.ToSlash(absolute)
+	if filepath.VolumeName(absolute) != "" && !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	return (&url.URL{Scheme: "file", Path: path}).String()
+}
+
+func localizePaperQuestionImages(questions []dto.BankQuestionVO) []dto.BankQuestionVO {
+	localized := make([]dto.BankQuestionVO, len(questions))
+	for index, question := range questions {
+		localized[index] = question
+		localized[index].Title = localizePaperMarkdownImages(question.Title)
+		localized[index].Answer = localizePaperMarkdownImages(question.Answer)
+		localized[index].Analysis = localizePaperMarkdownImages(question.Analysis)
+		localized[index].Options = append([]string(nil), question.Options...)
+		for optionIndex := range localized[index].Options {
+			localized[index].Options[optionIndex] = localizePaperMarkdownImages(localized[index].Options[optionIndex])
+		}
+		localized[index].SubQuestions = append([]dto.OpenSubQuestionVO(nil), question.SubQuestions...)
+		for subIndex := range localized[index].SubQuestions {
+			subQuestion := &localized[index].SubQuestions[subIndex]
+			subQuestion.Title = localizePaperMarkdownImages(subQuestion.Title)
+			subQuestion.Answer = localizePaperMarkdownImages(subQuestion.Answer)
+			subQuestion.Analysis = localizePaperMarkdownImages(subQuestion.Analysis)
+		}
+	}
+	return localized
+}
+
+func localizePaperMarkdownImages(value string) string {
+	matches := paperMarkdownImagePattern.FindAllStringSubmatchIndex(value, -1)
+	if len(matches) == 0 {
+		return value
+	}
+	var builder strings.Builder
+	cursor := 0
+	for _, match := range matches {
+		builder.WriteString(value[cursor:match[4]])
+		source := strings.TrimSpace(value[match[4]:match[5]])
+		if data, _, _, err := loadPaperImage(source); err == nil {
+			builder.WriteString("data:image/png;base64,")
+			builder.WriteString(base64.StdEncoding.EncodeToString(data))
+		} else {
+			builder.WriteString(source)
+		}
+		builder.WriteString(value[match[5]:match[1]])
+		cursor = match[1]
+	}
+	builder.WriteString(value[cursor:])
+	return builder.String()
+}
+
+type paperHTMLBuilder struct {
+	body           strings.Builder
+	markdownValues []string
+}
+
+func (builder *paperHTMLBuilder) markdown(value, className string) string {
+	index := len(builder.markdownValues)
+	builder.markdownValues = append(builder.markdownValues, strings.TrimSpace(value))
+	return fmt.Sprintf(
+		`<div class="markdown-body %s" data-markdown-index="%d"></div>`,
+		html.EscapeString(className),
+		index,
+	)
+}
+
+func buildPaperHTMLDocument(
+	bankName string,
+	chapterName string,
+	questions []dto.BankQuestionVO,
+	options paperBuildOptions,
+	generatedAt time.Time,
+	regularFontURL string,
+	boldFontURL string,
+	katexCSSURL string,
+	katexJSURL string,
+	rendererJSURL string,
+) (string, error) {
+	title := strings.TrimSpace(bankName)
+	if title == "" {
+		title = "试卷"
+	}
+	builder := &paperHTMLBuilder{}
+	builder.writeCover(title, chapterName, len(questions), generatedAt, options)
+
+	questionIndex := 1
+	for sectionIndex, section := range buildPaperQuestionSections(questions) {
+		builder.writeSection(sectionIndex+1, section, options.QuestionScores)
+		for _, question := range section.Questions {
+			builder.writeQuestion(questionIndex, question, options)
+			questionIndex++
+		}
+	}
+
+	if options.IncludeAnswerSheet {
+		builder.writeAnswers(title, questions, options)
+	}
+
+	payload, err := json.Marshal(map[string]any{"values": builder.markdownValues})
+	if err != nil {
+		return "", fmt.Errorf("序列化 PDF 内容失败: %w", err)
+	}
+	return fmt.Sprintf(`<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>%s</title>
+<link rel="stylesheet" href="%s">
+<style>%s</style>
+</head>
+<body>
+<main class="paper">%s</main>
+<script id="paper-markdown-data" type="application/json">%s</script>
+<script src="%s"></script>
+<script src="%s"></script>
+</body>
+</html>`,
+		html.EscapeString(title),
+		html.EscapeString(katexCSSURL),
+		paperHTMLStyles(regularFontURL, boldFontURL),
+		builder.body.String(),
+		payload,
+		html.EscapeString(katexJSURL),
+		html.EscapeString(rendererJSURL),
+	), nil
+}
+
+func (builder *paperHTMLBuilder) writeCover(title, chapterName string, questionCount int, generatedAt time.Time, options paperBuildOptions) {
+	meta := make([]string, 0, 4)
+	if chapter := strings.TrimSpace(chapterName); chapter != "" {
+		meta = append(meta, "范围："+chapter)
+	}
+	meta = append(meta, fmt.Sprintf("共 %d 题", questionCount))
+	if options.HasConfiguredScores {
+		meta = append(meta, "满分 "+formatPaperScore(options.TotalScore)+" 分")
+	}
+	meta = append(meta, "生成日期 "+generatedAt.Format("2006-01-02"))
+
+	builder.body.WriteString(`<header class="paper-header">`)
+	builder.body.WriteString(`<h1>` + html.EscapeString(title) + `</h1>`)
+	builder.body.WriteString(`<p class="paper-meta">` + html.EscapeString(strings.Join(meta, "　　")) + `</p>`)
+	if code := strings.TrimSpace(options.PaperCode); code != "" {
+		builder.body.WriteString(`<p class="paper-code">试卷编号：` + html.EscapeString(code) + `</p>`)
+	}
+	builder.body.WriteString(`<div class="candidate-fields"><div><b>姓名：</b><span></span></div><div><b>得分：</b><span></span></div></div>`)
+	builder.body.WriteString(`</header>`)
+}
+
+func (builder *paperHTMLBuilder) writeSection(index int, section paperQuestionSection, scores map[int64]float64) {
+	sectionScore := 0.0
+	for _, question := range section.Questions {
+		sectionScore += scores[question.ID]
+	}
+	label := fmt.Sprintf("%s、%s（共 %d 题）", chineseSectionNumber(index), section.Label, len(section.Questions))
+	if sectionScore > 0 {
+		label = fmt.Sprintf("%s、%s（共 %d 题，共 %s 分）", chineseSectionNumber(index), section.Label, len(section.Questions), formatPaperScore(sectionScore))
+	}
+	builder.body.WriteString(`<h2 class="question-section-title">` + html.EscapeString(label) + `</h2>`)
+}
+
+func (builder *paperHTMLBuilder) writeQuestion(index int, question dto.BankQuestionVO, options paperBuildOptions) {
+	defer builder.body.WriteString(`</article>`)
+	builder.body.WriteString(`<article class="question">`)
+	score := options.QuestionScores[question.ID]
+	prefix := fmt.Sprintf("%d.", index)
+	if score > 0 {
+		prefix = fmt.Sprintf("%d.（%s 分）", index, formatPaperScore(score))
+	}
+	title := strings.TrimSpace(question.Title)
+	_, inline := paperInlineAnswer(question, options.IncludeInlineAnswers)
+	if answer, ok := paperInlineAnswer(question, options.IncludeInlineAnswers); ok {
+		title += "（" + answer + "）"
+	}
+	builder.body.WriteString(`<div class="question-heading"><strong class="question-number">` + html.EscapeString(prefix) + `</strong>`)
+	builder.body.WriteString(builder.markdown(title, "question-title"))
+	builder.body.WriteString(`</div>`)
+
+	cleanOptions := cleanOptionList(question.Options)
+	if len(cleanOptions) > 0 {
+		className := "options"
+		if paperHTMLOptionsUseTwoColumns(cleanOptions) {
+			className += " options-two-columns"
+		}
+		builder.body.WriteString(`<div class="` + className + `">`)
+		for optionIndex, option := range cleanOptions {
+			builder.body.WriteString(`<div class="option"><b>` + string(rune('A'+optionIndex)) + `.</b>`)
+			builder.body.WriteString(builder.markdown(option, "option-content"))
+			builder.body.WriteString(`</div>`)
+		}
+		builder.body.WriteString(`</div>`)
+	}
+
+	questionType := normalizeQuestionType(question.Type)
+	if questionType == "open" && len(question.SubQuestions) > 0 {
+		height := paperOpenSubAnswerHeight(score, len(question.SubQuestions))
+		for subIndex, subQuestion := range question.SubQuestions {
+			builder.body.WriteString(`<div class="sub-question"><div class="sub-heading"><b>（` + fmt.Sprintf("%d", subIndex+1) + `）</b>`)
+			builder.body.WriteString(builder.markdown(subQuestion.Title, "sub-title"))
+			builder.body.WriteString(`</div>`)
+			if options.IncludeInlineAnswers && strings.TrimSpace(subQuestion.Answer) != "" {
+				builder.body.WriteString(`<div class="inline-answer"><b>参考答案：</b>` + builder.markdown(subQuestion.Answer, "answer-content") + `</div>`)
+			} else {
+				builder.writeAnswerSpace(height)
+			}
+			builder.body.WriteString(`</div>`)
+		}
+		return
+	}
+
+	if options.IncludeInlineAnswers && !inline && strings.TrimSpace(question.Answer) != "" {
+		builder.body.WriteString(`<div class="inline-answer"><b>参考答案：</b>` + builder.markdown(question.Answer, "answer-content") + `</div>`)
+	} else if !options.IncludeInlineAnswers {
+		switch questionType {
+		case "open":
+			builder.writeAnswerSpace(paperOpenAnswerHeight(score))
+		case "blank":
+			builder.writeAnswerSpace(12)
+		}
+	}
+}
+
+func (builder *paperHTMLBuilder) writeAnswerSpace(heightMM float64) {
+	builder.body.WriteString(fmt.Sprintf(`<div class="answer-space" style="height:%.0fmm" aria-label="答题留白"></div>`, heightMM))
+}
+
+func (builder *paperHTMLBuilder) writeAnswers(title string, questions []dto.BankQuestionVO, options paperBuildOptions) {
+	builder.body.WriteString(`<section class="answer-sheet"><header><h1>参考答案与解析</h1><p>` + html.EscapeString(title))
+	if code := strings.TrimSpace(options.PaperCode); code != "" {
+		builder.body.WriteString(`　　试卷编号：` + html.EscapeString(code))
+	}
+	builder.body.WriteString(`</p></header>`)
+	answerIndex := 1
+	for sectionIndex, section := range buildPaperQuestionSections(questions) {
+		builder.body.WriteString(`<h2>` + html.EscapeString(chineseSectionNumber(sectionIndex+1)+"、"+section.Label) + `</h2>`)
+		for _, question := range section.Questions {
+			builder.body.WriteString(`<article class="answer-item"><div class="answer-row"><b>` + fmt.Sprintf("%d. 答案：", answerIndex) + `</b>`)
+			builder.body.WriteString(builder.markdown(firstNonEmpty(question.Answer, "-"), "answer-content"))
+			builder.body.WriteString(`</div>`)
+			if strings.TrimSpace(question.Analysis) != "" {
+				builder.body.WriteString(`<div class="answer-row"><b>解析：</b>` + builder.markdown(question.Analysis, "analysis-content") + `</div>`)
+			}
+			for subIndex, subQuestion := range question.SubQuestions {
+				builder.body.WriteString(`<div class="answer-row sub-answer"><b>小问 ` + fmt.Sprintf("%d", subIndex+1) + ` 答案：</b>`)
+				builder.body.WriteString(builder.markdown(firstNonEmpty(subQuestion.Answer, "-"), "answer-content"))
+				builder.body.WriteString(`</div>`)
+				if strings.TrimSpace(subQuestion.Analysis) != "" {
+					builder.body.WriteString(`<div class="answer-row sub-answer"><b>解析：</b>` + builder.markdown(subQuestion.Analysis, "analysis-content") + `</div>`)
+				}
+			}
+			builder.body.WriteString(`</article>`)
+			answerIndex++
+		}
+	}
+	builder.body.WriteString(`</section>`)
+}
+
+func paperHTMLOptionsUseTwoColumns(options []string) bool {
+	if len(options) < 2 {
+		return false
+	}
+	for _, option := range options {
+		plain := stripPaperText(option)
+		if len([]rune(plain)) > 28 || strings.Contains(option, "\n") || paperMarkdownImagePattern.MatchString(option) {
+			return false
+		}
+	}
+	return true
+}
+
+func paperHTMLStyles(regularFontURL, boldFontURL string) string {
+	return fmt.Sprintf(`
+@font-face{font-family:BigoPaper;src:url("%s") format("truetype");font-weight:400;font-style:normal}
+@font-face{font-family:BigoPaper;src:url("%s") format("truetype");font-weight:700;font-style:normal}
+@page{size:A4;margin:17mm 18mm 18mm}@page{@bottom-center{content:"第 " counter(page) " 页";font-family:BigoPaper;font-size:8pt;color:#333}}
+*{box-sizing:border-box}html,body{margin:0;padding:0;background:#fff;color:#000;font-family:BigoPaper,"Microsoft YaHei",sans-serif;font-size:10.5pt;line-height:1.65;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.paper{width:100%%}.paper-header{text-align:center;margin:0 0 9mm}.paper-header h1,.answer-sheet h1{font-size:18pt;line-height:1.35;margin:0 0 3mm;font-weight:700}.paper-meta,.paper-code,.answer-sheet header p{font-size:9pt;margin:1mm 0}.candidate-fields{border-top:.35mm solid #000;margin-top:4mm;padding-top:5mm;display:grid;grid-template-columns:1fr 1fr;gap:14mm;text-align:left}.candidate-fields>div{display:flex;align-items:flex-end}.candidate-fields span{height:6mm;border-bottom:.25mm solid #000;flex:1}
+.question-section-title,.answer-sheet>h2{font-size:12pt;margin:7mm 0 4mm;padding:0 0 1.5mm;border-bottom:.3mm solid #000;break-after:avoid;page-break-after:avoid}.question{margin:0 0 5mm;break-inside:avoid;page-break-inside:avoid}.question-heading,.sub-heading,.option,.inline-answer,.answer-row{display:flex;align-items:flex-start;gap:2mm}.question-number{flex:none;line-height:1.65}.question-title,.sub-title,.option-content,.answer-content,.analysis-content{min-width:0;flex:1}.options{margin:2mm 0 1mm 8mm;display:grid;grid-template-columns:1fr;column-gap:10mm;row-gap:1mm}.options-two-columns{grid-template-columns:1fr 1fr}.option b{flex:none}.sub-question{margin:2mm 0 0 8mm;break-inside:avoid;page-break-inside:avoid}.inline-answer{margin:2mm 0 0 8mm;font-size:9.5pt}.answer-space{width:100%%;border:0;background:transparent}.answer-sheet{break-before:page;page-break-before:always}.answer-sheet header{text-align:center;border-bottom:.35mm solid #000;padding-bottom:3mm;margin-bottom:6mm}.answer-item{padding:0 0 3mm;margin:0 0 3mm;border-bottom:.2mm solid #888;break-inside:avoid;page-break-inside:avoid}.answer-row{margin:1mm 0}.sub-answer{margin-left:7mm}
+.markdown-body{overflow-wrap:anywhere}.markdown-body>:first-child{margin-top:0}.markdown-body>:last-child{margin-bottom:0}.markdown-body p{margin:0 0 1.5mm;white-space:normal}.markdown-body h1,.markdown-body h2,.markdown-body h3,.markdown-body h4,.markdown-body h5,.markdown-body h6{font-size:inherit;line-height:1.5;margin:2mm 0 1mm}.markdown-body ul,.markdown-body ol{margin:1mm 0;padding-left:7mm}.markdown-body blockquote{margin:2mm 0;padding-left:4mm;border-left:.5mm solid #000}.markdown-body pre{margin:2mm 0;padding:2.5mm;border:.25mm solid #666;white-space:pre-wrap;font-family:monospace;font-size:8.8pt}.markdown-body code{font-family:monospace;font-size:.92em}.markdown-body table{width:100%%;border-collapse:collapse;margin:2mm 0;font-size:9pt}.markdown-body th,.markdown-body td{border:.25mm solid #000;padding:1.5mm 2mm;text-align:left;vertical-align:top}.markdown-body img{display:block;max-width:100%%;max-height:105mm;width:auto;height:auto;object-fit:contain;margin:3mm auto}.markdown-body .katex{font-size:1.04em}.markdown-body .katex-display{margin:2.5mm 0;overflow:visible}.markdown-body hr{border:0;border-top:.25mm solid #000;margin:3mm 0}
+`, html.EscapeString(regularFontURL), html.EscapeString(boldFontURL))
+}

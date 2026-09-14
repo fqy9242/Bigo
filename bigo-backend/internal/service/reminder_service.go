@@ -25,8 +25,14 @@ import (
 
 type ReminderService struct {
 	mu     sync.RWMutex
+	sendMu sync.Mutex
 	config config.EmailConfig
 }
+
+const (
+	wrongBookReminderHour   = 6
+	wrongBookReminderMinute = 30
+)
 
 var DefaultReminderService = &ReminderService{}
 
@@ -60,14 +66,14 @@ func (s *ReminderService) Start() {
 		log.Println("Wrong-book email reminders disabled: SMTP is not configured.")
 	}
 	go func() {
-		if s.currentConfig().Enabled() {
+		if s.currentConfig().Enabled() && dailyReminderTimeReached(time.Now()) {
 			if err := s.SendDueReminders(); err != nil {
 				log.Printf("wrong-book reminder scan failed: %v", err)
 			}
 		}
-		ticker := time.NewTicker(time.Hour)
-		defer ticker.Stop()
-		for range ticker.C {
+		for {
+			timer := time.NewTimer(time.Until(nextDailyReminderRun(time.Now())))
+			<-timer.C
 			if !s.currentConfig().Enabled() {
 				continue
 			}
@@ -85,7 +91,7 @@ func (s *ReminderService) ApplyConfig(cfg config.EmailConfig) {
 	s.mu.Lock()
 	s.config = cfg
 	s.mu.Unlock()
-	if cfg.Enabled() {
+	if cfg.Enabled() && dailyReminderTimeReached(time.Now()) {
 		go func() {
 			if err := s.SendDueReminders(); err != nil {
 				log.Printf("wrong-book reminder scan after config update failed: %v", err)
@@ -115,14 +121,16 @@ func (s *ReminderService) SendDueReminders() error {
 	if s == nil || !s.currentConfig().Enabled() {
 		return errors.New("邮件服务尚未配置")
 	}
+	s.sendMu.Lock()
+	defer s.sendMu.Unlock()
 	now := time.Now()
+	dueDayEnd := reminderDueDayEnd(now)
 	var items []model.WrongBookItem
 	if err := repository.DB.
 		Joins("JOIN wrong_book ON wrong_book.id = wrong_book_item.wrong_book_id AND wrong_book.deleted_at IS NULL").
 		Where("wrong_book.reminder_enabled = ? AND wrong_book.email_enabled = ?", true, true).
 		Where("wrong_book.reminder_email <> ''").
-		Where("wrong_book_item.mastered = ? AND wrong_book_item.next_review_at IS NOT NULL AND wrong_book_item.next_review_at <= ?", false, now).
-		Where("wrong_book_item.reminder_sent_at IS NULL OR wrong_book_item.reminder_sent_at < wrong_book_item.next_review_at").
+		Where("wrong_book_item.mastered = ? AND wrong_book_item.next_review_at IS NOT NULL AND wrong_book_item.next_review_at < ?", false, dueDayEnd).
 		Order("wrong_book_item.wrong_book_id asc, wrong_book_item.next_review_at asc").
 		Find(&items).Error; err != nil {
 		return err
@@ -130,6 +138,9 @@ func (s *ReminderService) SendDueReminders() error {
 
 	groups := make(map[int64]*dueReminderGroup)
 	for _, item := range items {
+		if reminderWasSentForDueDate(item) {
+			continue
+		}
 		group := groups[item.WrongBookID]
 		if group == nil {
 			var book model.WrongBook
@@ -164,6 +175,56 @@ func (s *ReminderService) SendDueReminders() error {
 		}
 	}
 	return nil
+}
+
+func nextDailyReminderRun(now time.Time) time.Time {
+	next := time.Date(
+		now.Year(),
+		now.Month(),
+		now.Day(),
+		wrongBookReminderHour,
+		wrongBookReminderMinute,
+		0,
+		0,
+		now.Location(),
+	)
+	if !now.Before(next) {
+		next = next.AddDate(0, 0, 1)
+	}
+	return next
+}
+
+func dailyReminderTimeReached(now time.Time) bool {
+	todayRun := time.Date(
+		now.Year(),
+		now.Month(),
+		now.Day(),
+		wrongBookReminderHour,
+		wrongBookReminderMinute,
+		0,
+		0,
+		now.Location(),
+	)
+	return !now.Before(todayRun)
+}
+
+func reminderDueDayEnd(now time.Time) time.Time {
+	return time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 0, 0, now.Location())
+}
+
+func reminderWasSentForDueDate(item model.WrongBookItem) bool {
+	if item.NextReviewAt == nil || item.ReminderSentAt == nil {
+		return false
+	}
+	dueDate := time.Date(
+		item.NextReviewAt.Year(), item.NextReviewAt.Month(), item.NextReviewAt.Day(),
+		0, 0, 0, 0, item.NextReviewAt.Location(),
+	)
+	sentDate := time.Date(
+		item.ReminderSentAt.Year(), item.ReminderSentAt.Month(), item.ReminderSentAt.Day(),
+		0, 0, 0, 0, item.ReminderSentAt.Location(),
+	)
+	return !sentDate.Before(dueDate)
 }
 
 func (s *ReminderService) SendTest(userID, bookID int64) error {
@@ -209,7 +270,7 @@ func (s *ReminderService) sendGroup(group dueReminderGroup) error {
 		"",
 		"试卷编号："+paperCode,
 		"打印附件并完成作答后，登录 Bigo 进入对应错题本，点击“上传答卷 AI 阅卷”即可提交。",
-		"系统会根据阅卷结果推进复习阶段；低置信度结果请人工核对。",
+		"答对后进入下一复习阶段；答错后会重置为第一阶段，并从第 1 天重新开始。低置信度结果请人工核对。",
 	)
 	filename := sanitizeASCIIFilename(group.Book.Name + "-due-review")
 	if filename == "" {

@@ -205,7 +205,7 @@ func (s *WrongBookService) ListItems(userID, bookID int64, dueOnly, includeMaste
 	now := time.Now()
 	query := repository.DB.Where("wrong_book_id = ? AND user_id = ?", bookID, userID)
 	if dueOnly {
-		query = query.Where("mastered = ? AND next_review_at IS NOT NULL AND next_review_at <= ?", false, now)
+		query = query.Where("mastered = ? AND next_review_at IS NOT NULL AND next_review_at < ?", false, reminderDueDayEnd(now))
 	} else if !includeMastered {
 		query = query.Where("mastered = ?", false)
 	}
@@ -240,7 +240,7 @@ func (s *WrongBookService) ExportPDF(
 	now := time.Now()
 	query := repository.DB.Where("wrong_book_id = ? AND user_id = ? AND mastered = ?", bookID, userID, false)
 	if req.DueOnly {
-		query = query.Where("next_review_at IS NOT NULL AND next_review_at <= ?", now)
+		query = query.Where("next_review_at IS NOT NULL AND next_review_at < ?", reminderDueDayEnd(now))
 	}
 	var items []model.WrongBookItem
 	if err := query.Order("next_review_at asc, updated_at desc").Find(&items).Error; err != nil {
@@ -442,9 +442,12 @@ func wrongBookPaperQuestions(items []model.WrongBookItem) []dto.BankQuestionVO {
 		title := strings.TrimSpace(item.QuestionTitle)
 		imageURLs := parseStringSlice(item.ImageURLsJSON)
 		options := parseStringSlice(item.OptionsJSON)
-		if item.SourceType == wrongBookSourceAI && len(imageURLs) > 0 {
+		useOriginalImage := wrongBookItemUsesOriginalImage(item, options, imageURLs)
+		if useOriginalImage {
 			title = ""
 			options = nil
+		} else if item.SourceType == wrongBookSourceAI {
+			imageURLs = nil
 		}
 		for _, imageURL := range imageURLs {
 			if imageURL != "" && !strings.Contains(title, imageURL) {
@@ -472,6 +475,88 @@ func wrongBookPaperQuestions(items []model.WrongBookItem) []dto.BankQuestionVO {
 		})
 	}
 	return questions
+}
+
+func aiQuestionUsesOriginalImage(question dto.AIQuestionDraftVO, imageCount int) bool {
+	if imageCount == 0 {
+		return false
+	}
+	if !aiQuestionOCRLooksComplete(question.Title, question.Type, question.Options) {
+		return true
+	}
+	return question.UseOriginalImage != nil && *question.UseOriginalImage
+}
+
+func wrongBookItemUsesOriginalImage(
+	item model.WrongBookItem,
+	options []string,
+	imageURLs []string,
+) bool {
+	if item.SourceType != wrongBookSourceAI || len(imageURLs) == 0 {
+		return false
+	}
+	if !aiQuestionOCRLooksComplete(item.QuestionTitle, item.QuestionType, options) {
+		return true
+	}
+	return item.UseOriginalImage != nil && *item.UseOriginalImage
+}
+
+func aiQuestionOCRLooksComplete(title, questionType string, options []string) bool {
+	title = strings.TrimSpace(title)
+	plainTitle := stripPaperText(title)
+	if len([]rune(plainTitle)) < 6 {
+		return false
+	}
+	lowerTitle := strings.ToLower(plainTitle)
+	for _, marker := range []string{
+		"[无法识别]", "（无法识别）", "无法识别", "看不清", "文字模糊", "公式缺失", "选项缺失", "内容不完整", "ocr失败",
+	} {
+		if strings.Contains(lowerTitle, strings.ToLower(marker)) {
+			return false
+		}
+	}
+	for _, imageReference := range []string{
+		"根据下图", "根据图中", "观察下图", "如图所示", "见下图", "题图", "拓扑图", "电路图", "流程图", "状态图", "示意图",
+	} {
+		if strings.Contains(plainTitle, imageReference) {
+			return false
+		}
+	}
+
+	typeName := normalizeQuestionType(questionType)
+	if (typeName == "single" || typeName == "multi") && len(cleanOptionList(options)) < 2 {
+		return false
+	}
+	if (strings.Contains(title, "\\") || strings.Contains(title, "$")) && !paperMathSyntaxBalanced(title) {
+		return false
+	}
+	return true
+}
+
+func paperMathSyntaxBalanced(value string) bool {
+	braceDepth := 0
+	for _, char := range value {
+		switch char {
+		case '{':
+			braceDepth++
+		case '}':
+			braceDepth--
+			if braceDepth < 0 {
+				return false
+			}
+		}
+	}
+	if braceDepth != 0 {
+		return false
+	}
+	if strings.Count(value, "$$")%2 != 0 {
+		return false
+	}
+	withoutDisplayMath := strings.ReplaceAll(value, "$$", "")
+	return strings.Count(withoutDisplayMath, "$")%2 == 0 &&
+		strings.Count(value, "\\begin{") == strings.Count(value, "\\end{") &&
+		strings.Count(value, "\\(") == strings.Count(value, "\\)") &&
+		strings.Count(value, "\\[") == strings.Count(value, "\\]")
 }
 
 func (s *WrongBookService) DeleteItem(userID, bookID, itemID int64) error {
@@ -682,18 +767,20 @@ func (s *WrongBookService) AIAdd(
 			return err
 		}
 		for _, question := range questions {
+			useOriginalImage := aiQuestionUsesOriginalImage(question, len(imageURLs))
 			item := model.WrongBookItem{
-				WrongBookID:     bookID,
-				UserID:          userID,
-				SourceType:      wrongBookSourceAI,
-				QuestionTitle:   strings.TrimSpace(question.Title),
-				QuestionType:    normalizeQuestionType(question.Type),
-				QuestionChapter: strings.TrimSpace(question.Chapter),
-				OptionsJSON:     marshalStringSlice(question.Options),
-				Answer:          strings.TrimSpace(question.Answer),
-				Analysis:        strings.TrimSpace(question.Analysis),
-				ImageURLsJSON:   imageJSON,
-				NextReviewAt:    firstWrongBookReviewAt(*book, time.Now()),
+				WrongBookID:      bookID,
+				UserID:           userID,
+				SourceType:       wrongBookSourceAI,
+				QuestionTitle:    strings.TrimSpace(question.Title),
+				QuestionType:     normalizeQuestionType(question.Type),
+				QuestionChapter:  strings.TrimSpace(question.Chapter),
+				OptionsJSON:      marshalStringSlice(question.Options),
+				Answer:           strings.TrimSpace(question.Answer),
+				Analysis:         strings.TrimSpace(question.Analysis),
+				ImageURLsJSON:    imageJSON,
+				UseOriginalImage: &useOriginalImage,
+				NextReviewAt:     firstWrongBookReviewAt(*book, time.Now()),
 			}
 			if err := tx.Create(&item).Error; err != nil {
 				return err
@@ -885,7 +972,7 @@ func applyWrongBookReviewResult(item *model.WrongBookItem, book model.WrongBook,
 		return
 	}
 	item.ReviewStage++
-	next := now.AddDate(0, 0, days[item.ReviewStage])
+	next := reviewDateAfter(now, days[item.ReviewStage])
 	item.NextReviewAt = &next
 	item.Mastered = false
 }
@@ -906,8 +993,12 @@ func firstWrongBookReviewAt(book model.WrongBook, now time.Time) *time.Time {
 	if len(days) == 0 {
 		return nil
 	}
-	next := now.AddDate(0, 0, days[0])
+	next := reviewDateAfter(now, days[0])
 	return &next
+}
+
+func reviewDateAfter(now time.Time, days int) time.Time {
+	return time.Date(now.Year(), now.Month(), now.Day()+days, 0, 0, 0, 0, now.Location())
 }
 
 func (s *WrongBookService) buildBookVO(book model.WrongBook) (*dto.WrongBookVO, error) {
@@ -916,8 +1007,9 @@ func (s *WrongBookService) buildBookVO(book model.WrongBook) (*dto.WrongBookVO, 
 	if err := base.Where("mastered = ?", false).Count(&activeCount).Error; err != nil {
 		return nil, err
 	}
+	now := time.Now()
 	if err := repository.DB.Model(&model.WrongBookItem{}).
-		Where("wrong_book_id = ? AND mastered = ? AND next_review_at IS NOT NULL AND next_review_at <= ?", book.ID, false, time.Now()).
+		Where("wrong_book_id = ? AND mastered = ? AND next_review_at IS NOT NULL AND next_review_at < ?", book.ID, false, reminderDueDayEnd(now)).
 		Count(&dueCount).Error; err != nil {
 		return nil, err
 	}
@@ -947,6 +1039,11 @@ func (s *WrongBookService) buildItemVO(item model.WrongBookItem, now time.Time) 
 			bankName = bank.Name
 		}
 	}
+	options := parseStringSlice(item.OptionsJSON)
+	imageURLs := parseStringSlice(item.ImageURLsJSON)
+	if item.SourceType == wrongBookSourceAI && !wrongBookItemUsesOriginalImage(item, options, imageURLs) {
+		imageURLs = nil
+	}
 	return &dto.WrongBookItemVO{
 		ID:              item.ID,
 		WrongBookID:     item.WrongBookID,
@@ -957,16 +1054,16 @@ func (s *WrongBookService) buildItemVO(item model.WrongBookItem, now time.Time) 
 		Title:           item.QuestionTitle,
 		Type:            item.QuestionType,
 		Chapter:         item.QuestionChapter,
-		Options:         parseStringSlice(item.OptionsJSON),
+		Options:         options,
 		Answer:          item.Answer,
 		Analysis:        item.Analysis,
-		ImageURLs:       parseStringSlice(item.ImageURLsJSON),
+		ImageURLs:       imageURLs,
 		ReviewStage:     item.ReviewStage,
-		NextReviewAt:    formatOptionalTime(item.NextReviewAt),
+		NextReviewAt:    formatOptionalDate(item.NextReviewAt),
 		LastReviewedAt:  formatOptionalTime(item.LastReviewedAt),
 		LastResult:      item.LastResult,
 		Mastered:        item.Mastered,
-		ReminderDue:     !item.Mastered && item.NextReviewAt != nil && !item.NextReviewAt.After(now),
+		ReminderDue:     !item.Mastered && item.NextReviewAt != nil && item.NextReviewAt.Before(reminderDueDayEnd(now)),
 		ReminderPending: !item.Mastered && item.NextReviewAt != nil,
 	}, nil
 }
@@ -1074,4 +1171,11 @@ func formatOptionalTime(value *time.Time) string {
 		return ""
 	}
 	return value.Format("2006-01-02 15:04:05")
+}
+
+func formatOptionalDate(value *time.Time) string {
+	if value == nil {
+		return ""
+	}
+	return value.Format("2006-01-02")
 }

@@ -34,6 +34,12 @@ const renderedCases = renderQuestionMarkdown(
 )
 assert.match(renderedCases, /class="katex-display"/)
 
+const renderedBareCases = renderQuestionMarkdown(
+  String.raw`求解 \begin{cases}x+y=2\\x-y=0\end{cases} 的解。`
+)
+assert.match(renderedBareCases, /class="katex-display"/)
+assert.doesNotMatch(renderedBareCases, /\\begin\{cases\}/)
+
 assert.equal(isOpenQuestionType('问答题'), true)
 assert.equal(isChoiceQuestionType('问答题'), false)
 

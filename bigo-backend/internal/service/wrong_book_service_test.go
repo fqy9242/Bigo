@@ -32,7 +32,7 @@ func TestApplyWrongBookReviewResultAdvancesAndMasters(t *testing.T) {
 	if item.Mastered || item.ReviewStage != 1 || item.NextReviewAt == nil {
 		t.Fatalf("expected second review stage, got %#v", item)
 	}
-	if expected := now.AddDate(0, 0, 7); !item.NextReviewAt.Equal(expected) {
+	if expected := time.Date(2026, time.September, 19, 0, 0, 0, 0, time.Local); !item.NextReviewAt.Equal(expected) {
 		t.Fatalf("expected next review %v, got %v", expected, item.NextReviewAt)
 	}
 
@@ -55,7 +55,7 @@ func TestApplyWrongBookReviewResultResetsAfterWrongAnswer(t *testing.T) {
 	if item.Mastered || item.ReviewStage != 0 || item.NextReviewAt == nil {
 		t.Fatalf("expected review cycle reset, got %#v", item)
 	}
-	if expected := now.AddDate(0, 0, 1); !item.NextReviewAt.Equal(expected) {
+	if expected := time.Date(2026, time.September, 13, 0, 0, 0, 0, time.Local); !item.NextReviewAt.Equal(expected) {
 		t.Fatalf("expected next-day review %v, got %v", expected, item.NextReviewAt)
 	}
 }
@@ -74,7 +74,7 @@ func TestApplyWrongBookMoveUsesTargetSchedule(t *testing.T) {
 	if item.WrongBookID != target.ID || item.ReviewStage != 0 || item.Mastered {
 		t.Fatalf("unexpected moved item state: %+v", item)
 	}
-	want := now.AddDate(0, 0, 2)
+	want := time.Date(2026, time.September, 16, 0, 0, 0, 0, time.Local)
 	if item.NextReviewAt == nil || !item.NextReviewAt.Equal(want) {
 		t.Fatalf("expected first target review at %v, got %v", want, item.NextReviewAt)
 	}
@@ -107,32 +107,60 @@ func TestBuildCustomWrongBookPDF(t *testing.T) {
 	}
 }
 
-func TestWrongBookPaperQuestionsPreferOriginalImageForAIRecordedItem(t *testing.T) {
+func TestWrongBookPaperQuestionsPreferOCRWhenRecognitionIsComplete(t *testing.T) {
 	questions := wrongBookPaperQuestions([]model.WrongBookItem{{
 		ID:            7,
 		SourceType:    wrongBookSourceAI,
-		QuestionTitle: `求解 \\begin{cases}2yy''=y'^2+y^2\\end{cases} 的特解。`,
-		QuestionType:  "open",
-		OptionsJSON:   `["A. 重复选项"]`,
+		QuestionTitle: `求极限 $\\lim_{x \\to 0} \\frac{\\sin x}{x}$。`,
+		QuestionType:  "single",
+		OptionsJSON:   `["A. 0","B. 1","C. 2","D. 不存在"]`,
 		ImageURLsJSON: `["https://example.com/full-question.png"]`,
 	}})
 
 	if len(questions) != 1 {
 		t.Fatalf("expected one question, got %d", len(questions))
 	}
-	if strings.Contains(questions[0].Title, `begin{cases}`) {
-		t.Fatalf("expected OCR text to be omitted when a full question image is available: %q", questions[0].Title)
+	if !strings.Contains(questions[0].Title, `\\frac`) {
+		t.Fatalf("expected complete OCR text to be exported: %q", questions[0].Title)
 	}
-	if strings.Contains(questions[0].Title, "请根据题图作答") {
-		t.Fatalf("expected the exported image question to omit placeholder instructions: %q", questions[0].Title)
+	if strings.Contains(questions[0].Title, "full-question.png") {
+		t.Fatalf("expected original image to be omitted for complete OCR: %q", questions[0].Title)
+	}
+	if len(questions[0].Options) != 4 {
+		t.Fatalf("expected OCR options to be retained, got %#v", questions[0].Options)
+	}
+}
+
+func TestWrongBookPaperQuestionsUseOriginalImageWhenOCRIsIncomplete(t *testing.T) {
+	questions := wrongBookPaperQuestions([]model.WrongBookItem{{
+		ID:            8,
+		SourceType:    wrongBookSourceAI,
+		QuestionTitle: "[无法识别] 图中缺少关键公式",
+		QuestionType:  "single",
+		OptionsJSON:   `["A. 选项不完整"]`,
+		ImageURLsJSON: `["https://example.com/full-question.png"]`,
+	}})
+
+	if len(questions) != 1 {
+		t.Fatalf("expected one question, got %d", len(questions))
 	}
 	if questions[0].Title != "![](https://example.com/full-question.png)" {
-		t.Fatalf("expected an image-only exported title, got %q", questions[0].Title)
+		t.Fatalf("expected incomplete OCR to fall back to original image, got %q", questions[0].Title)
 	}
-	if count := strings.Count(questions[0].Title, "https://example.com/full-question.png"); count != 1 {
-		t.Fatalf("expected the original question image exactly once, got %d in %q", count, questions[0].Title)
-	}
-	if len(questions[0].Options) != 0 {
-		t.Fatalf("expected OCR options to be omitted when the full question image is available: %#v", questions[0].Options)
+}
+
+func TestWrongBookPaperQuestionsRespectAIImageFallbackDecision(t *testing.T) {
+	useOriginalImage := true
+	questions := wrongBookPaperQuestions([]model.WrongBookItem{{
+		ID:               9,
+		SourceType:       wrongBookSourceAI,
+		QuestionTitle:    `设函数 $f(x)=x^2$，求 $f'(x)$。`,
+		QuestionType:     "open",
+		ImageURLsJSON:    `["https://example.com/full-question.png"]`,
+		UseOriginalImage: &useOriginalImage,
+	}})
+
+	if len(questions) != 1 || questions[0].Title != "![](https://example.com/full-question.png)" {
+		t.Fatalf("expected AI fallback decision to retain original image, got %#v", questions)
 	}
 }

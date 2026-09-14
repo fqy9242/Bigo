@@ -95,17 +95,26 @@
               >
             </div>
           </header>
-          <p class="question-title">{{ item.title }}</p>
+          <div class="question-title markdown-body" v-html="renderQuestionMarkdown(item.title)" />
           <dl>
-            <div
-              ><dt>识别作答</dt><dd>{{ item.recognizedAnswer || '未识别/未作答' }}</dd></div
-            >
-            <div
-              ><dt>参考答案</dt><dd>{{ item.correctAnswer || '未设置' }}</dd></div
-            >
-            <div
-              ><dt>阅卷反馈</dt><dd>{{ item.feedback }}</dd></div
-            >
+            <div>
+              <dt>识别作答</dt>
+              <dd
+                class="markdown-body"
+                v-html="renderQuestionMarkdown(item.recognizedAnswer || '未识别/未作答')"
+              />
+            </div>
+            <div>
+              <dt>参考答案</dt>
+              <dd
+                class="markdown-body"
+                v-html="renderQuestionMarkdown(item.correctAnswer || '未设置')"
+              />
+            </div>
+            <div>
+              <dt>阅卷反馈</dt>
+              <dd class="markdown-body" v-html="renderQuestionMarkdown(item.feedback)" />
+            </div>
           </dl>
           <footer>
             <span>识别置信度 {{ item.confidence }}%</span>
@@ -143,6 +152,7 @@
   } from '@/api/bigo'
   import { UploadFilled } from '@element-plus/icons-vue'
   import type { UploadFile, UploadUserFile } from 'element-plus'
+  import { renderQuestionMarkdown } from '@/utils/bigo/markdown'
 
   const props = defineProps<{
     modelValue: boolean

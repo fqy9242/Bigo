@@ -111,9 +111,11 @@
                 fit="cover"
               />
             </div>
-            <ol v-if="item.options.length" class="item-options"
-              ><li v-for="option in item.options" :key="option">{{ option }}</li></ol
-            >
+            <ol v-if="item.options.length" class="item-options">
+              <li v-for="option in item.options" :key="option">
+                <div class="markdown-body" v-html="renderQuestionMarkdown(option)" />
+              </li>
+            </ol>
             <ElCollapse class="answer-collapse">
               <ElCollapseItem title="查看答案与解析" :name="item.id">
                 <div class="answer-block"
