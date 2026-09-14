@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"bigo-backend-go/internal/model"
+	"gorm.io/driver/mysql"
+	"gorm.io/gorm"
 )
 
 func TestNormalizeReminderDaysSortsAndDeduplicates(t *testing.T) {
@@ -67,16 +69,39 @@ func TestApplyWrongBookMoveUsesTargetSchedule(t *testing.T) {
 		ReminderEnabled:  true,
 		ReminderDaysJSON: `[2,7]`,
 	}
-	item := model.WrongBookItem{WrongBookID: 3, ReviewStage: 2, Mastered: true}
+	item := model.WrongBookItem{WrongBookID: 3, UserID: 4, ReviewStage: 2, Mastered: true}
+	target.UserID = 12
 
 	applyWrongBookMove(&item, target, now)
 
-	if item.WrongBookID != target.ID || item.ReviewStage != 0 || item.Mastered {
+	if item.WrongBookID != target.ID || item.UserID != target.UserID || item.ReviewStage != 0 || item.Mastered {
 		t.Fatalf("unexpected moved item state: %+v", item)
 	}
 	want := time.Date(2026, time.September, 16, 0, 0, 0, 0, time.Local)
 	if item.NextReviewAt == nil || !item.NextReviewAt.Equal(want) {
 		t.Fatalf("expected first target review at %v, got %v", want, item.NextReviewAt)
+	}
+}
+
+func TestWrongBookItemsForOwnedBookUsesBookAsOwnershipBoundary(t *testing.T) {
+	db, err := gorm.Open(mysql.New(mysql.Config{
+		DSN:                       "gorm:gorm@tcp(127.0.0.1:9910)/gorm?charset=utf8mb4&parseTime=True&loc=Local",
+		SkipInitializeWithVersion: true,
+	}), &gorm.Config{DryRun: true, DisableAutomaticPing: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var items []model.WrongBookItem
+	statement := wrongBookItemsForOwnedBook(db, model.WrongBook{ID: 9, UserID: 12}).
+		Where("mastered = ?", false).
+		Find(&items).Statement
+	sql := statement.SQL.String()
+	if !strings.Contains(sql, "wrong_book_id") {
+		t.Fatalf("expected book scope in query: %s", sql)
+	}
+	if strings.Contains(sql, "user_id") {
+		t.Fatalf("item user_id must not hide legacy rows after book ownership was verified: %s", sql)
 	}
 }
 

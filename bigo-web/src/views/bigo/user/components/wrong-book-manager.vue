@@ -287,6 +287,7 @@
     fetchWrongBooks
   } from '@/api/bigo'
   import { Notebook, Plus } from '@element-plus/icons-vue'
+  import { createLatestRequestGuard } from '@/utils/bigo/latest-request'
   import { renderQuestionMarkdown } from '@/utils/bigo/markdown'
   import WrongBookAiRecorder from './wrong-book-ai-recorder.vue'
   import WrongBookPaperGrader from './wrong-book-paper-grader.vue'
@@ -316,6 +317,7 @@
   const moveTargetBookId = ref<number>()
   const editingBook = ref<Api.Bigo.WrongBook>()
   const reminderDaysText = ref('1, 7, 14, 30')
+  const itemsRequestGuard = createLatestRequestGuard()
   const bookForm = reactive<Api.Bigo.SaveWrongBookRequest>({
     name: '',
     description: '',
@@ -353,16 +355,21 @@
   }
 
   async function loadItems(): Promise<void> {
-    if (!selectedBookId.value) return void (items.value = [])
+    const requestId = itemsRequestGuard.begin()
+    const bookId = selectedBookId.value
+    if (!bookId) {
+      items.value = []
+      itemsLoading.value = false
+      return
+    }
     itemsLoading.value = true
     try {
-      items.value = await fetchWrongBookItems(
-        selectedBookId.value,
-        includeMastered.value,
-        dueOnly.value
-      )
+      const nextItems = await fetchWrongBookItems(bookId, includeMastered.value, dueOnly.value)
+      if (itemsRequestGuard.isLatest(requestId) && selectedBookId.value === bookId) {
+        items.value = nextItems
+      }
     } finally {
-      itemsLoading.value = false
+      if (itemsRequestGuard.isLatest(requestId)) itemsLoading.value = false
     }
   }
 

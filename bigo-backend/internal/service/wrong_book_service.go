@@ -32,6 +32,13 @@ type WrongBookService struct{}
 
 var DefaultWrongBookService = &WrongBookService{}
 
+// wrongBookItemsForOwnedBook must only be used after the caller has verified
+// ownership of book. The book is the ownership boundary; WrongBookItem.UserID
+// is denormalized legacy data and must not make valid rows disappear.
+func wrongBookItemsForOwnedBook(db *gorm.DB, book model.WrongBook) *gorm.DB {
+	return db.Where("wrong_book_id = ?", book.ID)
+}
+
 func (s *WrongBookService) List(userID int64) ([]dto.WrongBookVO, error) {
 	defaultBook, err := s.ensureDefaultBook(userID)
 	if err != nil {
@@ -203,7 +210,7 @@ func (s *WrongBookService) ListItems(userID, bookID int64, dueOnly, includeMaste
 	}
 
 	now := time.Now()
-	query := repository.DB.Where("wrong_book_id = ? AND user_id = ?", bookID, userID)
+	query := wrongBookItemsForOwnedBook(repository.DB, *book)
 	if dueOnly {
 		query = query.Where("mastered = ? AND next_review_at IS NOT NULL AND next_review_at < ?", false, reminderDueDayEnd(now))
 	} else if !includeMastered {
@@ -238,7 +245,7 @@ func (s *WrongBookService) ExportPDF(
 		}
 	}
 	now := time.Now()
-	query := repository.DB.Where("wrong_book_id = ? AND user_id = ? AND mastered = ?", bookID, userID, false)
+	query := wrongBookItemsForOwnedBook(repository.DB, *book).Where("mastered = ?", false)
 	if req.DueOnly {
 		query = query.Where("next_review_at IS NOT NULL AND next_review_at < ?", reminderDueDayEnd(now))
 	}
@@ -362,12 +369,9 @@ func (s *WrongBookService) applyPaperGradeToReviewSchedule(
 				continue
 			}
 			var item model.WrongBookItem
-			if err := tx.Where(
-				"id = ? AND wrong_book_id = ? AND user_id = ?",
-				gradeItem.QuestionID,
-				book.ID,
-				book.UserID,
-			).First(&item).Error; err != nil {
+			if err := wrongBookItemsForOwnedBook(tx, book).
+				Where("id = ?", gradeItem.QuestionID).
+				First(&item).Error; err != nil {
 				if errors.Is(err, gorm.ErrRecordNotFound) {
 					continue
 				}
@@ -560,10 +564,11 @@ func paperMathSyntaxBalanced(value string) bool {
 }
 
 func (s *WrongBookService) DeleteItem(userID, bookID, itemID int64) error {
-	if _, err := s.ensureBookOwner(userID, bookID); err != nil {
+	book, err := s.ensureBookOwner(userID, bookID)
+	if err != nil {
 		return err
 	}
-	result := repository.DB.Where("id = ? AND wrong_book_id = ? AND user_id = ?", itemID, bookID, userID).
+	result := wrongBookItemsForOwnedBook(repository.DB, *book).Where("id = ?", itemID).
 		Delete(&model.WrongBookItem{})
 	if result.Error != nil {
 		return result.Error
@@ -578,7 +583,8 @@ func (s *WrongBookService) MoveItem(userID, sourceBookID, itemID, targetBookID i
 	if sourceBookID == targetBookID {
 		return nil, errors.New("题目已在当前错题本中")
 	}
-	if _, err := s.ensureBookOwner(userID, sourceBookID); err != nil {
+	sourceBook, err := s.ensureBookOwner(userID, sourceBookID)
+	if err != nil {
 		return nil, err
 	}
 	targetBook, err := s.ensureBookOwner(userID, targetBookID)
@@ -588,7 +594,7 @@ func (s *WrongBookService) MoveItem(userID, sourceBookID, itemID, targetBookID i
 
 	var moved model.WrongBookItem
 	err = repository.DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("id = ? AND wrong_book_id = ? AND user_id = ?", itemID, sourceBookID, userID).
+		if err := wrongBookItemsForOwnedBook(tx, *sourceBook).Where("id = ?", itemID).
 			First(&moved).Error; err != nil {
 			return errors.New("错题不存在")
 		}
@@ -622,7 +628,7 @@ func (s *WrongBookService) ReviewItem(userID, bookID, itemID int64, correct bool
 		return nil, err
 	}
 	var item model.WrongBookItem
-	if err := repository.DB.Where("id = ? AND wrong_book_id = ? AND user_id = ?", itemID, bookID, userID).First(&item).Error; err != nil {
+	if err := wrongBookItemsForOwnedBook(repository.DB, *book).Where("id = ?", itemID).First(&item).Error; err != nil {
 		return nil, errors.New("错题不存在")
 	}
 	applyWrongBookReviewResult(&item, *book, correct, time.Now())
@@ -916,7 +922,14 @@ func (s *WrongBookService) upsertLinkedQuestion(
 	var item model.WrongBookItem
 	err := tx.Where("wrong_book_id = ? AND question_id = ?", book.ID, question.ID).First(&item).Error
 	if err == nil {
+		ownerChanged := item.UserID != book.UserID
+		item.UserID = book.UserID
 		if !reactivate {
+			if ownerChanged {
+				if err := tx.Save(&item).Error; err != nil {
+					return nil, err
+				}
+			}
 			return &item, nil
 		}
 		item.SourceType = source
@@ -979,6 +992,7 @@ func applyWrongBookReviewResult(item *model.WrongBookItem, book model.WrongBook,
 
 func applyWrongBookMove(item *model.WrongBookItem, targetBook model.WrongBook, now time.Time) {
 	item.WrongBookID = targetBook.ID
+	item.UserID = targetBook.UserID
 	item.ReviewStage = 0
 	item.Mastered = false
 	item.ReminderSentAt = nil
@@ -1003,17 +1017,18 @@ func reviewDateAfter(now time.Time, days int) time.Time {
 
 func (s *WrongBookService) buildBookVO(book model.WrongBook) (*dto.WrongBookVO, error) {
 	var activeCount, dueCount, masteredCount int64
-	base := repository.DB.Model(&model.WrongBookItem{}).Where("wrong_book_id = ?", book.ID)
+	base := wrongBookItemsForOwnedBook(repository.DB.Model(&model.WrongBookItem{}), book)
 	if err := base.Where("mastered = ?", false).Count(&activeCount).Error; err != nil {
 		return nil, err
 	}
 	now := time.Now()
-	if err := repository.DB.Model(&model.WrongBookItem{}).
-		Where("wrong_book_id = ? AND mastered = ? AND next_review_at IS NOT NULL AND next_review_at < ?", book.ID, false, reminderDueDayEnd(now)).
+	if err := wrongBookItemsForOwnedBook(repository.DB.Model(&model.WrongBookItem{}), book).
+		Where("mastered = ? AND next_review_at IS NOT NULL AND next_review_at < ?", false, reminderDueDayEnd(now)).
 		Count(&dueCount).Error; err != nil {
 		return nil, err
 	}
-	if err := repository.DB.Model(&model.WrongBookItem{}).Where("wrong_book_id = ? AND mastered = ?", book.ID, true).Count(&masteredCount).Error; err != nil {
+	if err := wrongBookItemsForOwnedBook(repository.DB.Model(&model.WrongBookItem{}), book).
+		Where("mastered = ?", true).Count(&masteredCount).Error; err != nil {
 		return nil, err
 	}
 	return &dto.WrongBookVO{

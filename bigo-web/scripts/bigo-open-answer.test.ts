@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { getMarkdownEditorValue } from '../src/utils/bigo/markdown-editor'
 import { renderQuestionMarkdown } from '../src/utils/bigo/markdown'
+import { createLatestRequestGuard } from '../src/utils/bigo/latest-request'
 import {
   buildOpenUserAnswer,
   getOpenAnswerSlots,
@@ -16,6 +17,12 @@ assert.equal(
   renderQuestionMarkdown('### 解题思路\n\n- **关键点**\n- `O(n)`'),
   '<h3>解题思路</h3>\n<ul><li><strong>关键点</strong></li><li><code>O(n)</code></li></ul>'
 )
+
+const latestItemsRequest = createLatestRequestGuard()
+const firstItemsRequest = latestItemsRequest.begin()
+const secondItemsRequest = latestItemsRequest.begin()
+assert.equal(latestItemsRequest.isLatest(firstItemsRequest), false)
+assert.equal(latestItemsRequest.isLatest(secondItemsRequest), true)
 
 assert.equal(
   renderQuestionMarkdown(
