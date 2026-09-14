@@ -195,11 +195,22 @@ func (s *ReminderService) sendGroup(group dueReminderGroup) error {
 	if len(group.ItemIDs) > len(group.Questions) {
 		lines = append(lines, fmt.Sprintf("……另有 %d 道题", len(group.ItemIDs)-len(group.Questions)))
 	}
-	lines = append(lines, "", "登录 Bigo 后进入错题本即可开始重做。答对会进入下一复习阶段，答错会从第一阶段重新开始。")
-	pdfData, err := buildCustomWrongBookPDF(group.Book, group.Items, false)
+	pdfData, paperCode, _, err := DefaultWrongBookService.createReviewPaper(
+		group.Book.UserID,
+		group.Book,
+		group.Items,
+		false,
+	)
 	if err != nil {
 		return fmt.Errorf("生成当日复习 PDF 失败: %w", err)
 	}
+	lines = append(
+		lines,
+		"",
+		"试卷编号："+paperCode,
+		"打印附件并完成作答后，登录 Bigo 进入对应错题本，点击“上传答卷 AI 阅卷”即可提交。",
+		"系统会根据阅卷结果推进复习阶段；低置信度结果请人工核对。",
+	)
 	filename := sanitizeASCIIFilename(group.Book.Name + "-due-review")
 	if filename == "" {
 		filename = "wrong-book-due-review"

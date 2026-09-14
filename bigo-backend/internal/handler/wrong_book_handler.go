@@ -3,6 +3,7 @@ package handler
 import (
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -27,6 +28,8 @@ func (h *WrongBookHandler) RegisterRoutes(r *gin.RouterGroup) {
 		group.PUT("/:bookId", h.Update)
 		group.DELETE("/:bookId", h.Delete)
 		group.POST("/:bookId/export", h.ExportPDF)
+		group.GET("/:bookId/papers", h.ListPapers)
+		group.POST("/:bookId/papers/:paperId/grade", h.GradePaperImages)
 		group.GET("/:bookId/items", h.ListItems)
 		group.POST("/:bookId/items", h.AddQuestion)
 		group.DELETE("/:bookId/items/:itemId", h.DeleteItem)
@@ -151,7 +154,7 @@ func (h *WrongBookHandler) ExportPDF(c *gin.Context) {
 		response.Error(c, 400, "参数错误")
 		return
 	}
-	data, filename, questionCount, err := h.service.ExportPDF(c.GetInt64("userID"), bookID, req)
+	data, filename, questionCount, paperCode, paperID, err := h.service.ExportPDF(c.GetInt64("userID"), bookID, req)
 	if err != nil {
 		response.Error(c, 400, err.Error())
 		return
@@ -159,7 +162,53 @@ func (h *WrongBookHandler) ExportPDF(c *gin.Context) {
 	c.Header("Content-Type", "application/pdf")
 	c.Header("Content-Disposition", `attachment; filename="`+filename+`"`)
 	c.Header("X-Bigo-Question-Count", strconv.Itoa(questionCount))
+	c.Header("X-Bigo-Paper-Code", paperCode)
+	c.Header("X-Bigo-Paper-Id", strconv.FormatInt(paperID, 10))
 	c.Data(200, "application/pdf", data)
+}
+
+func (h *WrongBookHandler) ListPapers(c *gin.Context) {
+	bookID, ok := positivePathID(c, "bookId")
+	if !ok {
+		return
+	}
+	result, err := h.service.ListPapers(c.GetInt64("userID"), bookID)
+	if err != nil {
+		response.Error(c, 500, err.Error())
+		return
+	}
+	response.Success(c, result)
+}
+
+func (h *WrongBookHandler) GradePaperImages(c *gin.Context) {
+	bookID, ok := positivePathID(c, "bookId")
+	if !ok {
+		return
+	}
+	paperID, ok := positivePathID(c, "paperId")
+	if !ok {
+		return
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 70<<20)
+	form, err := c.MultipartForm()
+	if err != nil {
+		response.Error(c, 400, "上传答卷图片失败")
+		return
+	}
+	confirmExternalAI := strings.EqualFold(strings.TrimSpace(c.PostForm("confirmExternalAI")), "true")
+	result, err := h.service.GradePaperImages(
+		c.Request.Context(),
+		c.GetInt64("userID"),
+		bookID,
+		paperID,
+		confirmExternalAI,
+		form.File["answerImages"],
+	)
+	if err != nil {
+		response.Error(c, 500, err.Error())
+		return
+	}
+	response.Success(c, result)
 }
 
 func (h *WrongBookHandler) ListItems(c *gin.Context) {

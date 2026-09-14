@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -97,11 +98,31 @@ func TestBuildCustomWrongBookPDF(t *testing.T) {
 		QuestionTitle: "计算 $1+1$ 的结果。",
 		QuestionType:  "open",
 		Answer:        "2",
-	}}, false)
+	}}, false, "BGTEST")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.HasPrefix(data, []byte("%PDF")) {
 		t.Fatal("expected generated PDF data")
+	}
+}
+
+func TestWrongBookPaperQuestionsPreferOriginalImageForAIRecordedItem(t *testing.T) {
+	questions := wrongBookPaperQuestions([]model.WrongBookItem{{
+		ID:            7,
+		SourceType:    wrongBookSourceAI,
+		QuestionTitle: `求解 \\begin{cases}2yy''=y'^2+y^2\\end{cases} 的特解。`,
+		QuestionType:  "open",
+		ImageURLsJSON: `["https://example.com/full-question.png"]`,
+	}})
+
+	if len(questions) != 1 {
+		t.Fatalf("expected one question, got %d", len(questions))
+	}
+	if strings.Contains(questions[0].Title, `begin{cases}`) {
+		t.Fatalf("expected OCR text to be omitted when a full question image is available: %q", questions[0].Title)
+	}
+	if count := strings.Count(questions[0].Title, "https://example.com/full-question.png"); count != 1 {
+		t.Fatalf("expected the original question image exactly once, got %d in %q", count, questions[0].Title)
 	}
 }

@@ -22,6 +22,8 @@ import (
 const (
 	maxPaperQuestionScore = 1000
 	maxPaperTotalScore    = 10000
+	paperSourceBank       = "bank"
+	paperSourceWrongBook  = "wrong_book"
 )
 
 type paperBuildOptions struct {
@@ -133,23 +135,54 @@ func persistPaperExam(
 	totalScore float64,
 	hasConfiguredScores bool,
 ) error {
+	_, err := createPaperExam(
+		userID,
+		bankID,
+		paperSourceBank,
+		bankID,
+		title,
+		paperCode,
+		questionIDs,
+		questions,
+		scores,
+		totalScore,
+		hasConfiguredScores,
+	)
+	return err
+}
+
+func createPaperExam(
+	userID int64,
+	bankID int64,
+	sourceType string,
+	sourceID int64,
+	title string,
+	paperCode string,
+	questionIDs []int64,
+	questions []dto.BankQuestionVO,
+	scores map[int64]float64,
+	totalScore float64,
+	hasConfiguredScores bool,
+) (*model.PaperExam, error) {
 	questionIDsJSON, err := json.Marshal(questionIDs)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	questionsJSON, err := json.Marshal(questions)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	scoresJSON, err := json.Marshal(scores)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	paper := model.PaperExam{
 		PaperCode:           paperCode,
 		UserID:              userID,
 		BankID:              bankID,
+		SourceType:          sourceType,
+		SourceID:            sourceID,
 		Title:               title,
 		QuestionIDsJSON:     string(questionIDsJSON),
 		QuestionsJSON:       string(questionsJSON),
@@ -157,7 +190,10 @@ func persistPaperExam(
 		TotalScore:          totalScore,
 		HasConfiguredScores: hasConfiguredScores,
 	}
-	return repository.DB.Create(&paper).Error
+	if err := repository.DB.Create(&paper).Error; err != nil {
+		return nil, err
+	}
+	return &paper, nil
 }
 
 func (s *BankService) ListExportedPapers(userID int64, bankID int64) ([]dto.PaperExamVO, error) {
@@ -173,7 +209,10 @@ func (s *BankService) ListExportedPapers(userID int64, bankID int64) ([]dto.Pape
 		Find(&papers).Error; err != nil {
 		return nil, err
 	}
+	return buildPaperExamVOs(userID, papers)
+}
 
+func buildPaperExamVOs(userID int64, papers []model.PaperExam) ([]dto.PaperExamVO, error) {
 	paperIDs := make([]int64, 0, len(papers))
 	for _, paper := range papers {
 		paperIDs = append(paperIDs, paper.ID)
@@ -242,7 +281,32 @@ func (s *BankService) GradePaperImages(
 		First(&paper).Error; err != nil {
 		return nil, errors.New("试卷不存在或无权限")
 	}
+	gradingRules, subjectName, err := loadGradingRulesForBank(bank)
+	if err != nil {
+		return nil, err
+	}
+	return gradeStoredPaperImages(
+		ctx,
+		userID,
+		bankID,
+		paper,
+		gradingRules,
+		subjectName,
+		bank.Name,
+		imageHeaders,
+	)
+}
 
+func gradeStoredPaperImages(
+	ctx context.Context,
+	userID int64,
+	gradeBankID int64,
+	paper model.PaperExam,
+	gradingRules []model.GradingRule,
+	subjectName string,
+	bankName string,
+	imageHeaders []*multipart.FileHeader,
+) (*dto.PaperGradeResultVO, error) {
 	imageParts, err := readPaperAnswerImages(imageHeaders)
 	if err != nil {
 		return nil, err
@@ -260,11 +324,6 @@ func (s *BankService) GradePaperImages(
 		totalScore = 100
 		hasConfiguredScores = false
 	}
-	gradingRules, subjectName, err := loadGradingRulesForBank(bank)
-	if err != nil {
-		return nil, err
-	}
-
 	aiQuestions := make([]aiPaperQuestion, 0, len(questions))
 	for index, question := range questions {
 		aiQuestion := aiPaperQuestion{
@@ -280,7 +339,7 @@ func (s *BankService) GradePaperImages(
 		}
 		aiQuestion.GradingRules = matchGradingRules(gradingRules, gradingRuleContext{
 			SubjectName:  subjectName,
-			BankName:     bank.Name,
+			BankName:     bankName,
 			QuestionType: aiQuestion.Type,
 			QuestionText: gradingRuleQuestionText(question),
 			MaxScore:     aiQuestion.MaxScore,
@@ -324,7 +383,7 @@ func (s *BankService) GradePaperImages(
 	grade := model.PaperGrade{
 		PaperID:     paper.ID,
 		UserID:      userID,
-		BankID:      bankID,
+		BankID:      gradeBankID,
 		EarnedScore: result.EarnedScore,
 		TotalScore:  result.TotalScore,
 		Percentage:  result.Percentage,

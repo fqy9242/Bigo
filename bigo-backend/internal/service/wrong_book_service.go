@@ -146,6 +146,22 @@ func (s *WrongBookService) Delete(userID, bookID int64) error {
 		return errors.New("默认错题本不能删除")
 	}
 	return repository.DB.Transaction(func(tx *gorm.DB) error {
+		var paperIDs []int64
+		if err := tx.Unscoped().Model(&model.PaperExam{}).
+			Where("user_id = ? AND source_type = ? AND source_id = ?", userID, paperSourceWrongBook, book.ID).
+			Pluck("id", &paperIDs).Error; err != nil {
+			return err
+		}
+		if len(paperIDs) > 0 {
+			if err := tx.Unscoped().Where("paper_id IN ?", paperIDs).Delete(&model.PaperGrade{}).Error; err != nil {
+				return err
+			}
+		}
+		if err := tx.Unscoped().
+			Where("user_id = ? AND source_type = ? AND source_id = ?", userID, paperSourceWrongBook, book.ID).
+			Delete(&model.PaperExam{}).Error; err != nil {
+			return err
+		}
 		if err := tx.Unscoped().Where("wrong_book_id = ?", book.ID).Delete(&model.WrongBookAIMessage{}).Error; err != nil {
 			return err
 		}
@@ -211,14 +227,14 @@ func (s *WrongBookService) ListItems(userID, bookID int64, dueOnly, includeMaste
 func (s *WrongBookService) ExportPDF(
 	userID, bookID int64,
 	req dto.ExportCustomWrongBookPDFRequest,
-) ([]byte, string, int, error) {
+) ([]byte, string, int, string, int64, error) {
 	book, err := s.ensureBookOwner(userID, bookID)
 	if err != nil {
-		return nil, "", 0, err
+		return nil, "", 0, "", 0, err
 	}
 	if book.IsDefault {
 		if err := s.syncLegacyItems(userID, book); err != nil {
-			return nil, "", 0, err
+			return nil, "", 0, "", 0, err
 		}
 	}
 	now := time.Now()
@@ -228,33 +244,188 @@ func (s *WrongBookService) ExportPDF(
 	}
 	var items []model.WrongBookItem
 	if err := query.Order("next_review_at asc, updated_at desc").Find(&items).Error; err != nil {
-		return nil, "", 0, err
+		return nil, "", 0, "", 0, err
 	}
 	if len(items) == 0 {
 		if req.DueOnly {
-			return nil, "", 0, errors.New("今天没有到期错题")
+			return nil, "", 0, "", 0, errors.New("今天没有到期错题")
 		}
-		return nil, "", 0, errors.New("当前错题本没有可导出的题目")
+		return nil, "", 0, "", 0, errors.New("当前错题本没有可导出的题目")
 	}
-	data, err := buildCustomWrongBookPDF(*book, items, req.IncludeAnswerSheet)
+	data, paperCode, paperID, err := s.createReviewPaper(userID, *book, items, req.IncludeAnswerSheet)
 	if err != nil {
-		return nil, "", 0, err
+		return nil, "", 0, "", 0, err
 	}
 	filename := sanitizeASCIIFilename(book.Name + "-review")
 	if filename == "" {
 		filename = "wrong-book-review"
 	}
-	return data, filename + ".pdf", len(items), nil
+	return data, filename + ".pdf", len(items), paperCode, paperID, nil
 }
 
-func buildCustomWrongBookPDF(book model.WrongBook, items []model.WrongBookItem, includeAnswerSheet bool) ([]byte, error) {
+func (s *WrongBookService) ListPapers(userID, bookID int64) ([]dto.PaperExamVO, error) {
+	if _, err := s.ensureBookOwner(userID, bookID); err != nil {
+		return nil, err
+	}
+	var papers []model.PaperExam
+	if err := repository.DB.
+		Where("user_id = ? AND source_type = ? AND source_id = ?", userID, paperSourceWrongBook, bookID).
+		Order("created_at desc").
+		Limit(50).
+		Find(&papers).Error; err != nil {
+		return nil, err
+	}
+	return buildPaperExamVOs(userID, papers)
+}
+
+func (s *WrongBookService) GradePaperImages(
+	ctx context.Context,
+	userID, bookID, paperID int64,
+	confirmExternalAI bool,
+	imageHeaders []*multipart.FileHeader,
+) (*dto.PaperGradeResultVO, error) {
+	if !confirmExternalAI {
+		return nil, errors.New("请先确认允许将答卷图片发送到当前配置的外部 AI 服务")
+	}
+	book, err := s.ensureBookOwner(userID, bookID)
+	if err != nil {
+		return nil, err
+	}
+	var paper model.PaperExam
+	if err := repository.DB.
+		Where(
+			"id = ? AND user_id = ? AND source_type = ? AND source_id = ?",
+			paperID,
+			userID,
+			paperSourceWrongBook,
+			bookID,
+		).
+		First(&paper).Error; err != nil {
+		return nil, errors.New("试卷不存在或无权限")
+	}
+	rules, err := loadGradingRulesForOwner(userID)
+	if err != nil {
+		return nil, err
+	}
+	result, err := gradeStoredPaperImages(
+		ctx,
+		userID,
+		0,
+		paper,
+		rules,
+		book.Name,
+		book.Name,
+		imageHeaders,
+	)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.applyPaperGradeToReviewSchedule(*book, result.Items); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+func (s *WrongBookService) applyPaperGradeToReviewSchedule(
+	book model.WrongBook,
+	gradeItems []dto.PaperGradeQuestionVO,
+) error {
+	now := time.Now()
+	return repository.DB.Transaction(func(tx *gorm.DB) error {
+		for _, gradeItem := range gradeItems {
+			if gradeItem.Confidence < 60 || strings.TrimSpace(gradeItem.RecognizedAnswer) == "" {
+				continue
+			}
+			var item model.WrongBookItem
+			if err := tx.Where(
+				"id = ? AND wrong_book_id = ? AND user_id = ?",
+				gradeItem.QuestionID,
+				book.ID,
+				book.UserID,
+			).First(&item).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					continue
+				}
+				return err
+			}
+			applyWrongBookReviewResult(&item, book, gradeItem.Correct, now)
+			if err := tx.Save(&item).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (s *WrongBookService) createReviewPaper(
+	userID int64,
+	book model.WrongBook,
+	items []model.WrongBookItem,
+	includeAnswerSheet bool,
+) ([]byte, string, int64, error) {
+	questions := paperQuestionsInRenderOrder(wrongBookPaperQuestions(items))
+	paperCode, err := generatePaperCode()
+	if err != nil {
+		return nil, "", 0, err
+	}
+	data, err := buildPaperPDF(book.Name+" · 错题复习", "", questions, paperBuildOptions{
+		IncludeAnswerSheet: includeAnswerSheet,
+		PaperCode:          paperCode,
+	})
+	if err != nil {
+		return nil, "", 0, err
+	}
+	questionIDs := make([]int64, 0, len(questions))
+	for _, question := range questions {
+		questionIDs = append(questionIDs, question.ID)
+	}
+	paper, err := createPaperExam(
+		userID,
+		0,
+		paperSourceWrongBook,
+		book.ID,
+		book.Name+" · 错题复习",
+		paperCode,
+		questionIDs,
+		questions,
+		map[int64]float64{},
+		0,
+		false,
+	)
+	if err != nil {
+		return nil, "", 0, err
+	}
+	return data, paperCode, paper.ID, nil
+}
+
+func buildCustomWrongBookPDF(
+	book model.WrongBook,
+	items []model.WrongBookItem,
+	includeAnswerSheet bool,
+	paperCode string,
+) ([]byte, error) {
+	questions := paperQuestionsInRenderOrder(wrongBookPaperQuestions(items))
+	return buildPaperPDF(book.Name+" · 错题复习", "", questions, paperBuildOptions{
+		IncludeAnswerSheet: includeAnswerSheet,
+		PaperCode:          paperCode,
+	})
+}
+
+func wrongBookPaperQuestions(items []model.WrongBookItem) []dto.BankQuestionVO {
 	questions := make([]dto.BankQuestionVO, 0, len(items))
 	for _, item := range items {
 		title := strings.TrimSpace(item.QuestionTitle)
-		for _, imageURL := range parseStringSlice(item.ImageURLsJSON) {
+		imageURLs := parseStringSlice(item.ImageURLsJSON)
+		if item.SourceType == wrongBookSourceAI && len(imageURLs) > 0 {
+			title = "请根据题图作答。"
+		}
+		for _, imageURL := range imageURLs {
 			if imageURL != "" && !strings.Contains(title, imageURL) {
 				title += "\n\n![](" + imageURL + ")"
 			}
+		}
+		if strings.TrimSpace(title) == "" {
+			title = "未命名题目"
 		}
 		questionType := strings.TrimSpace(item.QuestionType)
 		if questionType == "" {
@@ -270,9 +441,7 @@ func buildCustomWrongBookPDF(book model.WrongBook, items []model.WrongBookItem, 
 			Analysis: item.Analysis,
 		})
 	}
-	return buildPaperPDF(book.Name+" · 错题复习", "", paperQuestionsInRenderOrder(questions), paperBuildOptions{
-		IncludeAnswerSheet: includeAnswerSheet,
-	})
+	return questions
 }
 
 func (s *WrongBookService) DeleteItem(userID, bookID, itemID int64) error {

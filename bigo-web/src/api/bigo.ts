@@ -527,7 +527,7 @@ export function fetchWrongBookItems(
 export async function fetchExportCustomWrongBookPdf(
   bookId: number,
   payload: { includeAnswerSheet: boolean; dueOnly: boolean }
-): Promise<{ blob: Blob; questionCount: number }> {
+): Promise<{ blob: Blob; questionCount: number; paperCode: string; paperId: number }> {
   const userStore = useUserStore()
   const accessToken = userStore.accessToken
   const normalizedToken = accessToken?.startsWith('Bearer ')
@@ -552,8 +552,31 @@ export async function fetchExportCustomWrongBookPdf(
   if (!response.ok) throw new Error('导出错题本失败')
   return {
     blob: await response.blob(),
-    questionCount: Number(response.headers.get('x-bigo-question-count') || 0)
+    questionCount: Number(response.headers.get('x-bigo-question-count') || 0),
+    paperCode: response.headers.get('x-bigo-paper-code') || '',
+    paperId: Number(response.headers.get('x-bigo-paper-id') || 0)
   }
+}
+
+export function fetchWrongBookPapers(bookId: number) {
+  return request.get<Api.Bigo.PaperExam[]>({
+    url: `/wrong-books/${bookId}/papers`
+  })
+}
+
+export function fetchGradeWrongBookPaperImages(bookId: number, paperId: number, images: File[]) {
+  const formData = new FormData()
+  images.forEach((image) => formData.append('answerImages', image))
+  formData.append('confirmExternalAI', 'true')
+
+  return request.post<Api.Bigo.PaperGradeResult>({
+    url: `/wrong-books/${bookId}/papers/${paperId}/grade`,
+    data: formData,
+    timeout: 600000,
+    headers: {
+      'Content-Type': 'multipart/form-data'
+    }
+  })
 }
 
 export function fetchAddQuestionToCustomWrongBook(

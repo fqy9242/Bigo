@@ -142,6 +142,8 @@ type PaperExam struct {
 	PaperCode           string  `gorm:"column:paper_code;type:varchar(32);not null;uniqueIndex" json:"paperCode"`
 	UserID              int64   `gorm:"column:user_id;not null;index" json:"userId"`
 	BankID              int64   `gorm:"column:bank_id;not null;index" json:"bankId"`
+	SourceType          string  `gorm:"column:source_type;type:varchar(32);not null;default:'bank';index:idx_paper_exam_source,priority:1" json:"sourceType"`
+	SourceID            int64   `gorm:"column:source_id;not null;default:0;index:idx_paper_exam_source,priority:2" json:"sourceId"`
 	Title               string  `gorm:"column:title;type:varchar(128);not null" json:"title"`
 	QuestionIDsJSON     string  `gorm:"column:question_ids_json;type:longtext;not null" json:"-"`
 	QuestionsJSON       string  `gorm:"column:questions_json;type:longtext;not null" json:"-"`

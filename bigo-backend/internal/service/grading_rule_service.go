@@ -210,10 +210,8 @@ func loadGradingRulesForBank(bank *model.QuestionBank) ([]model.GradingRule, str
 	if bank == nil {
 		return nil, "", errors.New("题库不存在")
 	}
-	var rules []model.GradingRule
-	if err := repository.DB.
-		Where("enabled = ? AND (built_in = ? OR owner_user_id = ?)", true, true, bank.OwnerUserID).
-		Find(&rules).Error; err != nil {
+	rules, err := loadGradingRulesForOwner(bank.OwnerUserID)
+	if err != nil {
 		return nil, "", err
 	}
 
@@ -228,6 +226,16 @@ func loadGradingRulesForBank(bank *model.QuestionBank) ([]model.GradingRule, str
 		subjectName = strings.TrimSpace(bank.Name)
 	}
 	return rules, subjectName, nil
+}
+
+func loadGradingRulesForOwner(ownerUserID int64) ([]model.GradingRule, error) {
+	var rules []model.GradingRule
+	if err := repository.DB.
+		Where("enabled = ? AND (built_in = ? OR owner_user_id = ?)", true, true, ownerUserID).
+		Find(&rules).Error; err != nil {
+		return nil, err
+	}
+	return rules, nil
 }
 
 func matchGradingRules(rules []model.GradingRule, context gradingRuleContext) []appliedGradingRule {

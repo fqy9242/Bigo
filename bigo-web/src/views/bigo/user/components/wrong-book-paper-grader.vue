@@ -1,0 +1,354 @@
+<template>
+  <ElDialog
+    :model-value="modelValue"
+    title="上传答卷 AI 阅卷"
+    width="min(920px, 94vw)"
+    destroy-on-close
+    @update:model-value="emit('update:modelValue', $event)"
+  >
+    <ElAlert
+      type="info"
+      show-icon
+      :closable="false"
+      title="选择从当前错题本导出的试卷，按页码顺序上传打印作答后的照片。阅卷完成后会自动更新复习进度。"
+    />
+
+    <div v-loading="paperLoading" class="grade-form">
+      <ElForm label-position="top">
+        <ElFormItem label="对应试卷">
+          <ElSelect
+            v-model="selectedPaperId"
+            filterable
+            placeholder="请选择已导出的试卷"
+            style="width: 100%"
+          >
+            <ElOption
+              v-for="paper in papers"
+              :key="paper.id"
+              :label="paperLabel(paper)"
+              :value="paper.id"
+            />
+          </ElSelect>
+          <p v-if="!paperLoading && !papers.length" class="form-hint">
+            还没有可阅卷试卷，请先点击页面顶部的“导出打印试卷”。
+          </p>
+        </ElFormItem>
+
+        <ElFormItem label="答卷照片">
+          <ElUpload
+            class="answer-upload"
+            drag
+            multiple
+            accept="image/*"
+            :auto-upload="false"
+            :limit="8"
+            :file-list="fileList"
+            @change="handleFileChange"
+            @remove="handleFileRemove"
+            @exceed="handleFileExceed"
+          >
+            <ElIcon class="upload-icon"><UploadFilled /></ElIcon>
+            <div class="el-upload__text">点击或拖入答卷照片</div>
+            <template #tip>
+              <div class="el-upload__tip">按页码排序，最多 8 张，每张不超过 8MB</div>
+            </template>
+          </ElUpload>
+        </ElFormItem>
+
+        <ElCheckbox v-model="consent" class="consent-box">
+          我确认允许将试卷题目、参考答案和本次答卷照片发送到当前配置的外部 AI 服务进行阅卷
+        </ElCheckbox>
+      </ElForm>
+    </div>
+
+    <section v-if="result" class="grade-result">
+      <div class="result-summary">
+        <div class="score"
+          ><strong>{{ formatScore(result.earnedScore) }}</strong
+          ><span>/ {{ formatScore(result.totalScore) }} 分</span></div
+        >
+        <div>
+          <div class="summary-tags">
+            <ElTag type="success">得分率 {{ formatScore(result.percentage) }}%</ElTag>
+            <ElTag effect="plain">试卷编号 {{ result.paperCode }}</ElTag>
+          </div>
+          <p>{{ result.summary }}</p>
+        </div>
+      </div>
+
+      <div class="result-list">
+        <article v-for="item in result.items" :key="item.questionId" class="result-item">
+          <header>
+            <strong>第 {{ item.index }} 题</strong>
+            <div>
+              <ElTag :type="item.correct ? 'success' : 'danger'" size="small">
+                {{ item.correct ? '正确' : '需订正' }}
+              </ElTag>
+              <span
+                >{{ formatScore(item.awardedScore) }} / {{ formatScore(item.maxScore) }} 分</span
+              >
+            </div>
+          </header>
+          <p class="question-title">{{ item.title }}</p>
+          <dl>
+            <div
+              ><dt>识别作答</dt><dd>{{ item.recognizedAnswer || '未识别/未作答' }}</dd></div
+            >
+            <div
+              ><dt>参考答案</dt><dd>{{ item.correctAnswer || '未设置' }}</dd></div
+            >
+            <div
+              ><dt>阅卷反馈</dt><dd>{{ item.feedback }}</dd></div
+            >
+          </dl>
+          <footer>
+            <span>识别置信度 {{ item.confidence }}%</span>
+            <span v-if="item.confidence < 60">低置信度结果不会自动修改复习进度</span>
+          </footer>
+        </article>
+      </div>
+      <ElAlert
+        type="warning"
+        show-icon
+        :closable="false"
+        title="AI 阅卷可能受字迹、拍摄角度和图片清晰度影响，请人工核对低置信度结果。"
+      />
+    </section>
+
+    <template #footer>
+      <ElButton @click="emit('update:modelValue', false)">关闭</ElButton>
+      <ElButton
+        type="primary"
+        :loading="grading"
+        :disabled="!selectedPaperId || !fileList.length || !consent"
+        @click="submitGrade"
+      >
+        上传并开始阅卷
+      </ElButton>
+    </template>
+  </ElDialog>
+</template>
+
+<script setup lang="ts">
+  import { fetchGradeWrongBookPaperImages, fetchWrongBookPapers } from '@/api/bigo'
+  import { UploadFilled } from '@element-plus/icons-vue'
+  import type { UploadFile, UploadUserFile } from 'element-plus'
+
+  const props = defineProps<{
+    modelValue: boolean
+    bookId?: number
+    preferredPaperId?: number
+  }>()
+  const emit = defineEmits<{
+    'update:modelValue': [value: boolean]
+    graded: []
+  }>()
+
+  const papers = ref<Api.Bigo.PaperExam[]>([])
+  const selectedPaperId = ref<number>()
+  const fileList = ref<UploadUserFile[]>([])
+  const consent = ref(false)
+  const paperLoading = ref(false)
+  const grading = ref(false)
+  const result = ref<Api.Bigo.PaperGradeResult>()
+
+  function formatScore(value: number): string {
+    const normalized = Number(value || 0)
+    return Number.isInteger(normalized)
+      ? String(normalized)
+      : normalized.toFixed(2).replace(/0+$/, '').replace(/\.$/, '')
+  }
+
+  function paperLabel(paper: Api.Bigo.PaperExam): string {
+    const score = paper.hasConfiguredScores ? `${formatScore(paper.totalScore)} 分` : '100 分等权'
+    const latest = paper.latestGrade ? ` · 最近 ${formatScore(paper.latestGrade.percentage)}%` : ''
+    return `${paper.paperCode} · ${paper.questionCount} 题 · ${score} · ${paper.createdAt}${latest}`
+  }
+
+  async function loadPapers(): Promise<void> {
+    if (!props.bookId) return void (papers.value = [])
+    paperLoading.value = true
+    try {
+      papers.value = await fetchWrongBookPapers(props.bookId)
+      const preferred = props.preferredPaperId
+      selectedPaperId.value = papers.value.some((paper) => paper.id === preferred)
+        ? preferred
+        : papers.value[0]?.id
+    } finally {
+      paperLoading.value = false
+    }
+  }
+
+  function handleFileChange(file: UploadFile, files: UploadUserFile[]): void {
+    const raw = file.raw
+    if (raw && (!raw.type.startsWith('image/') || raw.size > 8 * 1024 * 1024)) {
+      fileList.value = files.filter((item) => item.uid !== file.uid)
+      ElMessage.warning(raw.size > 8 * 1024 * 1024 ? '单张图片不能超过 8MB' : '请选择图片文件')
+      return
+    }
+    fileList.value = files
+    result.value = undefined
+  }
+
+  function handleFileRemove(_file: UploadFile, files: UploadUserFile[]): void {
+    fileList.value = files
+  }
+
+  function handleFileExceed(): void {
+    ElMessage.warning('一次最多上传 8 张答卷图片')
+  }
+
+  async function submitGrade(): Promise<void> {
+    if (!props.bookId || !selectedPaperId.value) return
+    const images = fileList.value.flatMap((file) => (file.raw ? [file.raw] : []))
+    if (!images.length) return void ElMessage.warning('请上传答卷照片')
+    if (!consent.value) return void ElMessage.warning('请先确认外部 AI 阅卷授权')
+    grading.value = true
+    try {
+      result.value = await fetchGradeWrongBookPaperImages(
+        props.bookId,
+        selectedPaperId.value,
+        images
+      )
+      ElMessage.success('AI 阅卷完成，复习进度已按可信结果更新')
+      await loadPapers()
+      emit('graded')
+    } finally {
+      grading.value = false
+    }
+  }
+
+  watch(
+    () => props.modelValue,
+    (visible) => {
+      if (!visible) return
+      fileList.value = []
+      consent.value = false
+      result.value = undefined
+      void loadPapers()
+    }
+  )
+</script>
+
+<style lang="scss" scoped>
+  .grade-form {
+    padding-top: 18px;
+  }
+  .form-hint,
+  .el-upload__tip {
+    margin: 6px 0 0;
+    font-size: 12px;
+    color: #64748b;
+  }
+  .answer-upload,
+  .answer-upload :deep(.el-upload),
+  .answer-upload :deep(.el-upload-dragger) {
+    width: 100%;
+  }
+  .answer-upload :deep(.el-upload-dragger) {
+    padding: 24px;
+  }
+  .upload-icon {
+    margin-bottom: 8px;
+    font-size: 28px;
+    color: #2563eb;
+  }
+  .consent-box {
+    height: auto;
+    white-space: normal;
+  }
+  .grade-result {
+    padding-top: 20px;
+    margin-top: 20px;
+    border-top: 1px solid #e5e7eb;
+  }
+  .result-summary {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 18px;
+    align-items: center;
+    padding: 16px;
+    margin-bottom: 14px;
+    background: #f8fafc;
+    border-radius: 12px;
+    p {
+      margin: 8px 0 0;
+      color: #475569;
+    }
+  }
+  .score {
+    min-width: 130px;
+    strong {
+      font-size: 34px;
+      color: #0f172a;
+    }
+    span {
+      margin-left: 5px;
+      color: #64748b;
+    }
+  }
+  .summary-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .result-list {
+    display: grid;
+    gap: 10px;
+    max-height: 420px;
+    padding-right: 4px;
+    margin-bottom: 14px;
+    overflow: auto;
+  }
+  .result-item {
+    padding: 14px;
+    border: 1px solid #e5e7eb;
+    border-radius: 10px;
+    header,
+    header > div,
+    footer {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .question-title {
+      margin: 9px 0;
+      color: #334155;
+    }
+    dl {
+      display: grid;
+      gap: 6px;
+      margin: 0;
+    }
+    dl > div {
+      display: grid;
+      grid-template-columns: 72px 1fr;
+      gap: 8px;
+    }
+    dt {
+      color: #64748b;
+    }
+    dd {
+      margin: 0;
+      white-space: pre-wrap;
+    }
+    footer {
+      padding-top: 9px;
+      margin-top: 9px;
+      font-size: 12px;
+      color: #94a3b8;
+      border-top: 1px solid #f1f5f9;
+    }
+  }
+  @media (max-width: 640px) {
+    .result-summary {
+      grid-template-columns: 1fr;
+    }
+    .result-item header,
+    .result-item footer {
+      align-items: flex-start;
+      flex-direction: column;
+    }
+  }
+</style>
