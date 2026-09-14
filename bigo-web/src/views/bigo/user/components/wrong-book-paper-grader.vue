@@ -10,7 +10,7 @@
       type="info"
       show-icon
       :closable="false"
-      title="选择从当前错题本导出的试卷，按页码顺序上传打印作答后的照片。阅卷完成后会自动更新复习进度。"
+      title="可选择任意错题本导出或邮件发送的试卷，按页码顺序上传作答照片。阅卷后会更新对应错题本的复习进度。"
     />
 
     <div v-loading="paperLoading" class="grade-form">
@@ -36,7 +36,7 @@
             </ElButton>
           </div>
           <p v-if="!paperLoading && !papers.length" class="form-hint">
-            还没有可阅卷试卷，请先点击页面顶部的“导出打印试卷”。
+            还没有可阅卷试卷，请先从错题本导出打印试卷。
           </p>
         </ElFormItem>
 
@@ -153,10 +153,15 @@
   import { UploadFilled } from '@element-plus/icons-vue'
   import type { UploadFile, UploadUserFile } from 'element-plus'
   import { renderQuestionMarkdown } from '@/utils/bigo/markdown'
+  import {
+    loadWrongBookPaperOptions,
+    selectInitialWrongBookPaperId,
+    type WrongBookPaperOption
+  } from '@/utils/bigo/wrong-book-paper'
 
   const props = defineProps<{
     modelValue: boolean
-    bookId?: number
+    books: Api.Bigo.WrongBook[]
     preferredPaperId?: number
   }>()
   const emit = defineEmits<{
@@ -164,7 +169,7 @@
     graded: []
   }>()
 
-  const papers = ref<Api.Bigo.PaperExam[]>([])
+  const papers = ref<WrongBookPaperOption[]>([])
   const selectedPaperId = ref<number>()
   const fileList = ref<UploadUserFile[]>([])
   const consent = ref(false)
@@ -172,6 +177,9 @@
   const deletingPaper = ref(false)
   const grading = ref(false)
   const result = ref<Api.Bigo.PaperGradeResult>()
+  const selectedPaper = computed(() =>
+    papers.value.find((paper) => paper.id === selectedPaperId.value)
+  )
 
   function formatScore(value: number): string {
     const normalized = Number(value || 0)
@@ -180,21 +188,18 @@
       : normalized.toFixed(2).replace(/0+$/, '').replace(/\.$/, '')
   }
 
-  function paperLabel(paper: Api.Bigo.PaperExam): string {
+  function paperLabel(paper: WrongBookPaperOption): string {
     const score = paper.hasConfiguredScores ? `${formatScore(paper.totalScore)} 分` : '100 分等权'
     const latest = paper.latestGrade ? ` · 最近 ${formatScore(paper.latestGrade.percentage)}%` : ''
-    return `${paper.paperCode} · ${paper.questionCount} 题 · ${score} · ${paper.createdAt}${latest}`
+    return `${paper.wrongBookName} · ${paper.paperCode} · ${paper.questionCount} 题 · ${score} · ${paper.createdAt}${latest}`
   }
 
   async function loadPapers(): Promise<void> {
-    if (!props.bookId) return void (papers.value = [])
+    if (!props.books.length) return void (papers.value = [])
     paperLoading.value = true
     try {
-      papers.value = await fetchWrongBookPapers(props.bookId)
-      const preferred = props.preferredPaperId
-      selectedPaperId.value = papers.value.some((paper) => paper.id === preferred)
-        ? preferred
-        : papers.value[0]?.id
+      papers.value = await loadWrongBookPaperOptions(props.books, fetchWrongBookPapers)
+      selectedPaperId.value = selectInitialWrongBookPaperId(papers.value, props.preferredPaperId)
     } finally {
       paperLoading.value = false
     }
@@ -220,8 +225,8 @@
   }
 
   async function deleteSelectedPaper(): Promise<void> {
-    if (!props.bookId || !selectedPaperId.value) return
-    const paper = papers.value.find((item) => item.id === selectedPaperId.value)
+    const paper = selectedPaper.value
+    if (!paper) return
     try {
       await ElMessageBox.confirm(
         `删除试卷“${paper?.paperCode || selectedPaperId.value}”及其历史阅卷结果？`,
@@ -233,8 +238,8 @@
     }
     deletingPaper.value = true
     try {
-      await fetchDeleteWrongBookPaper(props.bookId, selectedPaperId.value)
-      if (result.value?.paperId === selectedPaperId.value) result.value = undefined
+      await fetchDeleteWrongBookPaper(paper.wrongBookId, paper.id)
+      if (result.value?.paperId === paper.id) result.value = undefined
       ElMessage.success('试卷已删除')
       await loadPapers()
     } finally {
@@ -243,17 +248,14 @@
   }
 
   async function submitGrade(): Promise<void> {
-    if (!props.bookId || !selectedPaperId.value) return
+    const paper = selectedPaper.value
+    if (!paper) return
     const images = fileList.value.flatMap((file) => (file.raw ? [file.raw] : []))
     if (!images.length) return void ElMessage.warning('请上传答卷照片')
     if (!consent.value) return void ElMessage.warning('请先确认外部 AI 阅卷授权')
     grading.value = true
     try {
-      result.value = await fetchGradeWrongBookPaperImages(
-        props.bookId,
-        selectedPaperId.value,
-        images
-      )
+      result.value = await fetchGradeWrongBookPaperImages(paper.wrongBookId, paper.id, images)
       ElMessage.success('AI 阅卷完成，复习进度已按可信结果更新')
       await loadPapers()
       emit('graded')
@@ -263,8 +265,8 @@
   }
 
   watch(
-    () => props.modelValue,
-    (visible) => {
+    [() => props.modelValue, () => props.books.map((book) => book.id).join(',')],
+    ([visible]) => {
       if (!visible) return
       fileList.value = []
       consent.value = false

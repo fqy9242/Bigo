@@ -5,6 +5,10 @@ import { createLatestRequestGuard } from '../src/utils/bigo/latest-request'
 import { normalizeWrongBookItem } from '../src/utils/bigo/wrong-book'
 import { buildPaperDownloadFilename } from '../src/utils/bigo/wrong-book'
 import {
+  loadWrongBookPaperOptions,
+  selectInitialWrongBookPaperId
+} from '../src/utils/bigo/wrong-book-paper'
+import {
   buildOpenUserAnswer,
   getOpenAnswerSlots,
   isChoiceQuestionType,
@@ -29,6 +33,50 @@ assert.equal(latestItemsRequest.isLatest(secondItemsRequest), true)
 const normalizedWrongBookItem = normalizeWrongBookItem({ options: null, imageUrls: null })
 assert.deepEqual(normalizedWrongBookItem.options, [])
 assert.deepEqual(normalizedWrongBookItem.imageUrls, [])
+
+const requestedWrongBookPaperIds: number[] = []
+const wrongBookPaperOptions = await loadWrongBookPaperOptions(
+  [
+    { id: 1, name: '默认错题本' },
+    { id: 2, name: '定期复盘' }
+  ],
+  async (bookId) => {
+    requestedWrongBookPaperIds.push(bookId)
+    return bookId === 1
+      ? [
+          {
+            id: 12,
+            paperCode: 'BGOLD',
+            title: '默认错题本复习卷',
+            questionCount: 46,
+            totalScore: 100,
+            hasConfiguredScores: false,
+            createdAt: '2026-09-14 15:09:36'
+          }
+        ]
+      : [
+          {
+            id: 18,
+            paperCode: 'BGAUTO',
+            title: '定期复盘错题复习卷',
+            questionCount: 5,
+            totalScore: 100,
+            hasConfiguredScores: false,
+            createdAt: '2026-09-15 06:30:17'
+          }
+        ]
+  }
+)
+assert.deepEqual(requestedWrongBookPaperIds, [1, 2])
+assert.deepEqual(
+  wrongBookPaperOptions.map((paper) => [paper.id, paper.wrongBookName]),
+  [
+    [18, '定期复盘'],
+    [12, '默认错题本']
+  ]
+)
+assert.equal(selectInitialWrongBookPaperId(wrongBookPaperOptions), 18)
+assert.equal(selectInitialWrongBookPaperId(wrongBookPaperOptions, 12), 12)
 
 const nestedCasesMarkdown = String.raw`(2) 求方程 $\begin{cases}2yy''=y'^2+y^2, \\ y(0)=1,y'(0)=-1\end{cases}$ 的特解。`
 const nestedCasesHTML = renderQuestionMarkdown(nestedCasesMarkdown)

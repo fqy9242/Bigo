@@ -278,7 +278,7 @@
 
     <WrongBookPaperGrader
       v-model="paperGraderVisible"
-      :book-id="selectedBookId"
+      :books="books"
       :preferred-paper-id="preferredPaperId"
       @graded="handlePaperGraded"
     />
@@ -583,6 +583,7 @@
     await Promise.all([loadItems(), loadBooks()])
   }
   watch([selectedBookId, includeMastered, dueOnly], () => void loadItems())
+  watch(selectedBookId, () => (preferredPaperId.value = undefined))
   onMounted(() => void loadBooks())
 </script>
 
