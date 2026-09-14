@@ -278,6 +278,31 @@ func (s *WrongBookService) ListPapers(userID, bookID int64) ([]dto.PaperExamVO, 
 	return buildPaperExamVOs(userID, papers)
 }
 
+func (s *WrongBookService) DeletePaper(userID, bookID, paperID int64) error {
+	if _, err := s.ensureBookOwner(userID, bookID); err != nil {
+		return err
+	}
+	var paper model.PaperExam
+	if err := repository.DB.
+		Where(
+			"id = ? AND user_id = ? AND source_type = ? AND source_id = ?",
+			paperID,
+			userID,
+			paperSourceWrongBook,
+			bookID,
+		).
+		First(&paper).Error; err != nil {
+		return errors.New("试卷不存在或无权限")
+	}
+	return repository.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("paper_id = ? AND user_id = ?", paper.ID, userID).
+			Delete(&model.PaperGrade{}).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&paper).Error
+	})
+}
+
 func (s *WrongBookService) GradePaperImages(
 	ctx context.Context,
 	userID, bookID, paperID int64,

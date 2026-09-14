@@ -564,6 +564,12 @@ export function fetchWrongBookPapers(bookId: number) {
   })
 }
 
+export function fetchDeleteWrongBookPaper(bookId: number, paperId: number) {
+  return request.del<boolean>({
+    url: `/wrong-books/${bookId}/papers/${paperId}`
+  })
+}
+
 export function fetchGradeWrongBookPaperImages(bookId: number, paperId: number, images: File[]) {
   const formData = new FormData()
   images.forEach((image) => formData.append('answerImages', image))

@@ -8,10 +8,35 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"regexp"
 	"testing"
 
 	"bigo-backend-go/internal/model/dto"
+	"github.com/jung-kurt/gofpdf"
 )
+
+func TestPaperAnswerAreaReservesBlankSpaceWithoutGuideLines(t *testing.T) {
+	pdf := gofpdf.New("P", "mm", "A4", "")
+	pdf.SetCompression(false)
+	pdf.SetMargins(18, 18, 18)
+	pdf.SetAutoPageBreak(true, 18)
+	pdf.AddPage()
+	startY := pdf.GetY()
+
+	writePaperAnswerArea(pdf, 56)
+
+	if pdf.GetY() < startY+56 {
+		t.Fatalf("expected blank answer space to retain its height, start %.2f end %.2f", startY, pdf.GetY())
+	}
+	var output bytes.Buffer
+	if err := pdf.Output(&output); err != nil {
+		t.Fatal(err)
+	}
+	lineCommand := regexp.MustCompile(`(?m)\d+(?:\.\d+)? \d+(?:\.\d+)? m \d+(?:\.\d+)? \d+(?:\.\d+)? l S`)
+	if lineCommand.Match(output.Bytes()) {
+		t.Fatal("expected the printable answer area to remain blank without guide lines")
+	}
+}
 
 func TestBuildPaperPDFConverts16BitPNG(t *testing.T) {
 	gray := image.NewGray16(image.Rect(0, 0, 2, 2))

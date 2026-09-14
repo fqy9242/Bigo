@@ -1,0 +1,22 @@
+package handler
+
+import (
+	"net/http"
+	"testing"
+
+	"github.com/gin-gonic/gin"
+)
+
+func TestWrongBookPaperDeleteRouteRegistered(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	router := gin.New()
+	NewWrongBookHandler().RegisterRoutes(router.Group("/api/v1"))
+
+	for _, route := range router.Routes() {
+		if route.Method == http.MethodDelete && route.Path == "/api/v1/wrong-books/:bookId/papers/:paperId" {
+			return
+		}
+	}
+	t.Fatal("expected DELETE /api/v1/wrong-books/:bookId/papers/:paperId route")
+}

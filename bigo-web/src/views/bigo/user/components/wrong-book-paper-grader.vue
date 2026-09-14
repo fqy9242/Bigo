@@ -16,19 +16,25 @@
     <div v-loading="paperLoading" class="grade-form">
       <ElForm label-position="top">
         <ElFormItem label="对应试卷">
-          <ElSelect
-            v-model="selectedPaperId"
-            filterable
-            placeholder="请选择已导出的试卷"
-            style="width: 100%"
-          >
-            <ElOption
-              v-for="paper in papers"
-              :key="paper.id"
-              :label="paperLabel(paper)"
-              :value="paper.id"
-            />
-          </ElSelect>
+          <div class="paper-picker">
+            <ElSelect v-model="selectedPaperId" filterable placeholder="请选择已导出的试卷">
+              <ElOption
+                v-for="paper in papers"
+                :key="paper.id"
+                :label="paperLabel(paper)"
+                :value="paper.id"
+              />
+            </ElSelect>
+            <ElButton
+              type="danger"
+              plain
+              :loading="deletingPaper"
+              :disabled="!selectedPaperId || paperLoading || grading"
+              @click="deleteSelectedPaper"
+            >
+              删除试卷
+            </ElButton>
+          </div>
           <p v-if="!paperLoading && !papers.length" class="form-hint">
             还没有可阅卷试卷，请先点击页面顶部的“导出打印试卷”。
           </p>
@@ -130,7 +136,11 @@
 </template>
 
 <script setup lang="ts">
-  import { fetchGradeWrongBookPaperImages, fetchWrongBookPapers } from '@/api/bigo'
+  import {
+    fetchDeleteWrongBookPaper,
+    fetchGradeWrongBookPaperImages,
+    fetchWrongBookPapers
+  } from '@/api/bigo'
   import { UploadFilled } from '@element-plus/icons-vue'
   import type { UploadFile, UploadUserFile } from 'element-plus'
 
@@ -149,6 +159,7 @@
   const fileList = ref<UploadUserFile[]>([])
   const consent = ref(false)
   const paperLoading = ref(false)
+  const deletingPaper = ref(false)
   const grading = ref(false)
   const result = ref<Api.Bigo.PaperGradeResult>()
 
@@ -198,6 +209,29 @@
     ElMessage.warning('一次最多上传 8 张答卷图片')
   }
 
+  async function deleteSelectedPaper(): Promise<void> {
+    if (!props.bookId || !selectedPaperId.value) return
+    const paper = papers.value.find((item) => item.id === selectedPaperId.value)
+    try {
+      await ElMessageBox.confirm(
+        `删除试卷“${paper?.paperCode || selectedPaperId.value}”及其历史阅卷结果？`,
+        '删除试卷',
+        { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' }
+      )
+    } catch {
+      return
+    }
+    deletingPaper.value = true
+    try {
+      await fetchDeleteWrongBookPaper(props.bookId, selectedPaperId.value)
+      if (result.value?.paperId === selectedPaperId.value) result.value = undefined
+      ElMessage.success('试卷已删除')
+      await loadPapers()
+    } finally {
+      deletingPaper.value = false
+    }
+  }
+
   async function submitGrade(): Promise<void> {
     if (!props.bookId || !selectedPaperId.value) return
     const images = fileList.value.flatMap((file) => (file.raw ? [file.raw] : []))
@@ -239,6 +273,15 @@
     margin: 6px 0 0;
     font-size: 12px;
     color: #64748b;
+  }
+  .paper-picker {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 10px;
+    width: 100%;
+    .el-select {
+      width: 100%;
+    }
   }
   .answer-upload,
   .answer-upload :deep(.el-upload),
@@ -342,6 +385,9 @@
     }
   }
   @media (max-width: 640px) {
+    .paper-picker {
+      grid-template-columns: 1fr;
+    }
     .result-summary {
       grid-template-columns: 1fr;
     }

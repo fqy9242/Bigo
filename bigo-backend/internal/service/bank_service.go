@@ -3210,13 +3210,7 @@ func writePaperAnswerArea(pdf *gofpdf.Fpdf, height float64) {
 	}
 	ensurePaperVerticalSpace(pdf, height+2)
 	startY := pdf.GetY() + 1
-	pdf.SetDrawColor(170, 170, 170)
-	pdf.SetLineWidth(0.18)
-	for y := startY + 7; y <= startY+height; y += 7 {
-		pdf.Line(24, y, 192, y)
-	}
 	pdf.SetY(startY + height)
-	resetPaperPDFColors(pdf)
 }
 
 func ensurePaperVerticalSpace(pdf *gofpdf.Fpdf, requiredHeight float64) {

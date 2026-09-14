@@ -29,6 +29,7 @@ func (h *WrongBookHandler) RegisterRoutes(r *gin.RouterGroup) {
 		group.DELETE("/:bookId", h.Delete)
 		group.POST("/:bookId/export", h.ExportPDF)
 		group.GET("/:bookId/papers", h.ListPapers)
+		group.DELETE("/:bookId/papers/:paperId", h.DeletePaper)
 		group.POST("/:bookId/papers/:paperId/grade", h.GradePaperImages)
 		group.GET("/:bookId/items", h.ListItems)
 		group.POST("/:bookId/items", h.AddQuestion)
@@ -178,6 +179,22 @@ func (h *WrongBookHandler) ListPapers(c *gin.Context) {
 		return
 	}
 	response.Success(c, result)
+}
+
+func (h *WrongBookHandler) DeletePaper(c *gin.Context) {
+	bookID, ok := positivePathID(c, "bookId")
+	if !ok {
+		return
+	}
+	paperID, ok := positivePathID(c, "paperId")
+	if !ok {
+		return
+	}
+	if err := h.service.DeletePaper(c.GetInt64("userID"), bookID, paperID); err != nil {
+		response.Error(c, 500, err.Error())
+		return
+	}
+	response.Success(c, true)
 }
 
 func (h *WrongBookHandler) GradePaperImages(c *gin.Context) {
