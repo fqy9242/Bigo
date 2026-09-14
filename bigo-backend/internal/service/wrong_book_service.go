@@ -416,8 +416,10 @@ func wrongBookPaperQuestions(items []model.WrongBookItem) []dto.BankQuestionVO {
 	for _, item := range items {
 		title := strings.TrimSpace(item.QuestionTitle)
 		imageURLs := parseStringSlice(item.ImageURLsJSON)
+		options := parseStringSlice(item.OptionsJSON)
 		if item.SourceType == wrongBookSourceAI && len(imageURLs) > 0 {
 			title = "请根据题图作答。"
+			options = nil
 		}
 		for _, imageURL := range imageURLs {
 			if imageURL != "" && !strings.Contains(title, imageURL) {
@@ -436,7 +438,7 @@ func wrongBookPaperQuestions(items []model.WrongBookItem) []dto.BankQuestionVO {
 			Title:    title,
 			Type:     questionType,
 			Chapter:  item.QuestionChapter,
-			Options:  parseStringSlice(item.OptionsJSON),
+			Options:  options,
 			Answer:   item.Answer,
 			Analysis: item.Analysis,
 		})

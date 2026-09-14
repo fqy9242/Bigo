@@ -113,6 +113,7 @@ func TestWrongBookPaperQuestionsPreferOriginalImageForAIRecordedItem(t *testing.
 		SourceType:    wrongBookSourceAI,
 		QuestionTitle: `求解 \\begin{cases}2yy''=y'^2+y^2\\end{cases} 的特解。`,
 		QuestionType:  "open",
+		OptionsJSON:   `["A. 重复选项"]`,
 		ImageURLsJSON: `["https://example.com/full-question.png"]`,
 	}})
 
@@ -124,5 +125,8 @@ func TestWrongBookPaperQuestionsPreferOriginalImageForAIRecordedItem(t *testing.
 	}
 	if count := strings.Count(questions[0].Title, "https://example.com/full-question.png"); count != 1 {
 		t.Fatalf("expected the original question image exactly once, got %d in %q", count, questions[0].Title)
+	}
+	if len(questions[0].Options) != 0 {
+		t.Fatalf("expected OCR options to be omitted when the full question image is available: %#v", questions[0].Options)
 	}
 }
