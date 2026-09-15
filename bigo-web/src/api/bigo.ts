@@ -713,9 +713,27 @@ export function fetchAISetting() {
   return request.get<Api.Bigo.AISetting>({ url: '/admin/ai-settings' })
 }
 
-export function fetchSaveAISetting(payload: Api.Bigo.SaveAISettingPayload) {
+export function fetchCreateAIProfile(payload: Api.Bigo.SaveAIProfilePayload) {
+  return request.post<Api.Bigo.AIProfile>({
+    url: '/admin/ai-settings/profiles',
+    params: payload
+  })
+}
+
+export function fetchUpdateAIProfile(profileId: number, payload: Api.Bigo.SaveAIProfilePayload) {
+  return request.put<Api.Bigo.AIProfile>({
+    url: `/admin/ai-settings/profiles/${profileId}`,
+    params: payload
+  })
+}
+
+export function fetchDeleteAIProfile(profileId: number) {
+  return request.del<boolean>({ url: `/admin/ai-settings/profiles/${profileId}` })
+}
+
+export function fetchSaveAIUsage(payload: Api.Bigo.SaveAIUsageSettingPayload) {
   return request.put<Api.Bigo.AISetting>({
-    url: '/admin/ai-settings',
+    url: '/admin/ai-settings/bindings',
     params: payload
   })
 }

@@ -2,133 +2,195 @@
   <div class="settings-page">
     <header class="page-heading">
       <div>
-        <span>SYSTEM AI</span>
-        <h1>AI 服务设置</h1>
-        <p>统一维护对话、题目解析和智能阅卷使用的模型配置。</p>
+        <h1>AI 配置</h1>
+        <p>保存多套模型配置，并按用途快速切换。</p>
       </div>
-      <ElTag effect="plain">{{ sourceLabel }}</ElTag>
+      <ElButton type="primary" @click="openCreateDialog">
+        <ElIcon><Plus /></ElIcon>
+        新建配置
+      </ElButton>
     </header>
 
-    <main v-loading="loading" class="settings-card">
-      <section class="provider-section">
+    <main v-loading="loading" class="settings-content">
+      <section class="settings-card usage-card">
         <div class="section-heading">
-          <div><h2>文本对话模型</h2><p>用于 AI 助教对话和纯文本解析。</p></div>
-          <ElTag type="info" effect="plain">Chat</ElTag>
+          <div>
+            <h2>用途分配</h2>
+            <p>修改后立即生效，不需要重启服务。</p>
+          </div>
         </div>
-        <div class="form-grid">
-          <ElFormItem label="模型名称" required>
-            <ElInput v-model.trim="form.chat.model" placeholder="例如 deepseek-chat" />
+        <div class="usage-grid">
+          <ElFormItem label="AI 助教与文本处理">
+            <ElSelect v-model="usage.chatProfileId" placeholder="选择 AI 配置">
+              <ElOption
+                v-for="profile in saved.profiles"
+                :key="profile.id"
+                :label="profile.name"
+                :value="profile.id"
+              >
+                <span>{{ profile.name }}</span>
+                <small>{{ profile.model }}</small>
+              </ElOption>
+            </ElSelect>
           </ElFormItem>
-          <ElFormItem label="接口地址" required>
-            <ElInput v-model.trim="form.chat.baseUrl" placeholder="https://api.example.com/v1" />
+          <ElFormItem label="识图、OCR 与 AI 阅卷">
+            <ElSelect v-model="usage.multimodalProfileId" placeholder="选择 AI 配置">
+              <ElOption
+                v-for="profile in saved.profiles"
+                :key="profile.id"
+                :label="profile.name"
+                :value="profile.id"
+              >
+                <span>{{ profile.name }}</span>
+                <small>{{ profile.model }}</small>
+              </ElOption>
+            </ElSelect>
           </ElFormItem>
-          <ElFormItem label="API Key">
-            <ElInput
-              v-model="form.chat.apiKey"
-              type="password"
-              show-password
-              autocomplete="new-password"
-              :disabled="form.chat.clearApiKey"
-              :placeholder="keyPlaceholder(saved.chat)"
-            />
-            <ElCheckbox v-model="form.chat.clearApiKey" class="clear-key">
-              恢复使用服务器环境变量中的密钥
-            </ElCheckbox>
-          </ElFormItem>
+        </div>
+        <div class="usage-actions">
+          <span>批量补答案和图片录入也使用识图配置。</span>
+          <ElButton type="primary" :loading="bindingSaving" @click="saveUsage"> 应用选择 </ElButton>
         </div>
       </section>
 
-      <section class="provider-section">
+      <section class="settings-card profiles-card">
         <div class="section-heading">
-          <div><h2>视觉与阅卷模型</h2><p>用于题图识别、自动阅卷和批量补充答案。</p></div>
-          <ElButton text type="primary" @click="copyChatConfig">复制文本模型配置</ElButton>
+          <div>
+            <h2>配置方案</h2>
+            <p>API Key 加密保存，页面只显示脱敏结果。</p>
+          </div>
+          <span class="profile-count">{{ saved.profiles.length }} 项</span>
         </div>
-        <div class="form-grid">
-          <ElFormItem label="模型名称" required>
-            <ElInput
-              v-model.trim="form.multimodal.model"
-              placeholder="例如 Qwen3-VL-32B-Instruct"
-            />
-          </ElFormItem>
-          <ElFormItem label="接口地址" required>
-            <ElInput
-              v-model.trim="form.multimodal.baseUrl"
-              placeholder="https://api.example.com/v1"
-            />
-          </ElFormItem>
-          <ElFormItem label="API Key">
-            <ElInput
-              v-model="form.multimodal.apiKey"
-              type="password"
-              show-password
-              autocomplete="new-password"
-              :disabled="form.multimodal.clearApiKey"
-              :placeholder="keyPlaceholder(saved.multimodal)"
-            />
-            <ElCheckbox v-model="form.multimodal.clearApiKey" class="clear-key">
-              恢复使用服务器环境变量中的密钥
-            </ElCheckbox>
-          </ElFormItem>
+
+        <div class="profile-list">
+          <article v-for="profile in saved.profiles" :key="profile.id" class="profile-item">
+            <div class="profile-main">
+              <div class="profile-title">
+                <strong>{{ profile.name }}</strong>
+                <ElTag v-if="isActive(profile.id)" size="small" type="success" effect="plain">
+                  使用中
+                </ElTag>
+                <ElTag v-if="!profile.editable" size="small" type="info" effect="plain">
+                  环境变量
+                </ElTag>
+              </div>
+              <div class="profile-meta">
+                <span>{{ profile.model }}</span>
+                <span class="profile-url">{{ profile.baseUrl }}</span>
+                <span>{{
+                  profile.apiKeyConfigured ? profile.maskedApiKey : '未配置 API Key'
+                }}</span>
+              </div>
+            </div>
+            <div v-if="profile.editable" class="profile-actions">
+              <ElButton text type="primary" @click="openEditDialog(profile)">编辑</ElButton>
+              <ElButton
+                text
+                type="danger"
+                :disabled="isActive(profile.id)"
+                @click="deleteProfile(profile)"
+              >
+                删除
+              </ElButton>
+            </div>
+          </article>
         </div>
       </section>
-
-      <footer class="form-footer">
-        <div
-          ><ElIcon><Lock /></ElIcon><span>API Key 加密保存且不会回显明文</span></div
-        >
-        <ElButton type="primary" :loading="saving" @click="saveSettings">保存并立即应用</ElButton>
-      </footer>
     </main>
+
+    <ElDialog
+      v-model="dialogVisible"
+      :title="editingProfile ? '编辑 AI 配置' : '新建 AI 配置'"
+      width="520px"
+      destroy-on-close
+    >
+      <ElForm label-position="top">
+        <ElFormItem label="配置名称" required>
+          <ElInput
+            v-model.trim="profileForm.name"
+            maxlength="64"
+            placeholder="例如：硅基流动 Qwen"
+          />
+        </ElFormItem>
+        <ElFormItem label="模型名称" required>
+          <ElInput v-model.trim="profileForm.model" placeholder="例如 Qwen/Qwen3-VL-32B-Instruct" />
+        </ElFormItem>
+        <ElFormItem label="接口地址" required>
+          <ElInput v-model.trim="profileForm.baseUrl" placeholder="https://api.example.com/v1" />
+        </ElFormItem>
+        <ElFormItem label="API Key">
+          <ElInput
+            v-model="profileForm.apiKey"
+            type="password"
+            show-password
+            autocomplete="new-password"
+            :disabled="profileForm.clearApiKey"
+            :placeholder="profileKeyPlaceholder"
+          />
+          <ElCheckbox
+            v-if="editingProfile?.apiKeyConfigured"
+            v-model="profileForm.clearApiKey"
+            class="clear-key"
+          >
+            清除当前 API Key
+          </ElCheckbox>
+        </ElFormItem>
+      </ElForm>
+      <template #footer>
+        <ElButton @click="dialogVisible = false">取消</ElButton>
+        <ElButton type="primary" :loading="profileSaving" @click="saveProfile">保存</ElButton>
+      </template>
+    </ElDialog>
   </div>
 </template>
 
 <script setup lang="ts">
-  import { fetchAISetting, fetchSaveAISetting } from '@/api/bigo'
-  import { Lock } from '@element-plus/icons-vue'
+  import {
+    fetchAISetting,
+    fetchCreateAIProfile,
+    fetchDeleteAIProfile,
+    fetchSaveAIUsage,
+    fetchUpdateAIProfile
+  } from '@/api/bigo'
+  import { Plus } from '@element-plus/icons-vue'
 
   defineOptions({ name: 'BigoAdminAISettings' })
 
-  const emptyProvider = (): Api.Bigo.SaveAIProviderSettingPayload => ({
+  const emptyProfileForm = (): Api.Bigo.SaveAIProfilePayload => ({
+    name: '',
     model: '',
     baseUrl: '',
     apiKey: '',
     clearApiKey: false
   })
   const loading = ref(false)
-  const saving = ref(false)
+  const bindingSaving = ref(false)
+  const profileSaving = ref(false)
+  const dialogVisible = ref(false)
+  const editingProfile = ref<Api.Bigo.AIProfile>()
   const saved = reactive<Api.Bigo.AISetting>({
     chat: { model: '', baseUrl: '', apiKeyConfigured: false, maskedApiKey: '<empty>' },
     multimodal: { model: '', baseUrl: '', apiKeyConfigured: false, maskedApiKey: '<empty>' },
-    source: 'environment'
+    source: 'environment',
+    profiles: [],
+    chatProfileId: -1,
+    multimodalProfileId: -2
   })
-  const form = reactive<Api.Bigo.SaveAISettingPayload>({
-    chat: emptyProvider(),
-    multimodal: emptyProvider()
+  const usage = reactive<Api.Bigo.SaveAIUsageSettingPayload>({
+    chatProfileId: -1,
+    multimodalProfileId: -2
   })
-  const sourceLabel = computed(() =>
-    saved.source === 'database' ? '管理后台配置已生效' : '当前使用服务器环境变量'
-  )
-
-  function keyPlaceholder(provider: Api.Bigo.AIProviderSetting): string {
-    return provider.apiKeyConfigured
-      ? `已配置 ${provider.maskedApiKey}，留空表示不修改`
+  const profileForm = reactive<Api.Bigo.SaveAIProfilePayload>(emptyProfileForm())
+  const profileKeyPlaceholder = computed(() =>
+    editingProfile.value?.apiKeyConfigured
+      ? `已配置 ${editingProfile.value.maskedApiKey}，留空表示不修改`
       : '请输入 API Key'
-  }
+  )
 
   function assignSetting(setting: Api.Bigo.AISetting): void {
     Object.assign(saved, setting)
-    Object.assign(form.chat, {
-      model: setting.chat.model,
-      baseUrl: setting.chat.baseUrl,
-      apiKey: '',
-      clearApiKey: false
-    })
-    Object.assign(form.multimodal, {
-      model: setting.multimodal.model,
-      baseUrl: setting.multimodal.baseUrl,
-      apiKey: '',
-      clearApiKey: false
-    })
+    usage.chatProfileId = setting.chatProfileId
+    usage.multimodalProfileId = setting.multimodalProfileId
   }
 
   async function loadSettings(): Promise<void> {
@@ -140,34 +202,65 @@
     }
   }
 
-  function copyChatConfig(): void {
-    form.multimodal.model = form.chat.model
-    form.multimodal.baseUrl = form.chat.baseUrl
-    form.multimodal.apiKey = form.chat.apiKey
-    form.multimodal.clearApiKey = form.chat.clearApiKey
+  function isActive(profileId: number): boolean {
+    return profileId === saved.chatProfileId || profileId === saved.multimodalProfileId
   }
 
-  async function saveSettings(): Promise<void> {
-    if (
-      !form.chat.model ||
-      !form.chat.baseUrl ||
-      !form.multimodal.model ||
-      !form.multimodal.baseUrl
-    ) {
-      ElMessage.warning('请完整填写两套模型名称和接口地址')
+  function openCreateDialog(): void {
+    editingProfile.value = undefined
+    Object.assign(profileForm, emptyProfileForm())
+    dialogVisible.value = true
+  }
+
+  function openEditDialog(profile: Api.Bigo.AIProfile): void {
+    editingProfile.value = profile
+    Object.assign(profileForm, {
+      name: profile.name,
+      model: profile.model,
+      baseUrl: profile.baseUrl,
+      apiKey: '',
+      clearApiKey: false
+    })
+    dialogVisible.value = true
+  }
+
+  async function saveProfile(): Promise<void> {
+    if (!profileForm.name || !profileForm.model || !profileForm.baseUrl) {
+      ElMessage.warning('请完整填写配置名称、模型名称和接口地址')
       return
     }
-    saving.value = true
+    profileSaving.value = true
     try {
-      assignSetting(
-        await fetchSaveAISetting({
-          chat: { ...form.chat },
-          multimodal: { ...form.multimodal }
-        })
-      )
-      ElMessage.success('AI 设置已保存并立即生效')
+      const payload = { ...profileForm }
+      if (editingProfile.value) {
+        await fetchUpdateAIProfile(editingProfile.value.id, payload)
+      } else {
+        await fetchCreateAIProfile(payload)
+      }
+      dialogVisible.value = false
+      await loadSettings()
+      ElMessage.success(editingProfile.value ? 'AI 配置已更新' : 'AI 配置已创建')
     } finally {
-      saving.value = false
+      profileSaving.value = false
+    }
+  }
+
+  async function deleteProfile(profile: Api.Bigo.AIProfile): Promise<void> {
+    await ElMessageBox.confirm(`删除 AI 配置“${profile.name}”？`, '删除配置', {
+      type: 'warning'
+    })
+    await fetchDeleteAIProfile(profile.id)
+    await loadSettings()
+    ElMessage.success('AI 配置已删除')
+  }
+
+  async function saveUsage(): Promise<void> {
+    bindingSaving.value = true
+    try {
+      assignSetting(await fetchSaveAIUsage({ ...usage }))
+      ElMessage.success('用途配置已切换并立即生效')
+    } finally {
+      bindingSaving.value = false
     }
   }
 
@@ -180,40 +273,36 @@
     padding: 24px;
     background: #f5f7fa;
   }
+  .page-heading,
+  .settings-content {
+    max-width: 1080px;
+    margin-right: auto;
+    margin-left: auto;
+  }
   .page-heading {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    max-width: 1080px;
-    margin: 0 auto 18px;
+    margin-bottom: 18px;
     h1 {
-      margin: 5px 0;
-      font-size: 28px;
-      color: #0f172a;
+      margin: 0 0 5px;
+      font-size: 26px;
+      color: #111827;
     }
     p {
       margin: 0;
       color: #64748b;
     }
-    > div > span {
-      font-size: 11px;
-      font-weight: 700;
-      letter-spacing: 0.12em;
-      color: #64748b;
-    }
+  }
+  .settings-content {
+    display: grid;
+    gap: 16px;
   }
   .settings-card {
-    max-width: 1080px;
-    padding: 24px;
-    margin: 0 auto;
+    padding: 22px;
     background: #fff;
     border: 1px solid #e5e7eb;
-    border-radius: 14px;
-  }
-  .provider-section + .provider-section {
-    padding-top: 24px;
-    margin-top: 24px;
-    border-top: 1px solid #e5e7eb;
+    border-radius: 12px;
   }
   .section-heading {
     display: flex;
@@ -222,65 +311,130 @@
     margin-bottom: 18px;
     h2 {
       margin: 0;
-      font-size: 19px;
-      color: #0f172a;
+      font-size: 18px;
+      color: #111827;
     }
     p {
-      margin: 5px 0 0;
+      margin: 4px 0 0;
       font-size: 13px;
       color: #64748b;
     }
   }
-  .form-grid {
+  .usage-grid {
     display: grid;
-    grid-template-columns: 1fr 1.5fr;
-    gap: 0 18px;
-    .el-form-item:last-child {
-      grid-column: 1 / -1;
+    grid-template-columns: 1fr 1fr;
+    gap: 18px;
+    .el-select {
+      width: 100%;
+    }
+    :deep(.el-select-dropdown__item) {
+      display: flex;
+      justify-content: space-between;
+      gap: 18px;
+      small {
+        overflow: hidden;
+        color: #94a3b8;
+        text-overflow: ellipsis;
+      }
     }
   }
-  .clear-key {
-    display: block;
-    width: 100%;
-    margin-top: 6px;
-  }
-  .form-footer {
+  .usage-actions {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding-top: 22px;
-    margin-top: 24px;
-    border-top: 1px solid #e5e7eb;
-    > div {
-      display: flex;
-      gap: 7px;
-      align-items: center;
+    padding-top: 16px;
+    border-top: 1px solid #eef0f3;
+    span {
       font-size: 12px;
       color: #64748b;
     }
   }
-  @media (max-width: 640px) {
+  .profile-count {
+    font-size: 13px;
+    color: #64748b;
+  }
+  .profile-list {
+    border-top: 1px solid #eef0f3;
+  }
+  .profile-item {
+    display: flex;
+    gap: 18px;
+    align-items: center;
+    justify-content: space-between;
+    padding: 16px 0;
+    border-bottom: 1px solid #eef0f3;
+    &:last-child {
+      padding-bottom: 0;
+      border-bottom: 0;
+    }
+  }
+  .profile-main {
+    min-width: 0;
+  }
+  .profile-title {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    strong {
+      color: #111827;
+    }
+  }
+  .profile-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 16px;
+    margin-top: 7px;
+    font-size: 12px;
+    color: #64748b;
+  }
+  .profile-url {
+    overflow: hidden;
+    max-width: 420px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .profile-actions {
+    display: flex;
+    flex: none;
+  }
+  .clear-key {
+    width: 100%;
+    margin-top: 6px;
+  }
+  @media (max-width: 720px) {
     .settings-page {
+      padding: 14px;
+    }
+    .page-heading {
+      gap: 14px;
+      align-items: flex-start;
+      h1 {
+        font-size: 22px;
+      }
+    }
+    .settings-card {
       padding: 16px;
     }
-    .page-heading,
-    .section-heading,
-    .form-footer {
-      gap: 12px;
+    .usage-grid {
+      grid-template-columns: 1fr;
+      gap: 0;
+    }
+    .usage-actions,
+    .profile-item {
       align-items: stretch;
       flex-direction: column;
     }
-    .settings-card {
-      padding: 17px;
-    }
-    .form-grid {
-      grid-template-columns: 1fr;
-      .el-form-item:last-child {
-        grid-column: auto;
+    .usage-actions {
+      gap: 12px;
+      .el-button {
+        width: 100%;
       }
     }
-    .form-footer .el-button {
-      width: 100%;
+    .profile-actions {
+      justify-content: flex-end;
+    }
+    .profile-url {
+      max-width: 100%;
     }
   }
 </style>

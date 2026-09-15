@@ -275,10 +275,20 @@ declare namespace Api {
       maskedApiKey: string
     }
 
+    interface AIProfile extends AIProviderSetting {
+      id: number
+      name: string
+      source: 'environment' | 'database'
+      editable: boolean
+    }
+
     interface AISetting {
       chat: AIProviderSetting
       multimodal: AIProviderSetting
       source: 'environment' | 'database'
+      profiles: AIProfile[]
+      chatProfileId: number
+      multimodalProfileId: number
     }
 
     interface SaveAIProviderSettingPayload {
@@ -288,9 +298,13 @@ declare namespace Api {
       clearApiKey: boolean
     }
 
-    interface SaveAISettingPayload {
-      chat: SaveAIProviderSettingPayload
-      multimodal: SaveAIProviderSettingPayload
+    interface SaveAIProfilePayload extends SaveAIProviderSettingPayload {
+      name: string
+    }
+
+    interface SaveAIUsageSettingPayload {
+      chatProfileId: number
+      multimodalProfileId: number
     }
 
     interface EmailSetting {

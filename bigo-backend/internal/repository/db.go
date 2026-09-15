@@ -78,6 +78,8 @@ func autoMigrate() {
 		&model.LearningDriveFile{},
 		&model.SystemEmailSetting{},
 		&model.SystemAISetting{},
+		&model.SystemAIProfile{},
+		&model.SystemAIUsageSetting{},
 		&model.SystemDriveSetting{},
 		&model.QuestionNote{},
 		&model.PaperExam{},

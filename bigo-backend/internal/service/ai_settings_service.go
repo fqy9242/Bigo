@@ -21,7 +21,11 @@ import (
 	"bigo-backend-go/internal/repository"
 )
 
-const systemAISettingID int64 = 1
+const (
+	systemAISettingID              int64 = 1
+	environmentChatProfileID       int64 = -1
+	environmentMultimodalProfileID int64 = -2
+)
 
 type AISettingsService struct {
 	mu            sync.RWMutex
@@ -36,6 +40,9 @@ func (s *AISettingsService) Initialize(base config.AIConfig, encryptionKey strin
 	s.baseConfig = base
 	s.encryptionKey = strings.TrimSpace(encryptionKey)
 	s.mu.Unlock()
+	if err := s.migrateLegacySetting(); err != nil {
+		return config.AIConfig{}, err
+	}
 	return s.EffectiveConfig()
 }
 
@@ -43,47 +50,124 @@ func (s *AISettingsService) Get(userID int64) (*dto.AISettingVO, error) {
 	if err := ensureSystemAdmin(userID); err != nil {
 		return nil, err
 	}
-	setting, source, err := s.currentSetting()
-	if err != nil {
-		return nil, err
-	}
-	effective, err := s.configFromSetting(setting)
-	if err != nil {
-		return nil, err
-	}
-	return aiSettingVO(effective, source), nil
+	return s.overview()
 }
 
-func (s *AISettingsService) Save(userID int64, req dto.SaveAISettingRequest) (*dto.AISettingVO, error) {
+func (s *AISettingsService) CreateProfile(userID int64, req dto.SaveAIProfileRequest) (*dto.AIProfileVO, error) {
 	if err := ensureSystemAdmin(userID); err != nil {
 		return nil, err
 	}
-	if err := validateAIProviderSetting("文本模型", req.Chat); err != nil {
+	if err := validateAIProfileSetting(req); err != nil {
 		return nil, err
 	}
-	if err := validateAIProviderSetting("视觉模型", req.Multimodal); err != nil {
+	if err := ensureAIProfileNameAvailable(0, req.Name); err != nil {
 		return nil, err
 	}
-
-	var setting model.SystemAISetting
-	err := repository.DB.First(&setting, systemAISettingID).Error
-	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+	profile := model.SystemAIProfile{
+		Name:    strings.TrimSpace(req.Name),
+		Model:   strings.TrimSpace(req.Model),
+		BaseURL: strings.TrimRight(strings.TrimSpace(req.BaseURL), "/"),
+	}
+	if err := s.applyProfileAPIKey(&profile, req); err != nil {
+		return nil, fmt.Errorf("API Key 保存失败: %w", err)
+	}
+	if err := repository.DB.Create(&profile).Error; err != nil {
 		return nil, err
 	}
-	setting.ID = systemAISettingID
-	setting.ChatModel = strings.TrimSpace(req.Chat.Model)
-	setting.ChatBaseURL = strings.TrimRight(strings.TrimSpace(req.Chat.BaseURL), "/")
-	setting.MultimodalModel = strings.TrimSpace(req.Multimodal.Model)
-	setting.MultimodalBaseURL = strings.TrimRight(strings.TrimSpace(req.Multimodal.BaseURL), "/")
-
-	if err := s.applyAPIKey(&setting.ChatAPIKeyEncrypted, req.Chat); err != nil {
-		return nil, fmt.Errorf("文本模型 API Key 保存失败: %w", err)
+	result, err := s.profileVO(profile)
+	if err != nil {
+		return nil, err
 	}
-	if err := s.applyAPIKey(&setting.MultimodalAPIKeyEncrypted, req.Multimodal); err != nil {
-		return nil, fmt.Errorf("视觉模型 API Key 保存失败: %w", err)
+	return &result, nil
+}
+
+func (s *AISettingsService) UpdateProfile(userID, profileID int64, req dto.SaveAIProfileRequest) (*dto.AIProfileVO, error) {
+	if err := ensureSystemAdmin(userID); err != nil {
+		return nil, err
+	}
+	if profileID <= 0 {
+		return nil, errors.New("服务器环境变量配置不能编辑")
+	}
+	if err := validateAIProfileSetting(req); err != nil {
+		return nil, err
+	}
+	if err := ensureAIProfileNameAvailable(profileID, req.Name); err != nil {
+		return nil, err
+	}
+	var profile model.SystemAIProfile
+	if err := repository.DB.First(&profile, profileID).Error; err != nil {
+		return nil, errors.New("AI 配置不存在")
+	}
+	profile.Name = strings.TrimSpace(req.Name)
+	profile.Model = strings.TrimSpace(req.Model)
+	profile.BaseURL = strings.TrimRight(strings.TrimSpace(req.BaseURL), "/")
+	if err := s.applyProfileAPIKey(&profile, req); err != nil {
+		return nil, fmt.Errorf("API Key 保存失败: %w", err)
 	}
 
-	effective, err := s.configFromSetting(&setting)
+	usage, err := s.currentUsage()
+	if err != nil {
+		return nil, err
+	}
+	active := usage.ChatProfileID == profile.ID || usage.MultimodalProfileID == profile.ID
+	var runtime aiServiceRuntime
+	if active {
+		effective, buildErr := s.configForUsage(usage, &profile)
+		if buildErr != nil {
+			return nil, buildErr
+		}
+		runtime, buildErr = buildAiServiceRuntime(effective)
+		if buildErr != nil {
+			return nil, buildErr
+		}
+	}
+	if err := repository.DB.Save(&profile).Error; err != nil {
+		return nil, err
+	}
+	if active {
+		DefaultAiService.applyRuntime(runtime)
+	}
+	result, err := s.profileVO(profile)
+	if err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+func (s *AISettingsService) DeleteProfile(userID, profileID int64) error {
+	if err := ensureSystemAdmin(userID); err != nil {
+		return err
+	}
+	if profileID <= 0 {
+		return errors.New("服务器环境变量配置不能删除")
+	}
+	usage, err := s.currentUsage()
+	if err != nil {
+		return err
+	}
+	if usage.ChatProfileID == profileID || usage.MultimodalProfileID == profileID {
+		return errors.New("该配置正在使用，请先切换用途绑定")
+	}
+	result := repository.DB.Delete(&model.SystemAIProfile{}, profileID)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return errors.New("AI 配置不存在")
+	}
+	return nil
+}
+
+func (s *AISettingsService) SaveUsage(userID int64, req dto.SaveAIUsageSettingRequest) (*dto.AISettingVO, error) {
+	if err := ensureSystemAdmin(userID); err != nil {
+		return nil, err
+	}
+	usage := model.SystemAIUsageSetting{
+		ID:                  systemAISettingID,
+		ChatProfileID:       req.ChatProfileID,
+		MultimodalProfileID: req.MultimodalProfileID,
+	}
+	effective, err := s.configForUsage(usage, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -91,65 +175,198 @@ func (s *AISettingsService) Save(userID int64, req dto.SaveAISettingRequest) (*d
 	if err != nil {
 		return nil, err
 	}
-	if err := repository.DB.Save(&setting).Error; err != nil {
+	if err := repository.DB.Save(&usage).Error; err != nil {
 		return nil, err
 	}
 	DefaultAiService.applyRuntime(runtime)
-	return aiSettingVO(effective, "database"), nil
+	return s.overview()
 }
 
 func (s *AISettingsService) EffectiveConfig() (config.AIConfig, error) {
-	setting, _, err := s.currentSetting()
+	usage, err := s.currentUsage()
 	if err != nil {
 		return config.AIConfig{}, err
 	}
-	return s.configFromSetting(setting)
+	return s.configForUsage(usage, nil)
 }
 
-func (s *AISettingsService) currentSetting() (*model.SystemAISetting, string, error) {
-	var setting model.SystemAISetting
-	err := repository.DB.First(&setting, systemAISettingID).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, "environment", nil
-	}
+func (s *AISettingsService) overview() (*dto.AISettingVO, error) {
+	usage, err := s.currentUsage()
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
-	return &setting, "database", nil
+	effective, err := s.configForUsage(usage, nil)
+	if err != nil {
+		return nil, err
+	}
+	profiles, err := s.listProfiles()
+	if err != nil {
+		return nil, err
+	}
+	source := "environment"
+	if usage.ChatProfileID > 0 || usage.MultimodalProfileID > 0 {
+		source = "database"
+	}
+	return aiSettingVO(effective, profiles, usage, source), nil
 }
 
-func (s *AISettingsService) configFromSetting(setting *model.SystemAISetting) (config.AIConfig, error) {
+func (s *AISettingsService) listProfiles() ([]dto.AIProfileVO, error) {
 	s.mu.RLock()
 	base := s.baseConfig
 	s.mu.RUnlock()
-	if setting == nil {
-		return base, nil
+	profiles := []dto.AIProfileVO{
+		environmentProfileVO(environmentChatProfileID, "环境变量 · 文本模型", base.Chat),
+		environmentProfileVO(environmentMultimodalProfileID, "环境变量 · 视觉模型", base.Multimodal),
 	}
-	chatKey, err := s.effectiveAPIKey(setting.ChatAPIKeyEncrypted, base.Chat.APIKey)
+	var stored []model.SystemAIProfile
+	if err := repository.DB.Order("updated_at DESC, id DESC").Find(&stored).Error; err != nil {
+		return nil, err
+	}
+	for _, profile := range stored {
+		item, err := s.profileVO(profile)
+		if err != nil {
+			return nil, err
+		}
+		profiles = append(profiles, item)
+	}
+	return profiles, nil
+}
+
+func (s *AISettingsService) currentUsage() (model.SystemAIUsageSetting, error) {
+	var usage model.SystemAIUsageSetting
+	err := repository.DB.First(&usage, systemAISettingID).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return model.SystemAIUsageSetting{
+			ID:                  systemAISettingID,
+			ChatProfileID:       environmentChatProfileID,
+			MultimodalProfileID: environmentMultimodalProfileID,
+		}, nil
+	}
+	return usage, err
+}
+
+func (s *AISettingsService) configForUsage(usage model.SystemAIUsageSetting, override *model.SystemAIProfile) (config.AIConfig, error) {
+	chat, err := s.providerConfigForProfileID(usage.ChatProfileID, override)
 	if err != nil {
-		return config.AIConfig{}, fmt.Errorf("文本模型 API Key 解密失败: %w", err)
+		return config.AIConfig{}, fmt.Errorf("对话用途配置无效: %w", err)
 	}
-	multimodalKey, err := s.effectiveAPIKey(setting.MultimodalAPIKeyEncrypted, base.Multimodal.APIKey)
+	multimodal, err := s.providerConfigForProfileID(usage.MultimodalProfileID, override)
 	if err != nil {
-		return config.AIConfig{}, fmt.Errorf("视觉模型 API Key 解密失败: %w", err)
+		return config.AIConfig{}, fmt.Errorf("识图与阅卷用途配置无效: %w", err)
 	}
-	return config.AIConfig{
-		Chat: config.AIProviderConfig{
-			Model:   setting.ChatModel,
-			BaseURL: setting.ChatBaseURL,
-			APIKey:  chatKey,
-		},
-		Multimodal: config.AIProviderConfig{
-			Model:   setting.MultimodalModel,
-			BaseURL: setting.MultimodalBaseURL,
-			APIKey:  multimodalKey,
-		},
+	return config.AIConfig{Chat: chat, Multimodal: multimodal}, nil
+}
+
+func (s *AISettingsService) providerConfigForProfileID(profileID int64, override *model.SystemAIProfile) (config.AIProviderConfig, error) {
+	s.mu.RLock()
+	base := s.baseConfig
+	s.mu.RUnlock()
+	switch profileID {
+	case environmentChatProfileID:
+		return base.Chat, nil
+	case environmentMultimodalProfileID:
+		return base.Multimodal, nil
+	}
+	if profileID <= 0 {
+		return config.AIProviderConfig{}, errors.New("请选择有效的 AI 配置")
+	}
+	var profile model.SystemAIProfile
+	if override != nil && override.ID == profileID {
+		profile = *override
+	} else if err := repository.DB.First(&profile, profileID).Error; err != nil {
+		return config.AIProviderConfig{}, errors.New("所选 AI 配置不存在")
+	}
+	apiKey, err := s.profileAPIKey(profile)
+	if err != nil {
+		return config.AIProviderConfig{}, fmt.Errorf("API Key 解密失败: %w", err)
+	}
+	return config.AIProviderConfig{Model: profile.Model, BaseURL: profile.BaseURL, APIKey: apiKey}, nil
+}
+
+func (s *AISettingsService) profileVO(profile model.SystemAIProfile) (dto.AIProfileVO, error) {
+	apiKey, err := s.profileAPIKey(profile)
+	if err != nil {
+		return dto.AIProfileVO{}, fmt.Errorf("配置 %s 的 API Key 解密失败: %w", profile.Name, err)
+	}
+	provider := config.AIProviderConfig{Model: profile.Model, BaseURL: profile.BaseURL, APIKey: apiKey}
+	return dto.AIProfileVO{
+		ID:               profile.ID,
+		Name:             profile.Name,
+		Model:            profile.Model,
+		BaseURL:          profile.BaseURL,
+		APIKeyConfigured: strings.TrimSpace(apiKey) != "",
+		MaskedAPIKey:     provider.MaskedAPIKey(),
+		Source:           "database",
+		Editable:         true,
 	}, nil
 }
 
-func (s *AISettingsService) applyAPIKey(target *string, req dto.SaveAIProviderSettingRequest) error {
+func environmentProfileVO(id int64, name string, provider config.AIProviderConfig) dto.AIProfileVO {
+	return dto.AIProfileVO{
+		ID:               id,
+		Name:             name,
+		Model:            provider.Model,
+		BaseURL:          provider.BaseURL,
+		APIKeyConfigured: strings.TrimSpace(provider.APIKey) != "",
+		MaskedAPIKey:     provider.MaskedAPIKey(),
+		Source:           "environment",
+		Editable:         false,
+	}
+}
+
+func (s *AISettingsService) migrateLegacySetting() error {
+	var usage model.SystemAIUsageSetting
+	if err := repository.DB.First(&usage, systemAISettingID).Error; err == nil {
+		return nil
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return err
+	}
+	var profileCount int64
+	if err := repository.DB.Model(&model.SystemAIProfile{}).Count(&profileCount).Error; err != nil {
+		return err
+	}
+	if profileCount > 0 {
+		return nil
+	}
+	var legacy model.SystemAISetting
+	if err := repository.DB.First(&legacy, systemAISettingID).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	return repository.DB.Transaction(func(tx *gorm.DB) error {
+		chat := model.SystemAIProfile{
+			Name:            "原文本模型配置",
+			Model:           legacy.ChatModel,
+			BaseURL:         legacy.ChatBaseURL,
+			APIKeyEncrypted: legacy.ChatAPIKeyEncrypted,
+			APIKeyFallback:  "chat",
+		}
+		if err := tx.Create(&chat).Error; err != nil {
+			return err
+		}
+		multimodal := model.SystemAIProfile{
+			Name:            "原视觉模型配置",
+			Model:           legacy.MultimodalModel,
+			BaseURL:         legacy.MultimodalBaseURL,
+			APIKeyEncrypted: legacy.MultimodalAPIKeyEncrypted,
+			APIKeyFallback:  "multimodal",
+		}
+		if err := tx.Create(&multimodal).Error; err != nil {
+			return err
+		}
+		return tx.Create(&model.SystemAIUsageSetting{
+			ID:                  systemAISettingID,
+			ChatProfileID:       chat.ID,
+			MultimodalProfileID: multimodal.ID,
+		}).Error
+	})
+}
+
+func (s *AISettingsService) applyProfileAPIKey(profile *model.SystemAIProfile, req dto.SaveAIProfileRequest) error {
 	if req.ClearAPIKey {
-		*target = ""
+		profile.APIKeyEncrypted = ""
+		profile.APIKeyFallback = ""
 		return nil
 	}
 	if strings.TrimSpace(req.APIKey) == "" {
@@ -159,15 +376,25 @@ func (s *AISettingsService) applyAPIKey(target *string, req dto.SaveAIProviderSe
 	if err != nil {
 		return err
 	}
-	*target = encrypted
+	profile.APIKeyEncrypted = encrypted
+	profile.APIKeyFallback = ""
 	return nil
 }
 
-func (s *AISettingsService) effectiveAPIKey(encrypted, fallback string) (string, error) {
-	if encrypted == "" {
-		return fallback, nil
+func (s *AISettingsService) profileAPIKey(profile model.SystemAIProfile) (string, error) {
+	if profile.APIKeyEncrypted != "" {
+		return s.decryptAPIKey(profile.APIKeyEncrypted)
 	}
-	return s.decryptAPIKey(encrypted)
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	switch profile.APIKeyFallback {
+	case "chat":
+		return s.baseConfig.Chat.APIKey, nil
+	case "multimodal":
+		return s.baseConfig.Multimodal.APIKey, nil
+	default:
+		return "", nil
+	}
 }
 
 func (s *AISettingsService) encryptAPIKey(value string) (string, error) {
@@ -228,6 +455,33 @@ func (s *AISettingsService) settingsKey() ([]byte, error) {
 	return sum[:], nil
 }
 
+func validateAIProfileSetting(req dto.SaveAIProfileRequest) error {
+	if strings.TrimSpace(req.Name) == "" {
+		return errors.New("请填写配置名称")
+	}
+	if len(req.Name) > 64 {
+		return errors.New("配置名称不能超过 64 个字符")
+	}
+	return validateAIProviderSetting("AI 模型", dto.SaveAIProviderSettingRequest{
+		Model: req.Model, BaseURL: req.BaseURL, APIKey: req.APIKey,
+	})
+}
+
+func ensureAIProfileNameAvailable(profileID int64, name string) error {
+	var count int64
+	query := repository.DB.Model(&model.SystemAIProfile{}).Where("name = ?", strings.TrimSpace(name))
+	if profileID > 0 {
+		query = query.Where("id <> ?", profileID)
+	}
+	if err := query.Count(&count).Error; err != nil {
+		return err
+	}
+	if count > 0 {
+		return errors.New("已存在同名 AI 配置")
+	}
+	return nil
+}
+
 func validateAIProviderSetting(label string, req dto.SaveAIProviderSettingRequest) error {
 	if strings.TrimSpace(req.Model) == "" {
 		return fmt.Errorf("请填写%s名称", label)
@@ -242,7 +496,7 @@ func validateAIProviderSetting(label string, req dto.SaveAIProviderSettingReques
 	return nil
 }
 
-func aiSettingVO(current config.AIConfig, source string) *dto.AISettingVO {
+func aiSettingVO(current config.AIConfig, profiles []dto.AIProfileVO, usage model.SystemAIUsageSetting, source string) *dto.AISettingVO {
 	return &dto.AISettingVO{
 		Chat: dto.AIProviderSettingVO{
 			Model:            current.Chat.Model,
@@ -256,6 +510,9 @@ func aiSettingVO(current config.AIConfig, source string) *dto.AISettingVO {
 			APIKeyConfigured: strings.TrimSpace(current.Multimodal.APIKey) != "",
 			MaskedAPIKey:     current.Multimodal.MaskedAPIKey(),
 		},
-		Source: source,
+		Source:              source,
+		Profiles:            profiles,
+		ChatProfileID:       usage.ChatProfileID,
+		MultimodalProfileID: usage.MultimodalProfileID,
 	}
 }
