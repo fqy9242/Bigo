@@ -2828,6 +2828,23 @@ func writePaperCover(
 	generatedAt time.Time,
 	options paperBuildOptions,
 ) {
+	paperCode := strings.TrimSpace(options.PaperCode)
+	if paperCode != "" {
+		if barcodeData, barcodeErr := buildPaperBarcodePNG(paperCode); barcodeErr == nil && len(barcodeData) > 0 {
+			const barcodeWidth = 50.0
+			const barcodeHeight = 9.0
+			barcodeName := "paper-barcode-" + paperCode
+			imageOptions := gofpdf.ImageOptions{ImageType: "PNG", ReadDpi: false}
+			if pdf.RegisterImageOptionsReader(barcodeName, imageOptions, bytes.NewReader(barcodeData)) != nil {
+				barcodeX := 192 - barcodeWidth
+				pdf.ImageOptions(barcodeName, barcodeX, 6, barcodeWidth, barcodeHeight, false, imageOptions, 0, "")
+				pdf.SetXY(barcodeX, 15.2)
+				pdf.SetTextColor(0, 0, 0)
+				pdf.SetFont("cn", "", 6.5)
+				pdf.CellFormat(barcodeWidth, 3, "试卷编号："+paperCode, "", 0, "C", false, 0, "")
+			}
+		}
+	}
 	pdf.SetY(21)
 	pdf.SetTextColor(0, 0, 0)
 	pdf.SetFont("cn", "B", 18)
@@ -2849,24 +2866,6 @@ func writePaperCover(
 	pdf.SetTextColor(0, 0, 0)
 	pdf.SetX(18)
 	pdf.MultiCell(174, 5, meta, "", "C", false)
-	if paperCode := strings.TrimSpace(options.PaperCode); paperCode != "" {
-		if barcodeData, barcodeErr := buildPaperBarcodePNG(paperCode); barcodeErr == nil && len(barcodeData) > 0 {
-			const barcodeWidth = 64.0
-			const barcodeHeight = 13.0
-			barcodeName := "paper-barcode-" + paperCode
-			imageOptions := gofpdf.ImageOptions{ImageType: "PNG", ReadDpi: false}
-			if pdf.RegisterImageOptionsReader(barcodeName, imageOptions, bytes.NewReader(barcodeData)) != nil {
-				barcodeY := pdf.GetY() + 1
-				pdf.ImageOptions(barcodeName, (210-barcodeWidth)/2, barcodeY, barcodeWidth, barcodeHeight, false, imageOptions, 0, "")
-				pdf.SetY(barcodeY + barcodeHeight + 0.5)
-			}
-		}
-		pdf.SetTextColor(0, 0, 0)
-		pdf.SetFont("cn", "", 8.5)
-		pdf.SetX(18)
-		pdf.CellFormat(174, 5, "试卷编号："+paperCode, "", 1, "C", false, 0, "")
-	}
-
 	ruleY := pdf.GetY() + 2.5
 	pdf.SetDrawColor(0, 0, 0)
 	pdf.SetLineWidth(0.25)

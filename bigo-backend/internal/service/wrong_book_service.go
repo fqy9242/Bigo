@@ -363,7 +363,7 @@ func (s *WrongBookService) applyPaperGradeToReviewSchedule(
 	now := time.Now()
 	return repository.DB.Transaction(func(tx *gorm.DB) error {
 		for _, gradeItem := range gradeItems {
-			if gradeItem.Confidence < 60 || strings.TrimSpace(gradeItem.RecognizedAnswer) == "" {
+			if !paperGradeUpdatesWrongBookReview(gradeItem) {
 				continue
 			}
 			var item model.WrongBookItem
@@ -382,6 +382,10 @@ func (s *WrongBookService) applyPaperGradeToReviewSchedule(
 		}
 		return nil
 	})
+}
+
+func paperGradeUpdatesWrongBookReview(gradeItem dto.PaperGradeQuestionVO) bool {
+	return gradeItem.Confidence >= 60 && strings.TrimSpace(gradeItem.RecognizedAnswer) != ""
 }
 
 func (s *WrongBookService) createReviewPaper(

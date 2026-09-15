@@ -51,6 +51,9 @@ func TestBuildPaperHTMLDocumentHydratesMarkdownLatexAndKeepsBlankAnswerSpace(t *
 		`class="paper-barcode"`,
 		`data:image/png;base64,`,
 		`试卷编号：BG0123456789ABCDEF`,
+		`.paper-header{position:relative;padding-top:12mm`,
+		`.paper-identity{position:absolute;top:0;right:0;width:50mm`,
+		`.paper-barcode{display:block;width:50mm;height:9mm`,
 	} {
 		if !strings.Contains(document, expected) {
 			t.Fatalf("expected HTML paper to contain %q", expected)

@@ -51,15 +51,51 @@ func TestApplyWrongBookReviewResultResetsAfterWrongAnswer(t *testing.T) {
 		ReminderDaysJSON: `[1,7,14]`,
 	}
 	now := time.Date(2026, time.September, 12, 9, 0, 0, 0, time.Local)
-	item := model.WrongBookItem{ReviewStage: 2, Mastered: true}
+	previousReview := now.AddDate(0, 0, 30)
+	previousReminder := now.Add(-time.Hour)
+	previousResult := true
+	item := model.WrongBookItem{
+		ID:             42,
+		WrongBookID:    7,
+		ReviewStage:    2,
+		Mastered:       true,
+		NextReviewAt:   &previousReview,
+		ReminderSentAt: &previousReminder,
+		LastResult:     &previousResult,
+	}
 
 	applyWrongBookReviewResult(&item, book, false, now)
 
-	if item.Mastered || item.ReviewStage != 0 || item.NextReviewAt == nil {
+	if item.ID != 42 || item.WrongBookID != 7 {
+		t.Fatalf("review reset must preserve the original wrong-book item identity: %#v", item)
+	}
+	if item.Mastered || item.ReviewStage != 0 || item.NextReviewAt == nil || item.ReminderSentAt != nil {
 		t.Fatalf("expected review cycle reset, got %#v", item)
+	}
+	if item.LastResult == nil || *item.LastResult || item.LastReviewedAt == nil || !item.LastReviewedAt.Equal(now) {
+		t.Fatalf("expected wrong review result to be recorded, got %#v", item)
 	}
 	if expected := time.Date(2026, time.September, 13, 0, 0, 0, 0, time.Local); !item.NextReviewAt.Equal(expected) {
 		t.Fatalf("expected next-day review %v, got %v", expected, item.NextReviewAt)
+	}
+}
+
+func TestPaperGradeUpdatesWrongBookReviewOnlyForReliableRecognizedAnswers(t *testing.T) {
+	tests := []struct {
+		name string
+		item dto.PaperGradeQuestionVO
+		want bool
+	}{
+		{name: "wrong answer with sufficient confidence refreshes cycle", item: dto.PaperGradeQuestionVO{Correct: false, Confidence: 60, RecognizedAnswer: "B"}, want: true},
+		{name: "low confidence does not mutate review", item: dto.PaperGradeQuestionVO{Correct: false, Confidence: 59, RecognizedAnswer: "B"}, want: false},
+		{name: "missing recognized answer does not mutate review", item: dto.PaperGradeQuestionVO{Correct: false, Confidence: 99}, want: false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if actual := paperGradeUpdatesWrongBookReview(test.item); actual != test.want {
+				t.Fatalf("expected %v, got %v", test.want, actual)
+			}
+		})
 	}
 }
 
