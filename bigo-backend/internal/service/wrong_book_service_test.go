@@ -142,6 +142,23 @@ func TestWrongBookItemsForOwnedBookUsesBookAsOwnershipBoundary(t *testing.T) {
 	}
 }
 
+func TestOrderWrongBookItemsNewestFirstUsesAddedDateAndStableID(t *testing.T) {
+	db, err := gorm.Open(mysql.New(mysql.Config{
+		DSN:                       "gorm:gorm@tcp(127.0.0.1:9910)/gorm?charset=utf8mb4&parseTime=True&loc=Local",
+		SkipInitializeWithVersion: true,
+	}), &gorm.Config{DryRun: true, DisableAutomaticPing: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var items []model.WrongBookItem
+	statement := orderWrongBookItemsNewestFirst(db.Model(&model.WrongBookItem{})).Find(&items).Statement
+	sql := statement.SQL.String()
+	if !strings.Contains(sql, "ORDER BY wrong_book_item.created_at DESC, wrong_book_item.id DESC") {
+		t.Fatalf("expected newest wrong-book items first: %s", sql)
+	}
+}
+
 func TestApplyWrongBookMoveClearsScheduleWhenTargetReminderDisabled(t *testing.T) {
 	now := time.Date(2026, 9, 14, 8, 0, 0, 0, time.Local)
 	next := now.AddDate(0, 0, 30)

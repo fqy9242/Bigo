@@ -217,7 +217,7 @@ func (s *WrongBookService) ListItems(userID, bookID int64, dueOnly, includeMaste
 		query = query.Where("mastered = ?", false)
 	}
 	var items []model.WrongBookItem
-	if err := query.Order("mastered asc, next_review_at asc, updated_at desc").Find(&items).Error; err != nil {
+	if err := orderWrongBookItemsNewestFirst(query).Find(&items).Error; err != nil {
 		return nil, err
 	}
 	result := make([]dto.WrongBookItemVO, 0, len(items))
@@ -229,6 +229,10 @@ func (s *WrongBookService) ListItems(userID, bookID int64, dueOnly, includeMaste
 		result = append(result, *vo)
 	}
 	return result, nil
+}
+
+func orderWrongBookItemsNewestFirst(query *gorm.DB) *gorm.DB {
+	return query.Order("wrong_book_item.created_at DESC, wrong_book_item.id DESC")
 }
 
 func (s *WrongBookService) ExportPDF(
