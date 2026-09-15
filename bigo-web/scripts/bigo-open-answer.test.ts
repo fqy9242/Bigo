@@ -8,6 +8,7 @@ import {
   loadWrongBookPaperOptions,
   selectInitialWrongBookPaperId
 } from '../src/utils/bigo/wrong-book-paper'
+import { findPaperByBarcode, normalizePaperBarcodeValue } from '../src/utils/bigo/paper-barcode'
 import {
   buildOpenUserAnswer,
   getOpenAnswerSlots,
@@ -77,6 +78,18 @@ assert.deepEqual(
 )
 assert.equal(selectInitialWrongBookPaperId(wrongBookPaperOptions), 18)
 assert.equal(selectInitialWrongBookPaperId(wrongBookPaperOptions, 12), 12)
+assert.equal(normalizePaperBarcodeValue(' bg0123456789abcdef '), 'BG0123456789ABCDEF')
+assert.equal(normalizePaperBarcodeValue('BGINVALID'), undefined)
+assert.equal(
+  findPaperByBarcode(
+    [
+      { id: 18, paperCode: 'BGB1213127CF7C9B3E' },
+      { id: 12, paperCode: 'BG9828E6ED4F219C0B' }
+    ],
+    'bgb1213127cf7c9b3e'
+  )?.id,
+  18
+)
 
 const nestedCasesMarkdown = String.raw`(2) 求方程 $\begin{cases}2yy''=y'^2+y^2, \\ y(0)=1,y'(0)=-1\end{cases}$ 的特解。`
 const nestedCasesHTML = renderQuestionMarkdown(nestedCasesMarkdown)

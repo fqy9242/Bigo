@@ -608,10 +608,18 @@
             @remove="handlePaperGradeFileRemove"
             @exceed="handlePaperGradeFileExceed"
           >
-            <div class="el-upload__text"
-              >按页码顺序选择或拖入答卷图片，最多 8 张，每张不超过 8MB</div
-            >
+            <div class="el-upload__text">
+              按页码顺序选择或拖入答卷图片，最多 8 张，每张不超过 8MB；请包含试卷首页
+            </div>
           </ElUpload>
+          <ElAlert
+            v-if="paperBarcodeFeedback"
+            class="paper-barcode-feedback"
+            :type="paperBarcodeFeedback.type"
+            show-icon
+            :closable="false"
+            :title="paperBarcodeFeedback.message"
+          />
         </ElFormItem>
         <ElFormItem label="外部 AI 授权">
           <ElCheckbox v-model="paperGradeConsent">
@@ -720,6 +728,7 @@
     fetchFillMissingAnswers,
     fetchGradePaperImages,
     fetchImportQuestions,
+    fetchPaperByCode,
     fetchQuestionPage,
     fetchUpdateQuestion,
     fetchUploadImage
@@ -727,6 +736,7 @@
   import BigoMarkdownEditor from '@/components/business/bigo-markdown-editor/index.vue'
   import '@/assets/styles/core/md.scss'
   import { renderQuestionMarkdown } from '@/utils/bigo/markdown'
+  import { detectPaperCodeFromImages, findPaperByBarcode } from '@/utils/bigo/paper-barcode'
   import {
     ElMessage,
     ElMessageBox,
@@ -816,6 +826,12 @@
   const paperGradeFileList = ref<UploadUserFile[]>([])
   const paperGradeConsent = ref(false)
   const paperGradeResult = ref<Api.Bigo.PaperGradeResult>()
+  const paperBarcodeFeedback = ref<{
+    type: 'success' | 'warning' | 'info'
+    message: string
+  }>()
+  let paperBarcodeScanTimer: ReturnType<typeof setTimeout> | undefined
+  let paperBarcodeScanRevision = 0
 
   const rules = reactive<FormRules>({
     title: [{ required: true, message: '请输入题干', trigger: 'blur' }],
@@ -1365,6 +1381,9 @@
     paperGradeConsent.value = false
     paperGradeFileList.value = []
     paperGradeResult.value = undefined
+    if (paperBarcodeScanTimer) clearTimeout(paperBarcodeScanTimer)
+    paperBarcodeScanRevision++
+    paperBarcodeFeedback.value = undefined
     await loadExportedPapers()
   }
 
@@ -1399,14 +1418,63 @@
   const handlePaperGradeFileChange = (_file: UploadFile, fileList: UploadUserFile[]): void => {
     paperGradeFileList.value = fileList
     paperGradeResult.value = undefined
+    schedulePaperBarcodeScan(fileList)
   }
 
   const handlePaperGradeFileRemove = (_file: UploadFile, fileList: UploadUserFile[]): void => {
     paperGradeFileList.value = fileList
+    schedulePaperBarcodeScan(fileList)
   }
 
   const handlePaperGradeFileExceed = (): void => {
     ElMessage.warning('一次最多上传 8 张答卷图片')
+  }
+
+  const schedulePaperBarcodeScan = (files: UploadUserFile[]): void => {
+    if (paperBarcodeScanTimer) clearTimeout(paperBarcodeScanTimer)
+    const images = files.flatMap((file) => (file.raw ? [file.raw] : []))
+    const revision = ++paperBarcodeScanRevision
+    if (!images.length) {
+      paperBarcodeFeedback.value = undefined
+      return
+    }
+    paperBarcodeFeedback.value = { type: 'info', message: '正在识别试卷条形码…' }
+    paperBarcodeScanTimer = setTimeout(async () => {
+      const paperCode = await detectPaperCodeFromImages(images)
+      if (revision !== paperBarcodeScanRevision) return
+      if (!paperCode) {
+        paperBarcodeFeedback.value = {
+          type: 'info',
+          message: '未识别到试卷条形码，请检查首页是否完整清晰，或手动选择对应试卷。'
+        }
+        return
+      }
+      let paper = findPaperByBarcode(exportedPapers.value, paperCode)
+      if (!paper) {
+        try {
+          const located = await fetchPaperByCode(paperCode)
+          if (located.sourceType === 'bank' && located.bankId === currentBankId.value) {
+            paper = located.paper
+            exportedPapers.value = [paper, ...exportedPapers.value]
+          }
+        } catch {
+          // The status below provides a focused barcode lookup message.
+        }
+      }
+      if (revision !== paperBarcodeScanRevision) return
+      if (!paper) {
+        paperBarcodeFeedback.value = {
+          type: 'warning',
+          message: `已识别试卷编号 ${paperCode}，但它不属于当前题库，请手动确认。`
+        }
+        return
+      }
+      selectedPaperId.value = paper.id
+      paperBarcodeFeedback.value = {
+        type: 'success',
+        message: `已通过条形码自动定位试卷：${paper.paperCode}`
+      }
+    }, 160)
   }
 
   const submitPaperGrade = async (): Promise<void> => {
@@ -2127,6 +2195,11 @@
   .paper-grade-upload :deep(.el-upload),
   .paper-grade-upload :deep(.el-upload-dragger) {
     width: 100%;
+  }
+
+  .paper-barcode-feedback {
+    width: 100%;
+    margin-top: 10px;
   }
 
   .paper-grade-overview {

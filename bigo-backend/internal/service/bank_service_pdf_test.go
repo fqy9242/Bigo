@@ -29,7 +29,7 @@ func TestBuildPaperHTMLDocumentHydratesMarkdownLatexAndKeepsBlankAnswerSpace(t *
 			Answer:   "**答案：** $x=1,y=1$",
 			Analysis: "| 步骤 | 说明 |\n| --- | --- |\n| 1 | 化简 |",
 		}},
-		paperBuildOptions{IncludeAnswerSheet: true},
+		paperBuildOptions{IncludeAnswerSheet: true, PaperCode: "BG0123456789ABCDEF"},
 		time.Date(2026, 9, 14, 8, 0, 0, 0, time.Local),
 		"file:///paper-regular.ttf",
 		"file:///paper-bold.ttf",
@@ -48,6 +48,9 @@ func TestBuildPaperHTMLDocumentHydratesMarkdownLatexAndKeepsBlankAnswerSpace(t *
 		`height:56mm`,
 		`参考答案与解析`,
 		`file:///katex.min.js`,
+		`class="paper-barcode"`,
+		`data:image/png;base64,`,
+		`试卷编号：BG0123456789ABCDEF`,
 	} {
 		if !strings.Contains(document, expected) {
 			t.Fatalf("expected HTML paper to contain %q", expected)
@@ -55,6 +58,36 @@ func TestBuildPaperHTMLDocumentHydratesMarkdownLatexAndKeepsBlankAnswerSpace(t *
 	}
 	if strings.Contains(document, "答题留白</div>") {
 		t.Fatal("answer area should be visually blank")
+	}
+}
+
+func TestBuildPaperBarcodePNGUsesPrintableCode128Image(t *testing.T) {
+	data, err := buildPaperBarcodePNG("bg0123456789abcdef")
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decoded.Bounds().Dx() != paperBarcodePixelWidth || decoded.Bounds().Dy() != paperBarcodePixelHeight {
+		t.Fatalf("unexpected barcode dimensions: %v", decoded.Bounds())
+	}
+	leftDark, rightDark := false, false
+	for x := 0; x < decoded.Bounds().Dx()/2; x++ {
+		if color.GrayModel.Convert(decoded.At(x, decoded.Bounds().Dy()/2)).(color.Gray).Y < 128 {
+			leftDark = true
+			break
+		}
+	}
+	for x := decoded.Bounds().Dx() / 2; x < decoded.Bounds().Dx(); x++ {
+		if color.GrayModel.Convert(decoded.At(x, decoded.Bounds().Dy()/2)).(color.Gray).Y < 128 {
+			rightDark = true
+			break
+		}
+	}
+	if !leftDark || !rightDark {
+		t.Fatal("expected barcode bars across the generated image")
 	}
 }
 

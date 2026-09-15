@@ -224,6 +224,33 @@ func (s *BankService) ListExportedPapers(userID int64, bankID int64) ([]dto.Pape
 	return buildPaperExamVOs(userID, papers)
 }
 
+func (s *BankService) LocateExportedPaper(userID int64, rawPaperCode string) (*dto.PaperLocatorVO, error) {
+	paperCode := strings.ToUpper(strings.TrimSpace(rawPaperCode))
+	if !strings.HasPrefix(paperCode, "BG") || len(paperCode) > 32 {
+		return nil, errors.New("试卷条形码无效")
+	}
+
+	var paper model.PaperExam
+	if err := repository.DB.
+		Where("user_id = ? AND paper_code = ?", userID, paperCode).
+		First(&paper).Error; err != nil {
+		return nil, errors.New("当前账号下未找到该条形码对应的试卷")
+	}
+	items, err := buildPaperExamVOs(userID, []model.PaperExam{paper})
+	if err != nil {
+		return nil, err
+	}
+	if len(items) != 1 {
+		return nil, errors.New("试卷记录异常")
+	}
+	return &dto.PaperLocatorVO{
+		Paper:      items[0],
+		BankID:     paper.BankID,
+		SourceType: paper.SourceType,
+		SourceID:   paper.SourceID,
+	}, nil
+}
+
 func buildPaperExamVOs(userID int64, papers []model.PaperExam) ([]dto.PaperExamVO, error) {
 	paperIDs := make([]int64, 0, len(papers))
 	for _, paper := range papers {

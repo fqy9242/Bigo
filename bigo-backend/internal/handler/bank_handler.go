@@ -23,6 +23,7 @@ func NewBankHandler() *BankHandler {
 }
 
 func (h *BankHandler) RegisterRoutes(r *gin.RouterGroup) {
+	r.GET("/papers/by-code/:paperCode", h.LocateExportedPaper)
 	bankGroup := r.Group("/banks")
 	{
 		bankGroup.GET("/subjects", h.ListSubjects)
@@ -60,6 +61,15 @@ func (h *BankHandler) RegisterRoutes(r *gin.RouterGroup) {
 		bankGroup.POST("/:bankId/questions/:questionId/submit", h.SubmitQuestion)
 		bankGroup.DELETE("/:bankId", h.DeleteBank)
 	}
+}
+
+func (h *BankHandler) LocateExportedPaper(c *gin.Context) {
+	result, err := h.bankService.LocateExportedPaper(c.GetInt64("userID"), c.Param("paperCode"))
+	if err != nil {
+		response.Error(c, 404, err.Error())
+		return
+	}
+	response.Success(c, result)
 }
 
 func (h *BankHandler) List(c *gin.Context) {

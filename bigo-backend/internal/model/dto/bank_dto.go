@@ -239,6 +239,13 @@ type PaperExamVO struct {
 	LatestGrade         *PaperGradeSummaryVO `json:"latestGrade,omitempty"`
 }
 
+type PaperLocatorVO struct {
+	Paper      PaperExamVO `json:"paper"`
+	BankID     int64       `json:"bankId"`
+	SourceType string      `json:"sourceType"`
+	SourceID   int64       `json:"sourceId"`
+}
+
 type PaperGradeQuestionVO struct {
 	QuestionID       int64                  `json:"questionId"`
 	Index            int                    `json:"index"`

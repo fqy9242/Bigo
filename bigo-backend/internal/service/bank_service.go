@@ -2850,6 +2850,17 @@ func writePaperCover(
 	pdf.SetX(18)
 	pdf.MultiCell(174, 5, meta, "", "C", false)
 	if paperCode := strings.TrimSpace(options.PaperCode); paperCode != "" {
+		if barcodeData, barcodeErr := buildPaperBarcodePNG(paperCode); barcodeErr == nil && len(barcodeData) > 0 {
+			const barcodeWidth = 64.0
+			const barcodeHeight = 13.0
+			barcodeName := "paper-barcode-" + paperCode
+			imageOptions := gofpdf.ImageOptions{ImageType: "PNG", ReadDpi: false}
+			if pdf.RegisterImageOptionsReader(barcodeName, imageOptions, bytes.NewReader(barcodeData)) != nil {
+				barcodeY := pdf.GetY() + 1
+				pdf.ImageOptions(barcodeName, (210-barcodeWidth)/2, barcodeY, barcodeWidth, barcodeHeight, false, imageOptions, 0, "")
+				pdf.SetY(barcodeY + barcodeHeight + 0.5)
+			}
+		}
 		pdf.SetTextColor(0, 0, 0)
 		pdf.SetFont("cn", "", 8.5)
 		pdf.SetX(18)

@@ -371,6 +371,13 @@ declare namespace Api {
       latestGrade?: PaperGradeSummary
     }
 
+    interface PaperLocator {
+      paper: PaperExam
+      bankId: number
+      sourceType: 'bank' | 'wrong_book'
+      sourceId: number
+    }
+
     interface PaperGradeQuestion {
       questionId: number
       index: number

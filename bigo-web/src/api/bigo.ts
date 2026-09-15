@@ -373,6 +373,13 @@ export function fetchExportedPapers(bankId: number) {
   })
 }
 
+export function fetchPaperByCode(paperCode: string) {
+  return request.get<Api.Bigo.PaperLocator>({
+    url: `/papers/by-code/${encodeURIComponent(paperCode)}`,
+    showErrorMessage: false
+  })
+}
+
 export function fetchGradePaperImages(bankId: number, paperId: number, images: File[]) {
   const formData = new FormData()
   images.forEach((image) => {

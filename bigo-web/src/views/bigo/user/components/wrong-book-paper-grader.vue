@@ -15,7 +15,7 @@
 
     <div v-loading="paperLoading" class="grade-form">
       <ElForm label-position="top">
-        <ElFormItem label="对应试卷">
+        <ElFormItem label="对应试卷（上传后可自动识别）">
           <div class="paper-picker">
             <ElSelect v-model="selectedPaperId" filterable placeholder="请选择已导出的试卷">
               <ElOption
@@ -56,9 +56,19 @@
             <ElIcon class="upload-icon"><UploadFilled /></ElIcon>
             <div class="el-upload__text">点击或拖入答卷照片</div>
             <template #tip>
-              <div class="el-upload__tip">按页码排序，最多 8 张，每张不超过 8MB</div>
+              <div class="el-upload__tip">
+                按页码排序，最多 8 张，每张不超过 8MB；请包含印有条形码的试卷首页
+              </div>
             </template>
           </ElUpload>
+          <ElAlert
+            v-if="barcodeFeedback"
+            class="barcode-feedback"
+            :type="barcodeFeedback.type"
+            show-icon
+            :closable="false"
+            :title="barcodeFeedback.message"
+          />
         </ElFormItem>
 
         <ElCheckbox v-model="consent" class="consent-box">
@@ -148,11 +158,13 @@
   import {
     fetchDeleteWrongBookPaper,
     fetchGradeWrongBookPaperImages,
+    fetchPaperByCode,
     fetchWrongBookPapers
   } from '@/api/bigo'
   import { UploadFilled } from '@element-plus/icons-vue'
   import type { UploadFile, UploadUserFile } from 'element-plus'
   import { renderQuestionMarkdown } from '@/utils/bigo/markdown'
+  import { detectPaperCodeFromImages, findPaperByBarcode } from '@/utils/bigo/paper-barcode'
   import {
     loadWrongBookPaperOptions,
     selectInitialWrongBookPaperId,
@@ -177,6 +189,9 @@
   const deletingPaper = ref(false)
   const grading = ref(false)
   const result = ref<Api.Bigo.PaperGradeResult>()
+  const barcodeFeedback = ref<{ type: 'success' | 'warning' | 'info'; message: string }>()
+  let barcodeScanTimer: ReturnType<typeof setTimeout> | undefined
+  let barcodeScanRevision = 0
   const selectedPaper = computed(() =>
     papers.value.find((paper) => paper.id === selectedPaperId.value)
   )
@@ -214,14 +229,68 @@
     }
     fileList.value = files
     result.value = undefined
+    scheduleBarcodeScan(files)
   }
 
   function handleFileRemove(_file: UploadFile, files: UploadUserFile[]): void {
     fileList.value = files
+    scheduleBarcodeScan(files)
   }
 
   function handleFileExceed(): void {
     ElMessage.warning('一次最多上传 8 张答卷图片')
+  }
+
+  function scheduleBarcodeScan(files: UploadUserFile[]): void {
+    if (barcodeScanTimer) clearTimeout(barcodeScanTimer)
+    const images = files.flatMap((file) => (file.raw ? [file.raw] : []))
+    const revision = ++barcodeScanRevision
+    if (!images.length) {
+      barcodeFeedback.value = undefined
+      return
+    }
+    barcodeFeedback.value = { type: 'info', message: '正在识别试卷条形码…' }
+    barcodeScanTimer = setTimeout(async () => {
+      const paperCode = await detectPaperCodeFromImages(images)
+      if (revision !== barcodeScanRevision) return
+      if (!paperCode) {
+        barcodeFeedback.value = {
+          type: 'info',
+          message: '未识别到试卷条形码，请检查首页是否完整清晰，或手动选择对应试卷。'
+        }
+        return
+      }
+      let paper = findPaperByBarcode(papers.value, paperCode)
+      if (!paper) {
+        try {
+          const located = await fetchPaperByCode(paperCode)
+          const book = props.books.find((item) => item.id === located.sourceId)
+          if (located.sourceType === 'wrong_book' && book) {
+            paper = {
+              ...located.paper,
+              wrongBookId: book.id,
+              wrongBookName: book.name
+            }
+            papers.value = [paper, ...papers.value]
+          }
+        } catch {
+          // The status below provides a focused barcode lookup message.
+        }
+      }
+      if (revision !== barcodeScanRevision) return
+      if (!paper) {
+        barcodeFeedback.value = {
+          type: 'warning',
+          message: `已识别试卷编号 ${paperCode}，但当前账号下未找到对应试卷，请手动确认。`
+        }
+        return
+      }
+      selectedPaperId.value = paper.id
+      barcodeFeedback.value = {
+        type: 'success',
+        message: `已通过条形码自动定位：${paper.wrongBookName} · ${paper.paperCode}`
+      }
+    }, 160)
   }
 
   async function deleteSelectedPaper(): Promise<void> {
@@ -269,6 +338,9 @@
     ([visible]) => {
       if (!visible) return
       fileList.value = []
+      if (barcodeScanTimer) clearTimeout(barcodeScanTimer)
+      barcodeScanRevision++
+      barcodeFeedback.value = undefined
       consent.value = false
       result.value = undefined
       void loadPapers()
@@ -299,6 +371,10 @@
   .answer-upload :deep(.el-upload),
   .answer-upload :deep(.el-upload-dragger) {
     width: 100%;
+  }
+  .barcode-feedback {
+    width: 100%;
+    margin-top: 10px;
   }
   .answer-upload :deep(.el-upload-dragger) {
     padding: 24px;
