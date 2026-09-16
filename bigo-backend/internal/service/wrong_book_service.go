@@ -152,6 +152,15 @@ func (s *WrongBookService) Delete(userID, bookID int64) error {
 	if book.IsDefault {
 		return errors.New("默认错题本不能删除")
 	}
+	var ownedPaperIDs []int64
+	if err := repository.DB.Model(&model.PaperExam{}).
+		Where("user_id = ? AND source_type = ? AND source_id = ?", userID, paperSourceWrongBook, book.ID).
+		Pluck("id", &ownedPaperIDs).Error; err != nil {
+		return err
+	}
+	if err := DefaultPaperGradeHistoryService.DeleteForPapers(userID, ownedPaperIDs); err != nil {
+		return err
+	}
 	return repository.DB.Transaction(func(tx *gorm.DB) error {
 		var paperIDs []int64
 		if err := tx.Unscoped().Model(&model.PaperExam{}).
@@ -302,6 +311,9 @@ func (s *WrongBookService) DeletePaper(userID, bookID, paperID int64) error {
 		).
 		First(&paper).Error; err != nil {
 		return errors.New("试卷不存在或无权限")
+	}
+	if err := DefaultPaperGradeHistoryService.DeleteForPapers(userID, []int64{paper.ID}); err != nil {
+		return err
 	}
 	return repository.DB.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("paper_id = ? AND user_id = ?", paper.ID, userID).

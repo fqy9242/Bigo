@@ -82,6 +82,9 @@ func main() {
 			bankHandler := handler.NewBankHandler()
 			bankHandler.RegisterRoutes(protectedV1)
 
+			paperGradeHandler := handler.NewPaperGradeHandler()
+			paperGradeHandler.RegisterRoutes(protectedV1)
+
 			// 注册 AI 阅卷规则管理路由
 			gradingRuleHandler := handler.NewGradingRuleHandler()
 			gradingRuleHandler.RegisterRoutes(protectedV1)

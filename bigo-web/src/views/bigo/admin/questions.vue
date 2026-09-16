@@ -20,6 +20,9 @@
           <ElButton type="primary" plain :disabled="!currentBankId" @click="openPaperGradeDialog">
             AI 图片阅卷
           </ElButton>
+          <ElButton :disabled="!currentBankId" @click="paperGradeHistoryVisible = true">
+            阅卷记录
+          </ElButton>
           <ElButton @click="router.push({ name: 'AdminGradingRules' })">阅卷规则</ElButton>
           <ElButton
             type="warning"
@@ -714,6 +717,13 @@
         </ElButton>
       </template>
     </ElDialog>
+
+    <PaperGradeHistory
+      v-model="paperGradeHistoryVisible"
+      source-type="bank"
+      :bank-id="currentBankId"
+      @deleted="loadExportedPapers"
+    />
   </div>
 </template>
 
@@ -734,6 +744,7 @@
     fetchUploadImage
   } from '@/api/bigo'
   import BigoMarkdownEditor from '@/components/business/bigo-markdown-editor/index.vue'
+  import PaperGradeHistory from '@/components/business/paper-grade-history/index.vue'
   import '@/assets/styles/core/md.scss'
   import { renderQuestionMarkdown } from '@/utils/bigo/markdown'
   import { detectPaperCodeFromImages, findPaperByBarcode } from '@/utils/bigo/paper-barcode'
@@ -819,6 +830,7 @@
   ])
   const paperChapterSettings = ref<Array<{ chapter: string; ratio: number }>>([])
   const paperGradeVisible = ref(false)
+  const paperGradeHistoryVisible = ref(false)
   const paperListLoading = ref(false)
   const paperGrading = ref(false)
   const exportedPapers = ref<Api.Bigo.PaperExam[]>([])

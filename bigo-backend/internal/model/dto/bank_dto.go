@@ -275,6 +275,47 @@ type PaperGradeResultVO struct {
 	GradedAt            string                 `json:"gradedAt"`
 }
 
+type PaperGradeImageVO struct {
+	ID           int64  `json:"id"`
+	PageIndex    int    `json:"pageIndex"`
+	OriginalName string `json:"originalName"`
+	ContentType  string `json:"contentType"`
+	SizeBytes    int64  `json:"sizeBytes"`
+}
+
+type PaperGradeRecordVO struct {
+	GradeID       int64   `json:"gradeId"`
+	PaperID       int64   `json:"paperId"`
+	PaperCode     string  `json:"paperCode"`
+	PaperTitle    string  `json:"paperTitle"`
+	BankID        int64   `json:"bankId"`
+	SourceType    string  `json:"sourceType"`
+	SourceID      int64   `json:"sourceId"`
+	EarnedScore   float64 `json:"earnedScore"`
+	TotalScore    float64 `json:"totalScore"`
+	Percentage    float64 `json:"percentage"`
+	Summary       string  `json:"summary"`
+	ImageCount    int     `json:"imageCount"`
+	QuestionCount int     `json:"questionCount"`
+	GradedAt      string  `json:"gradedAt"`
+}
+
+type PaperGradeHistoryPageVO struct {
+	List     []PaperGradeRecordVO `json:"list"`
+	Total    int64                `json:"total"`
+	Page     int                  `json:"page"`
+	PageSize int                  `json:"pageSize"`
+}
+
+type PaperGradeDetailVO struct {
+	PaperGradeResultVO
+	PaperTitle string              `json:"paperTitle"`
+	BankID     int64               `json:"bankId"`
+	SourceType string              `json:"sourceType"`
+	SourceID   int64               `json:"sourceId"`
+	Images     []PaperGradeImageVO `json:"images"`
+}
+
 type QuestionAIExplanationVO struct {
 	QuestionID int64  `json:"questionId"`
 	Content    string `json:"content"`

@@ -50,6 +50,7 @@
           <div class="action-row">
             <ElButton @click="openExportDialog">导出打印试卷</ElButton>
             <ElButton type="primary" plain @click="openPaperGrader">上传答卷 AI 阅卷</ElButton>
+            <ElButton @click="paperGradeHistoryVisible = true">阅卷记录</ElButton>
             <ElButton @click="openEditDialog(selectedBook)">设置</ElButton>
             <ElButton
               v-if="!selectedBook.isDefault"
@@ -282,6 +283,12 @@
       :preferred-paper-id="preferredPaperId"
       @graded="handlePaperGraded"
     />
+    <PaperGradeHistory
+      v-model="paperGradeHistoryVisible"
+      source-type="wrong_book"
+      :source-id="selectedBookId"
+      @deleted="loadBooks"
+    />
   </section>
 </template>
 
@@ -304,6 +311,7 @@
   import { buildPaperDownloadFilename, normalizeWrongBookItem } from '@/utils/bigo/wrong-book'
   import WrongBookAiRecorder from './wrong-book-ai-recorder.vue'
   import WrongBookPaperGrader from './wrong-book-paper-grader.vue'
+  import PaperGradeHistory from '@/components/business/paper-grade-history/index.vue'
   import '@/assets/styles/core/md.scss'
 
   const router = useRouter()
@@ -318,6 +326,7 @@
   const moveDialogVisible = ref(false)
   const exportDialogVisible = ref(false)
   const paperGraderVisible = ref(false)
+  const paperGradeHistoryVisible = ref(false)
   const dialogVisible = ref(false)
   const savingBook = ref(false)
   const testingEmail = ref(false)

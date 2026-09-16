@@ -460,6 +460,46 @@ declare namespace Api {
       gradedAt: string
     }
 
+    interface PaperGradeImage {
+      id: number
+      pageIndex: number
+      originalName: string
+      contentType: string
+      sizeBytes: number
+    }
+
+    interface PaperGradeRecord {
+      gradeId: number
+      paperId: number
+      paperCode: string
+      paperTitle: string
+      bankId: number
+      sourceType: 'bank' | 'wrong_book'
+      sourceId: number
+      earnedScore: number
+      totalScore: number
+      percentage: number
+      summary: string
+      imageCount: number
+      questionCount: number
+      gradedAt: string
+    }
+
+    interface PaperGradeHistoryPage {
+      list: PaperGradeRecord[]
+      total: number
+      page: number
+      pageSize: number
+    }
+
+    interface PaperGradeDetail extends PaperGradeResult {
+      paperTitle: string
+      bankId: number
+      sourceType: 'bank' | 'wrong_book'
+      sourceId: number
+      images: PaperGradeImage[]
+    }
+
     interface QuestionAIExplanation {
       questionId: number
       content: string

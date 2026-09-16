@@ -175,6 +175,27 @@ func (s *StorageService) UploadPrivateFile(
 	reader io.Reader,
 	contentLength int64,
 ) (string, error) {
+	return s.uploadPrivateFileAt("bigo/drive", userID, filename, contentType, reader, contentLength)
+}
+
+func (s *StorageService) UploadPrivatePaperGradeImage(
+	userID int64,
+	filename string,
+	contentType string,
+	reader io.Reader,
+	contentLength int64,
+) (string, error) {
+	return s.uploadPrivateFileAt("bigo/paper-grades", userID, filename, contentType, reader, contentLength)
+}
+
+func (s *StorageService) uploadPrivateFileAt(
+	prefix string,
+	userID int64,
+	filename string,
+	contentType string,
+	reader io.Reader,
+	contentLength int64,
+) (string, error) {
 	if err := s.validateOSSConfig(); err != nil {
 		return "", err
 	}
@@ -183,7 +204,7 @@ func (s *StorageService) UploadPrivateFile(
 		ext = ""
 	}
 	objectKey := path.Join(
-		"bigo/drive",
+		strings.Trim(prefix, "/"),
 		strconv.FormatInt(userID, 10),
 		time.Now().Format("2006/01/02"),
 		uuid.NewString()+ext,

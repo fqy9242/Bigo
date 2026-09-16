@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -13,10 +14,19 @@ import (
 	"strings"
 	"time"
 
+	"gorm.io/gorm"
+
 	"bigo-backend-go/internal/model"
 	"bigo-backend-go/internal/model/dto"
 	"bigo-backend-go/internal/repository"
 )
+
+type paperAnswerUpload struct {
+	Filename    string
+	ContentType string
+	Data        []byte
+	PageIndex   int
+}
 
 const (
 	maxPaperQuestionScore = 1000
@@ -345,7 +355,7 @@ func gradeStoredPaperImages(
 	bankName string,
 	imageHeaders []*multipart.FileHeader,
 ) (*dto.PaperGradeResultVO, error) {
-	imageParts, enhancedImageParts, err := readPaperAnswerImages(imageHeaders)
+	imageParts, enhancedImageParts, answerUploads, err := readPaperAnswerImages(imageHeaders)
 	if err != nil {
 		return nil, err
 	}
@@ -384,6 +394,16 @@ func gradeStoredPaperImages(
 		})
 		aiQuestions = append(aiQuestions, aiQuestion)
 	}
+	storedImages, err := uploadPaperGradeImages(userID, answerUploads)
+	if err != nil {
+		return nil, err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			deleteStoredPaperGradeImages(storedImages)
+		}
+	}()
 
 	payload, err := DefaultAiService.GradePaperImages(ctx, aiQuestions, imageParts, enhancedImageParts)
 	if err != nil {
@@ -414,10 +434,6 @@ func gradeStoredPaperImages(
 	if !hasConfiguredScores {
 		result.ScoringMode = "percentage"
 	}
-	resultJSON, err := json.Marshal(result)
-	if err != nil {
-		return nil, err
-	}
 	grade := model.PaperGrade{
 		PaperID:     paper.ID,
 		UserID:      userID,
@@ -426,51 +442,114 @@ func gradeStoredPaperImages(
 		TotalScore:  result.TotalScore,
 		Percentage:  result.Percentage,
 		Summary:     result.Summary,
-		ResultJSON:  string(resultJSON),
+		ResultJSON:  "{}",
 	}
-	if err := repository.DB.Create(&grade).Error; err != nil {
+	if err := repository.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&grade).Error; err != nil {
+			return err
+		}
+		for index := range storedImages {
+			storedImages[index].GradeID = grade.ID
+		}
+		if len(storedImages) > 0 {
+			if err := tx.Create(&storedImages).Error; err != nil {
+				return err
+			}
+		}
+		result.GradeID = grade.ID
+		result.GradedAt = grade.CreatedAt.Format("2006-01-02 15:04:05")
+		resultJSON, err := json.Marshal(result)
+		if err != nil {
+			return err
+		}
+		return tx.Model(&grade).UpdateColumn("result_json", string(resultJSON)).Error
+	}); err != nil {
 		return nil, err
 	}
-	result.GradeID = grade.ID
-	result.GradedAt = grade.CreatedAt.Format("2006-01-02 15:04:05")
+	committed = true
 	return result, nil
 }
 
-func readPaperAnswerImages(headers []*multipart.FileHeader) ([]aiImportFilePart, []aiImportFilePart, error) {
+func readPaperAnswerImages(headers []*multipart.FileHeader) ([]aiImportFilePart, []aiImportFilePart, []paperAnswerUpload, error) {
 	if len(headers) == 0 {
-		return nil, nil, errors.New("请至少上传一张答卷图片")
+		return nil, nil, nil, errors.New("请至少上传一张答卷图片")
 	}
 	if len(headers) > 8 {
-		return nil, nil, errors.New("一次最多上传 8 张答卷图片")
+		return nil, nil, nil, errors.New("一次最多上传 8 张答卷图片")
 	}
 
 	parts := make([]aiImportFilePart, 0, len(headers))
 	enhancedParts := make([]aiImportFilePart, 0, len(headers))
-	for _, header := range headers {
+	uploads := make([]paperAnswerUpload, 0, len(headers))
+	for index, header := range headers {
 		file, err := header.Open()
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		data, readErr := io.ReadAll(io.LimitReader(file, maxAIImportFileSize+1))
 		closeErr := file.Close()
 		if readErr != nil {
-			return nil, nil, readErr
+			return nil, nil, nil, readErr
 		}
 		if closeErr != nil {
-			return nil, nil, closeErr
+			return nil, nil, nil, closeErr
 		}
 		if int64(len(data)) > maxAIImportFileSize {
-			return nil, nil, fmt.Errorf("%s 超过 8MB", header.Filename)
+			return nil, nil, nil, fmt.Errorf("%s 超过 8MB", header.Filename)
 		}
 		contentType := resolveContentType(header, data)
 		if !strings.HasPrefix(contentType, "image/") {
-			return nil, nil, fmt.Errorf("%s 不是支持的图片文件", header.Filename)
+			return nil, nil, nil, fmt.Errorf("%s 不是支持的图片文件", header.Filename)
 		}
-		original, enhanced := buildPaperAnswerImageParts(header.Filename, contentType, data)
+		filename, filenameErr := normalizeLearningDriveFilename(header.Filename)
+		if filenameErr != nil {
+			filename = fmt.Sprintf("answer-page-%d", index+1)
+		}
+		original, enhanced := buildPaperAnswerImageParts(filename, contentType, data)
 		parts = append(parts, original)
 		enhancedParts = append(enhancedParts, enhanced)
+		uploads = append(uploads, paperAnswerUpload{
+			Filename:    filename,
+			ContentType: contentType,
+			Data:        data,
+			PageIndex:   index + 1,
+		})
 	}
-	return parts, enhancedParts, nil
+	return parts, enhancedParts, uploads, nil
+}
+
+func uploadPaperGradeImages(userID int64, uploads []paperAnswerUpload) ([]model.PaperGradeImage, error) {
+	images := make([]model.PaperGradeImage, 0, len(uploads))
+	for _, upload := range uploads {
+		objectKey, err := DefaultStorageService.UploadPrivatePaperGradeImage(
+			userID,
+			upload.Filename,
+			upload.ContentType,
+			bytes.NewReader(upload.Data),
+			int64(len(upload.Data)),
+		)
+		if err != nil {
+			deleteStoredPaperGradeImages(images)
+			return nil, fmt.Errorf("保存第 %d 页答卷失败: %w", upload.PageIndex, err)
+		}
+		images = append(images, model.PaperGradeImage{
+			UserID:       userID,
+			PageIndex:    upload.PageIndex,
+			OriginalName: upload.Filename,
+			ObjectKey:    objectKey,
+			ContentType:  upload.ContentType,
+			SizeBytes:    int64(len(upload.Data)),
+		})
+	}
+	return images, nil
+}
+
+func deleteStoredPaperGradeImages(images []model.PaperGradeImage) {
+	for _, image := range images {
+		if strings.TrimSpace(image.ObjectKey) != "" {
+			_ = DefaultStorageService.DeletePrivateFile(image.ObjectKey)
+		}
+	}
 }
 
 func decodePaperExam(paper model.PaperExam) ([]dto.BankQuestionVO, map[int64]float64, float64, bool, error) {

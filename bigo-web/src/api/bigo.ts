@@ -397,6 +397,58 @@ export function fetchGradePaperImages(bankId: number, paperId: number, images: F
   })
 }
 
+export function fetchPaperGradeHistory(params: {
+  sourceType?: 'bank' | 'wrong_book'
+  sourceId?: number
+  bankId?: number
+  paperId?: number
+  page?: number
+  pageSize?: number
+}) {
+  return request.get<Api.Bigo.PaperGradeHistoryPage>({
+    url: '/paper-grades',
+    params
+  })
+}
+
+export function fetchPaperGradeDetail(gradeId: number) {
+  return request.get<Api.Bigo.PaperGradeDetail>({
+    url: `/paper-grades/${gradeId}`
+  })
+}
+
+export function fetchDeletePaperGrade(gradeId: number) {
+  return request.del<boolean>({
+    url: `/paper-grades/${gradeId}`
+  })
+}
+
+export async function fetchPaperGradeImage(gradeId: number, imageId: number): Promise<Blob> {
+  const userStore = useUserStore()
+  const accessToken = userStore.accessToken
+  const normalizedToken = accessToken?.startsWith('Bearer ')
+    ? accessToken
+    : accessToken
+      ? `Bearer ${accessToken}`
+      : ''
+  const response = await fetch(
+    `${import.meta.env.VITE_API_URL}/paper-grades/${gradeId}/images/${imageId}`,
+    {
+      headers: {
+        ...(normalizedToken ? { Authorization: normalizedToken } : {}),
+        ...(userStore.info?.userId ? { 'X-USER-ID': String(userStore.info.userId) } : {})
+      }
+    }
+  )
+  const contentType = response.headers.get('content-type') || ''
+  if (contentType.includes('application/json')) {
+    const result = await response.json()
+    throw new Error(result?.message || '读取答卷图片失败')
+  }
+  if (!response.ok) throw new Error('读取答卷图片失败')
+  return response.blob()
+}
+
 export function fetchGradingRules() {
   return request.get<Api.Bigo.GradingRule[]>({
     url: '/grading-rules'

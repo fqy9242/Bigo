@@ -180,7 +180,7 @@ func (GradingRule) TableName() string {
 	return "grading_rule"
 }
 
-// PaperGrade stores normalized AI grading results without retaining uploaded answer images.
+// PaperGrade stores normalized AI grading results.
 type PaperGrade struct {
 	BaseEntity
 	ID          int64   `gorm:"primaryKey;autoIncrement" json:"id"`
@@ -196,4 +196,24 @@ type PaperGrade struct {
 
 func (PaperGrade) TableName() string {
 	return "paper_grade"
+}
+
+// PaperGradeImage stores metadata for a private original answer-sheet image.
+// The object itself is kept in private OSS storage and is only streamed through
+// an authenticated endpoint.
+type PaperGradeImage struct {
+	BaseEntity
+	ID           int64      `gorm:"primaryKey;autoIncrement" json:"id"`
+	GradeID      int64      `gorm:"column:grade_id;not null;index" json:"gradeId"`
+	UserID       int64      `gorm:"column:user_id;not null;index" json:"userId"`
+	PageIndex    int        `gorm:"column:page_index;not null" json:"pageIndex"`
+	OriginalName string     `gorm:"column:original_name;type:varchar(255);not null" json:"originalName"`
+	ObjectKey    string     `gorm:"column:object_key;type:varchar(512);not null;uniqueIndex" json:"-"`
+	ContentType  string     `gorm:"column:content_type;type:varchar(128);not null" json:"contentType"`
+	SizeBytes    int64      `gorm:"column:size_bytes;not null" json:"sizeBytes"`
+	Grade        PaperGrade `gorm:"foreignKey:GradeID;references:ID;constraint:OnDelete:CASCADE" json:"-"`
+}
+
+func (PaperGradeImage) TableName() string {
+	return "paper_grade_image"
 }
