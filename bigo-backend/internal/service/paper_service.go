@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"crypto/rand"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -346,7 +345,7 @@ func gradeStoredPaperImages(
 	bankName string,
 	imageHeaders []*multipart.FileHeader,
 ) (*dto.PaperGradeResultVO, error) {
-	imageParts, err := readPaperAnswerImages(imageHeaders)
+	imageParts, enhancedImageParts, err := readPaperAnswerImages(imageHeaders)
 	if err != nil {
 		return nil, err
 	}
@@ -386,7 +385,7 @@ func gradeStoredPaperImages(
 		aiQuestions = append(aiQuestions, aiQuestion)
 	}
 
-	payload, err := DefaultAiService.GradePaperImages(ctx, aiQuestions, imageParts)
+	payload, err := DefaultAiService.GradePaperImages(ctx, aiQuestions, imageParts, enhancedImageParts)
 	if err != nil {
 		return nil, err
 	}
@@ -437,43 +436,41 @@ func gradeStoredPaperImages(
 	return result, nil
 }
 
-func readPaperAnswerImages(headers []*multipart.FileHeader) ([]aiImportFilePart, error) {
+func readPaperAnswerImages(headers []*multipart.FileHeader) ([]aiImportFilePart, []aiImportFilePart, error) {
 	if len(headers) == 0 {
-		return nil, errors.New("请至少上传一张答卷图片")
+		return nil, nil, errors.New("请至少上传一张答卷图片")
 	}
 	if len(headers) > 8 {
-		return nil, errors.New("一次最多上传 8 张答卷图片")
+		return nil, nil, errors.New("一次最多上传 8 张答卷图片")
 	}
 
 	parts := make([]aiImportFilePart, 0, len(headers))
+	enhancedParts := make([]aiImportFilePart, 0, len(headers))
 	for _, header := range headers {
 		file, err := header.Open()
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		data, readErr := io.ReadAll(io.LimitReader(file, maxAIImportFileSize+1))
 		closeErr := file.Close()
 		if readErr != nil {
-			return nil, readErr
+			return nil, nil, readErr
 		}
 		if closeErr != nil {
-			return nil, closeErr
+			return nil, nil, closeErr
 		}
 		if int64(len(data)) > maxAIImportFileSize {
-			return nil, fmt.Errorf("%s 超过 8MB", header.Filename)
+			return nil, nil, fmt.Errorf("%s 超过 8MB", header.Filename)
 		}
 		contentType := resolveContentType(header, data)
 		if !strings.HasPrefix(contentType, "image/") {
-			return nil, fmt.Errorf("%s 不是支持的图片文件", header.Filename)
+			return nil, nil, fmt.Errorf("%s 不是支持的图片文件", header.Filename)
 		}
-		parts = append(parts, aiImportFilePart{
-			Name:    header.Filename,
-			Kind:    "paper-answer",
-			MIME:    contentType,
-			DataURL: fmt.Sprintf("data:%s;base64,%s", contentType, base64.StdEncoding.EncodeToString(data)),
-		})
+		original, enhanced := buildPaperAnswerImageParts(header.Filename, contentType, data)
+		parts = append(parts, original)
+		enhancedParts = append(enhancedParts, enhanced)
 	}
-	return parts, nil
+	return parts, enhancedParts, nil
 }
 
 func decodePaperExam(paper model.PaperExam) ([]dto.BankQuestionVO, map[int64]float64, float64, bool, error) {

@@ -77,7 +77,17 @@ func TestBuildPaperGradePromptContainsStableQuestionIDsAndScores(t *testing.T) {
 			Priority:    80,
 		}},
 	}})
-	for _, expected := range []string{"questionId=42", "试卷题号=3", "满分：2.5", "参考答案：B", "小问答案", "算法分档", "正确暴力解给部分分"} {
+	for _, expected := range []string{
+		"questionId=42",
+		"试卷题号=3",
+		"满分：2.5",
+		"参考答案：B",
+		"小问答案",
+		"算法分档",
+		"正确暴力解给部分分",
+		"扫描增强图仅用于辅助辨认字迹",
+		"以原图为准",
+	} {
 		if !strings.Contains(prompt, expected) {
 			t.Fatalf("expected prompt to contain %q", expected)
 		}
