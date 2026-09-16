@@ -207,7 +207,7 @@ func (s *WrongBookService) AddQuestion(userID, bookID int64, req dto.AddWrongBoo
 	return s.buildItemVO(*item, time.Now())
 }
 
-func (s *WrongBookService) ListItems(userID, bookID int64, dueOnly, includeMastered bool) ([]dto.WrongBookItemVO, error) {
+func (s *WrongBookService) ListItems(userID, bookID int64, reviewScope string, includeMastered bool) ([]dto.WrongBookItemVO, error) {
 	book, err := s.ensureBookOwner(userID, bookID)
 	if err != nil {
 		return nil, err
@@ -220,8 +220,16 @@ func (s *WrongBookService) ListItems(userID, bookID int64, dueOnly, includeMaste
 
 	now := time.Now()
 	query := wrongBookItemsForOwnedBook(repository.DB, *book)
-	if dueOnly {
-		query = query.Where("mastered = ? AND next_review_at IS NOT NULL AND next_review_at < ?", false, reminderDueDayEnd(now))
+	reviewStart, reviewEnd, err := wrongBookReviewDateRange(reviewScope, now)
+	if err != nil {
+		return nil, err
+	}
+	if reviewEnd != nil {
+		query = query.Where("mastered = ? AND next_review_at IS NOT NULL", false)
+		if reviewStart != nil {
+			query = query.Where("next_review_at >= ?", *reviewStart)
+		}
+		query = query.Where("next_review_at < ?", *reviewEnd)
 	} else if !includeMastered {
 		query = query.Where("mastered = ?", false)
 	}
@@ -238,6 +246,21 @@ func (s *WrongBookService) ListItems(userID, bookID int64, dueOnly, includeMaste
 		result = append(result, *vo)
 	}
 	return result, nil
+}
+
+func wrongBookReviewDateRange(scope string, now time.Time) (*time.Time, *time.Time, error) {
+	tomorrow := time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 0, 0, now.Location())
+	switch strings.ToLower(strings.TrimSpace(scope)) {
+	case "", "all":
+		return nil, nil, nil
+	case "today":
+		return nil, &tomorrow, nil
+	case "tomorrow":
+		dayAfterTomorrow := tomorrow.AddDate(0, 0, 1)
+		return &tomorrow, &dayAfterTomorrow, nil
+	default:
+		return nil, nil, errors.New("复习日期筛选参数错误")
+	}
 }
 
 func orderWrongBookItemsNewestFirst(query *gorm.DB) *gorm.DB {

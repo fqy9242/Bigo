@@ -72,9 +72,16 @@
           <div
             ><span>已掌握</span><strong>{{ selectedBook.masteredCount }}</strong></div
           >
-          <label><ElSwitch v-model="dueOnly" /><span>仅今日到期</span></label>
+          <label class="review-filter">
+            <span>复习范围</span>
+            <ElSelect v-model="reviewScope" size="small">
+              <ElOption label="全部待巩固" value="all" />
+              <ElOption label="今天到期" value="today" />
+              <ElOption label="明天复习" value="tomorrow" />
+            </ElSelect>
+          </label>
           <label
-            ><ElSwitch v-model="includeMastered" :disabled="dueOnly" /><span
+            ><ElSwitch v-model="includeMastered" :disabled="reviewScope !== 'all'" /><span
               >显示已掌握</span
             ></label
           >
@@ -144,7 +151,16 @@
               </div>
             </footer>
           </article>
-          <ElEmpty v-if="!itemsLoading && !items.length" description="这个错题本暂时没有题目" />
+          <ElEmpty
+            v-if="!itemsLoading && !items.length"
+            :description="
+              reviewScope === 'tomorrow'
+                ? '明天没有需要复习的错题'
+                : reviewScope === 'today'
+                  ? '今天没有到期错题'
+                  : '这个错题本暂时没有题目'
+            "
+          />
         </div>
       </main>
     </div>
@@ -321,7 +337,7 @@
   const booksLoading = ref(false)
   const itemsLoading = ref(false)
   const includeMastered = ref(false)
-  const dueOnly = ref(false)
+  const reviewScope = ref<'all' | 'today' | 'tomorrow'>('all')
   const aiRecorderVisible = ref(false)
   const moveDialogVisible = ref(false)
   const exportDialogVisible = ref(false)
@@ -386,7 +402,7 @@
     }
     itemsLoading.value = true
     try {
-      const nextItems = await fetchWrongBookItems(bookId, includeMastered.value, dueOnly.value)
+      const nextItems = await fetchWrongBookItems(bookId, includeMastered.value, reviewScope.value)
       if (itemsRequestGuard.isLatest(requestId) && selectedBookId.value === bookId) {
         items.value = nextItems.map(normalizeWrongBookItem)
       }
@@ -416,7 +432,7 @@
     aiRecorderVisible.value = true
   }
   function openExportDialog(): void {
-    exportDueOnly.value = dueOnly.value && Boolean(selectedBook.value?.dueCount)
+    exportDueOnly.value = reviewScope.value === 'today' && Boolean(selectedBook.value?.dueCount)
     exportDialogVisible.value = true
   }
   function openPaperGrader(): void {
@@ -591,7 +607,7 @@
   async function handlePaperGraded(): Promise<void> {
     await Promise.all([loadItems(), loadBooks()])
   }
-  watch([selectedBookId, includeMastered, dueOnly], () => void loadItems())
+  watch([selectedBookId, includeMastered, reviewScope], () => void loadItems())
   watch(selectedBookId, () => (preferredPaperId.value = undefined))
   onMounted(() => void loadBooks())
 </script>
@@ -811,6 +827,9 @@
       align-items: center;
       font-size: 12px;
       color: #64748b;
+    }
+    .review-filter :deep(.el-select) {
+      width: 126px;
     }
   }
   .item-list {

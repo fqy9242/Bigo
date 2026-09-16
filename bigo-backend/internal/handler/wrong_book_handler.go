@@ -234,8 +234,20 @@ func (h *WrongBookHandler) ListItems(c *gin.Context) {
 		return
 	}
 	dueOnly, _ := strconv.ParseBool(c.DefaultQuery("dueOnly", "false"))
+	reviewScope := strings.ToLower(strings.TrimSpace(c.Query("reviewScope")))
+	if reviewScope == "" {
+		if dueOnly {
+			reviewScope = "today"
+		} else {
+			reviewScope = "all"
+		}
+	}
+	if reviewScope != "all" && reviewScope != "today" && reviewScope != "tomorrow" {
+		response.Error(c, 400, "复习日期筛选参数错误")
+		return
+	}
 	includeMastered, _ := strconv.ParseBool(c.DefaultQuery("includeMastered", "false"))
-	result, err := h.service.ListItems(c.GetInt64("userID"), bookID, dueOnly, includeMastered)
+	result, err := h.service.ListItems(c.GetInt64("userID"), bookID, reviewScope, includeMastered)
 	if err != nil {
 		response.Error(c, 500, err.Error())
 		return

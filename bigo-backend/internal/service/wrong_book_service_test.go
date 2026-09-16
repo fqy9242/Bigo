@@ -23,6 +23,31 @@ func TestNormalizeReminderDaysSortsAndDeduplicates(t *testing.T) {
 	}
 }
 
+func TestWrongBookReviewDateRangeUsesNaturalDays(t *testing.T) {
+	now := time.Date(2026, time.September, 16, 23, 45, 0, 0, time.Local)
+	tomorrow := time.Date(2026, time.September, 17, 0, 0, 0, 0, time.Local)
+	dayAfterTomorrow := time.Date(2026, time.September, 18, 0, 0, 0, 0, time.Local)
+
+	start, end, err := wrongBookReviewDateRange("today", now)
+	if err != nil || start != nil || end == nil || !end.Equal(tomorrow) {
+		t.Fatalf("expected today's overdue-inclusive range to end at %v, got start=%v end=%v err=%v", tomorrow, start, end, err)
+	}
+
+	start, end, err = wrongBookReviewDateRange("tomorrow", now)
+	if err != nil || start == nil || end == nil || !start.Equal(tomorrow) || !end.Equal(dayAfterTomorrow) {
+		t.Fatalf("expected tomorrow range [%v, %v), got start=%v end=%v err=%v", tomorrow, dayAfterTomorrow, start, end, err)
+	}
+
+	start, end, err = wrongBookReviewDateRange("all", now)
+	if err != nil || start != nil || end != nil {
+		t.Fatalf("expected all scope without date bounds, got start=%v end=%v err=%v", start, end, err)
+	}
+
+	if _, _, err = wrongBookReviewDateRange("next-week", now); err == nil {
+		t.Fatal("expected invalid review scope to fail")
+	}
+}
+
 func TestApplyWrongBookReviewResultAdvancesAndMasters(t *testing.T) {
 	book := model.WrongBook{
 		ReminderEnabled:  true,
