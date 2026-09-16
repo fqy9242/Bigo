@@ -80,6 +80,46 @@ func TestApplyWrongBookReviewResultResetsAfterWrongAnswer(t *testing.T) {
 	}
 }
 
+func TestRefreshWrongBookCycleKeepsIdentityAndClearsPreviousRound(t *testing.T) {
+	now := time.Date(2026, time.September, 16, 11, 20, 0, 0, time.Local)
+	previousReview := now.AddDate(0, 0, 7)
+	previousReviewedAt := now.AddDate(0, 0, -2)
+	previousReminder := now.AddDate(0, 0, -1)
+	previousResult := true
+	item := model.WrongBookItem{
+		BaseEntity:     model.BaseEntity{DeletedAt: gorm.DeletedAt{Time: previousReviewedAt, Valid: true}},
+		ID:             42,
+		WrongBookID:    7,
+		UserID:         3,
+		ReviewStage:    2,
+		Mastered:       true,
+		NextReviewAt:   &previousReview,
+		LastReviewedAt: &previousReviewedAt,
+		LastResult:     &previousResult,
+		ReminderSentAt: &previousReminder,
+	}
+	book := model.WrongBook{BaseEntity: model.BaseEntity{}, ID: 7, UserID: 9, ReminderEnabled: true, ReminderDaysJSON: `[1,7]`}
+
+	refreshWrongBookCycle(&item, book, now)
+
+	if item.ID != 42 || item.WrongBookID != 7 || item.UserID != 9 {
+		t.Fatalf("refresh must preserve identity and repair ownership: %#v", item)
+	}
+	if item.Mastered || item.ReviewStage != 0 || item.DeletedAt.Valid {
+		t.Fatalf("expected active first review round, got %#v", item)
+	}
+	if item.LastReviewedAt != nil || item.LastResult != nil || item.ReminderSentAt != nil {
+		t.Fatalf("expected previous review state to be cleared, got %#v", item)
+	}
+	if !item.CreatedAt.Equal(now) {
+		t.Fatalf("expected refreshed item to become newest, got %v", item.CreatedAt)
+	}
+	wantNext := time.Date(2026, time.September, 17, 0, 0, 0, 0, time.Local)
+	if item.NextReviewAt == nil || !item.NextReviewAt.Equal(wantNext) {
+		t.Fatalf("expected next review %v, got %v", wantNext, item.NextReviewAt)
+	}
+}
+
 func TestPaperGradeUpdatesWrongBookReviewOnlyForReliableRecognizedAnswers(t *testing.T) {
 	tests := []struct {
 		name string
@@ -298,7 +338,7 @@ func TestBuildItemVONormalizesExistingOptionLabels(t *testing.T) {
 	}
 }
 
-func TestDeduplicateWrongBookAIDraftsSkipsExistingAndBatchDuplicates(t *testing.T) {
+func TestPlanWrongBookAIImportRefreshesExistingAndMergesBatchDuplicates(t *testing.T) {
 	existing := []model.WrongBookItem{{
 		ID:            58,
 		QuestionTitle: `求 $f'(x)$。`,
@@ -310,11 +350,27 @@ func TestDeduplicateWrongBookAIDraftsSkipsExistingAndBatchDuplicates(t *testing.
 		{Title: "选择正确结论。", Type: "single", Options: []string{"A. 第一项", "B. 第二项"}},
 	}
 
-	accepted, skipped := deduplicateWrongBookAIDrafts(drafts, existing)
-	if skipped != 2 || len(accepted) != 1 {
-		t.Fatalf("expected one accepted and two skipped questions, got accepted=%#v skipped=%d", accepted, skipped)
+	plan := planWrongBookAIImport(drafts, existing)
+	if len(plan.RefreshItems) != 1 || plan.RefreshItems[0].ID != 58 {
+		t.Fatalf("expected existing question to be refreshed once, got %#v", plan.RefreshItems)
 	}
-	if !reflect.DeepEqual(accepted[0].Options, []string{"第一项", "第二项"}) {
-		t.Fatalf("expected accepted options to be normalized, got %#v", accepted[0].Options)
+	if plan.MergedCount != 1 || len(plan.NewQuestions) != 1 {
+		t.Fatalf("expected one new question and one merged batch duplicate, got %#v", plan)
+	}
+	if !reflect.DeepEqual(plan.NewQuestions[0].Options, []string{"第一项", "第二项"}) {
+		t.Fatalf("expected accepted options to be normalized, got %#v", plan.NewQuestions[0].Options)
+	}
+}
+
+func TestPlanWrongBookAIImportPrefersActiveDuplicate(t *testing.T) {
+	deletedAt := time.Date(2026, time.September, 15, 8, 0, 0, 0, time.Local)
+	existing := []model.WrongBookItem{
+		{BaseEntity: model.BaseEntity{DeletedAt: gorm.DeletedAt{Time: deletedAt, Valid: true}}, ID: 60, QuestionTitle: "同一道题", QuestionType: "open"},
+		{ID: 61, QuestionTitle: "同一道题", QuestionType: "open"},
+	}
+
+	plan := planWrongBookAIImport([]dto.AIQuestionDraftVO{{Title: "同一道题", Type: "open"}}, existing)
+	if len(plan.NewQuestions) != 0 || len(plan.RefreshItems) != 1 || plan.RefreshItems[0].ID != 61 {
+		t.Fatalf("expected active duplicate to be refreshed, got %#v", plan)
 	}
 }

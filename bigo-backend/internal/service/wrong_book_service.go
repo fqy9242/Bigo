@@ -801,25 +801,33 @@ func (s *WrongBookService) AIAdd(
 		userContent = fmt.Sprintf("上传了 %d 张题图，请帮我记录错题。", len(imageURLs))
 	}
 
-	created := make([]model.WrongBookItem, 0, len(questions))
+	affected := make([]model.WrongBookItem, 0, len(questions))
 	reply := ""
 	if err := repository.DB.Transaction(func(tx *gorm.DB) error {
 		var existingItems []model.WrongBookItem
-		if err := tx.Where("wrong_book_id = ?", bookID).Find(&existingItems).Error; err != nil {
+		if err := tx.Unscoped().Where("wrong_book_id = ?", bookID).Find(&existingItems).Error; err != nil {
 			return err
 		}
-		acceptedQuestions, skippedCount := deduplicateWrongBookAIDrafts(questions, existingItems)
+		plan := planWrongBookAIImport(questions, existingItems)
 		replyWarnings := append([]string(nil), warnings...)
-		if skippedCount > 0 {
-			replyWarnings = append(replyWarnings, fmt.Sprintf("已跳过 %d 道重复错题", skippedCount))
+		if plan.MergedCount > 0 {
+			replyWarnings = append(replyWarnings, fmt.Sprintf("已合并 %d 条重复识别结果", plan.MergedCount))
 		}
-		reply = buildWrongBookAIReply(acceptedQuestions, replyWarnings)
+		reply = buildWrongBookAIReply(plan.NewQuestions, len(plan.RefreshItems), replyWarnings)
 
 		userMessage := model.WrongBookAIMessage{WrongBookID: bookID, UserID: userID, RoleType: "user", Content: userContent, ImageURLsJSON: imageJSON}
 		if err := tx.Create(&userMessage).Error; err != nil {
 			return err
 		}
-		for _, question := range acceptedQuestions {
+		now := time.Now()
+		for index := range plan.RefreshItems {
+			refreshWrongBookCycle(&plan.RefreshItems[index], *book, now)
+			if err := saveRefreshedWrongBookItem(tx, &plan.RefreshItems[index]); err != nil {
+				return err
+			}
+			affected = append(affected, plan.RefreshItems[index])
+		}
+		for _, question := range plan.NewQuestions {
 			useOriginalImage := aiQuestionUsesOriginalImage(question, len(imageURLs))
 			item := model.WrongBookItem{
 				WrongBookID:      bookID,
@@ -833,12 +841,12 @@ func (s *WrongBookService) AIAdd(
 				Analysis:         strings.TrimSpace(question.Analysis),
 				ImageURLsJSON:    imageJSON,
 				UseOriginalImage: &useOriginalImage,
-				NextReviewAt:     firstWrongBookReviewAt(*book, time.Now()),
+				NextReviewAt:     firstWrongBookReviewAt(*book, now),
 			}
 			if err := tx.Create(&item).Error; err != nil {
 				return err
 			}
-			created = append(created, item)
+			affected = append(affected, item)
 		}
 		assistantMessage := model.WrongBookAIMessage{WrongBookID: bookID, UserID: userID, RoleType: "assistant", Content: reply}
 		return tx.Create(&assistantMessage).Error
@@ -846,8 +854,8 @@ func (s *WrongBookService) AIAdd(
 		return nil, err
 	}
 
-	createdVOs := make([]dto.WrongBookItemVO, 0, len(created))
-	for _, item := range created {
+	createdVOs := make([]dto.WrongBookItemVO, 0, len(affected))
+	for _, item := range affected {
 		vo, err := s.buildItemVO(item, time.Now())
 		if err != nil {
 			return nil, err
@@ -857,9 +865,11 @@ func (s *WrongBookService) AIAdd(
 	return &dto.WrongBookAIAddVO{Reply: reply, CreatedItems: createdVOs}, nil
 }
 
-func buildWrongBookAIReply(questions []dto.AIQuestionDraftVO, warnings []string) string {
-	intro := fmt.Sprintf("已识别并收录 **%d 道错题**。", len(questions))
-	if len(questions) == 0 {
+func buildWrongBookAIReply(questions []dto.AIQuestionDraftVO, refreshedCount int, warnings []string) string {
+	intro := fmt.Sprintf("已新增 **%d 道错题**。", len(questions))
+	if refreshedCount > 0 {
+		intro = fmt.Sprintf("已新增 **%d 道错题**，并刷新 **%d 道已有错题**的复习周目。", len(questions), refreshedCount)
+	} else if len(questions) == 0 {
 		intro = "本次没有新增错题。"
 	}
 	lines := []string{intro}
@@ -872,15 +882,32 @@ func buildWrongBookAIReply(questions []dto.AIQuestionDraftVO, warnings []string)
 	return strings.Join(lines, "\n")
 }
 
-func deduplicateWrongBookAIDrafts(
+type wrongBookAIImportPlan struct {
+	NewQuestions []dto.AIQuestionDraftVO
+	RefreshItems []model.WrongBookItem
+	MergedCount  int
+}
+
+func planWrongBookAIImport(
 	questions []dto.AIQuestionDraftVO,
 	existingItems []model.WrongBookItem,
-) ([]dto.AIQuestionDraftVO, int) {
-	seen := make(map[string]struct{}, len(existingItems)+len(questions))
-	for _, question := range wrongBookPaperQuestions(existingItems) {
-		seen[wrongBookPaperQuestionKey(question)] = struct{}{}
+) wrongBookAIImportPlan {
+	existingByKey := make(map[string]model.WrongBookItem, len(existingItems))
+	for _, item := range existingItems {
+		key := wrongBookItemContentKey(item)
+		if key == "" {
+			continue
+		}
+		current, exists := existingByKey[key]
+		if !exists || preferWrongBookDuplicate(item, current) {
+			existingByKey[key] = item
+		}
 	}
-	accepted := make([]dto.AIQuestionDraftVO, 0, len(questions))
+	plan := wrongBookAIImportPlan{
+		NewQuestions: make([]dto.AIQuestionDraftVO, 0, len(questions)),
+		RefreshItems: make([]model.WrongBookItem, 0, len(questions)),
+	}
+	seen := make(map[string]struct{}, len(questions))
 	for _, question := range questions {
 		question.Title = strings.TrimSpace(question.Title)
 		question.Type = normalizeQuestionType(question.Type)
@@ -890,13 +917,39 @@ func deduplicateWrongBookAIDrafts(
 			Type:    question.Type,
 			Options: question.Options,
 		})
-		if _, exists := seen[key]; exists {
+		if _, duplicatedInBatch := seen[key]; duplicatedInBatch {
+			plan.MergedCount++
 			continue
 		}
 		seen[key] = struct{}{}
-		accepted = append(accepted, question)
+		if existing, exists := existingByKey[key]; exists {
+			plan.RefreshItems = append(plan.RefreshItems, existing)
+			continue
+		}
+		plan.NewQuestions = append(plan.NewQuestions, question)
 	}
-	return accepted, len(questions) - len(accepted)
+	return plan
+}
+
+func wrongBookItemContentKey(item model.WrongBookItem) string {
+	if strings.TrimSpace(item.QuestionTitle) == "" {
+		return ""
+	}
+	return wrongBookPaperQuestionKey(dto.BankQuestionVO{
+		Title:   item.QuestionTitle,
+		Type:    item.QuestionType,
+		Options: parseStringSlice(item.OptionsJSON),
+	})
+}
+
+func preferWrongBookDuplicate(candidate, current model.WrongBookItem) bool {
+	if candidate.DeletedAt.Valid != current.DeletedAt.Valid {
+		return !candidate.DeletedAt.Valid
+	}
+	if !candidate.CreatedAt.Equal(current.CreatedAt) {
+		return candidate.CreatedAt.After(current.CreatedAt)
+	}
+	return candidate.ID > current.ID
 }
 
 func marshalStringSlice(values []string) string {
@@ -998,24 +1051,29 @@ func (s *WrongBookService) upsertLinkedQuestion(
 	reactivate bool,
 ) (*model.WrongBookItem, error) {
 	var item model.WrongBookItem
-	err := tx.Where("wrong_book_id = ? AND question_id = ?", book.ID, question.ID).First(&item).Error
+	err := tx.Unscoped().Where("wrong_book_id = ? AND question_id = ?", book.ID, question.ID).First(&item).Error
 	if err == nil {
 		ownerChanged := item.UserID != book.UserID
 		item.UserID = book.UserID
 		if !reactivate {
 			if ownerChanged {
-				if err := tx.Save(&item).Error; err != nil {
+				if err := tx.Unscoped().Model(&item).Update("user_id", book.UserID).Error; err != nil {
 					return nil, err
 				}
 			}
 			return &item, nil
 		}
 		item.SourceType = source
-		item.Mastered = false
-		item.ReviewStage = 0
-		item.ReminderSentAt = nil
-		item.NextReviewAt = firstWrongBookReviewAt(book, time.Now())
-		if err := tx.Save(&item).Error; err != nil {
+		item.BankID = &question.BankID
+		item.QuestionID = &question.ID
+		item.QuestionTitle = question.QuestionTitle
+		item.QuestionType = question.QuestionType
+		item.QuestionChapter = question.QuestionChapter
+		item.OptionsJSON = question.QuestionOptionsJSON
+		item.Answer = question.CorrectAnswer
+		item.Analysis = question.QuestionAnalysis
+		refreshWrongBookCycle(&item, book, time.Now())
+		if err := saveRefreshedWrongBookItem(tx, &item); err != nil {
 			return nil, err
 		}
 		return &item, nil
@@ -1043,6 +1101,29 @@ func (s *WrongBookService) upsertLinkedQuestion(
 		return nil, err
 	}
 	return &item, nil
+}
+
+// refreshWrongBookCycle treats adding an existing question as starting a new
+// review round while preserving the original wrong-book item identity.
+func refreshWrongBookCycle(item *model.WrongBookItem, book model.WrongBook, now time.Time) {
+	item.UserID = book.UserID
+	item.ReviewStage = 0
+	item.Mastered = false
+	item.NextReviewAt = firstWrongBookReviewAt(book, now)
+	item.LastReviewedAt = nil
+	item.LastResult = nil
+	item.ReminderSentAt = nil
+	item.CreatedAt = now
+	item.DeletedAt = gorm.DeletedAt{}
+}
+
+func saveRefreshedWrongBookItem(tx *gorm.DB, item *model.WrongBookItem) error {
+	if err := tx.Unscoped().Save(item).Error; err != nil {
+		return err
+	}
+	// CreatedAt is create-only in BaseEntity. A refreshed review round is also
+	// the latest add event, so update it explicitly to keep newest-first order.
+	return tx.Exec("UPDATE wrong_book_item SET created_at = ? WHERE id = ?", item.CreatedAt, item.ID).Error
 }
 
 func applyWrongBookReviewResult(item *model.WrongBookItem, book model.WrongBook, correct bool, now time.Time) {
