@@ -60,6 +60,61 @@ func TestNormalizePaperGradeItemsEnforcesObjectiveAnswersAndBounds(t *testing.T)
 	}
 }
 
+func TestNormalizePaperGradeItemsUsesAIJudgmentWhenObjectiveReferenceMissing(t *testing.T) {
+	questions := []aiPaperQuestion{{
+		ID:              64,
+		Index:           2,
+		Type:            "single",
+		Title:           "缺少参考答案的选择题",
+		ReferenceAnswer: "",
+		MaxScore:        9.09,
+	}}
+	items, total := normalizePaperGradeItems(questions, []aiPaperGradeItem{{
+		QuestionID:       64,
+		RecognizedAnswer: "C",
+		Score:            0,
+		Correct:          true,
+		Confidence:       95,
+		Feedback:         "答案正确，选择 C，符合参考答案。",
+	}})
+
+	if total != 9.09 || len(items) != 1 || !items[0].Correct || items[0].AwardedScore != 9.09 {
+		t.Fatalf("expected AI-correct objective answer without reference to receive full score: total=%v item=%#v", total, items)
+	}
+	if !strings.Contains(items[0].Feedback, "题库未设置参考答案") {
+		t.Fatalf("expected transparent missing-reference feedback: %q", items[0].Feedback)
+	}
+	if strings.Contains(items[0].Feedback, "符合参考答案") {
+		t.Fatalf("expected misleading reference claim to be removed: %q", items[0].Feedback)
+	}
+}
+
+func TestNormalizePaperGradeItemsKeepsAIZeroWhenObjectiveReferenceMissing(t *testing.T) {
+	questions := []aiPaperQuestion{{
+		ID:              65,
+		Index:           3,
+		Type:            "judge",
+		Title:           "缺少参考答案的判断题",
+		ReferenceAnswer: " ",
+		MaxScore:        4,
+	}}
+	items, total := normalizePaperGradeItems(questions, []aiPaperGradeItem{{
+		QuestionID:       65,
+		RecognizedAnswer: "错误",
+		Score:            4,
+		Correct:          false,
+		Confidence:       88,
+		Feedback:         "结论错误。",
+	}})
+
+	if total != 0 || len(items) != 1 || items[0].Correct || items[0].AwardedScore != 0 {
+		t.Fatalf("expected AI-incorrect objective answer without reference to receive zero: total=%v item=%#v", total, items)
+	}
+	if !strings.Contains(items[0].Feedback, "题库未设置参考答案") {
+		t.Fatalf("expected transparent missing-reference feedback: %q", items[0].Feedback)
+	}
+}
+
 func TestBuildPaperGradePromptContainsStableQuestionIDsAndScores(t *testing.T) {
 	prompt := buildPaperGradePrompt([]aiPaperQuestion{{
 		ID:              42,
@@ -90,6 +145,27 @@ func TestBuildPaperGradePromptContainsStableQuestionIDsAndScores(t *testing.T) {
 	} {
 		if !strings.Contains(prompt, expected) {
 			t.Fatalf("expected prompt to contain %q", expected)
+		}
+	}
+}
+
+func TestBuildPaperGradePromptExplainsMissingObjectiveReference(t *testing.T) {
+	prompt := buildPaperGradePrompt([]aiPaperQuestion{{
+		ID:       64,
+		Index:    2,
+		Type:     "single",
+		Title:    "缺少参考答案的选择题",
+		Options:  []string{"甲", "乙", "丙"},
+		MaxScore: 9.09,
+	}})
+
+	for _, expected := range []string{
+		"参考答案：[未设置]",
+		"独立求解",
+		"不得声称学生作答符合参考答案",
+	} {
+		if !strings.Contains(prompt, expected) {
+			t.Fatalf("expected missing-reference prompt to contain %q", expected)
 		}
 	}
 }

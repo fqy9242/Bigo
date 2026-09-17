@@ -1491,11 +1491,12 @@ func buildPaperGradePrompt(questions []aiPaperQuestion) string {
 1. 必须为下列每个 questionId 返回且只返回一条结果，不得改写、编造或省略 questionId。
 2. 先依据答卷上的题号匹配作答；答卷图像按上传页码排列。不要把印刷题干误认为学生答案。
 3. 系统会优先提供扫描增强图，增强不可用或重试时会提供原图。不得把阴影、纸张纹理或增强伪影当成作答；遇到看不清或可能因增强而丢失的浅色笔迹时不要猜，应降低 confidence 并提示人工核对。
-4. single、multi、judge 按参考答案严格判定；open、blank 可按语义和关键步骤给部分分。
-5. score 必须在 0 到该题 maxScore 之间；maxScore=0 的题不计分，score 必须为 0，但仍需识别答案。
-6. 参考答案只是开放题的评分参考，不要求逐字一致；不得引入题目以外的评分标准。
-7. confidence 是答卷识别置信度整数 0-100；看不清时不要猜，recognizedAnswer 留空并在 feedback 提醒人工核对。
-8. feedback 使用中文，控制在 100 字内；不要输出 JSON 之外的内容。
+4. single、multi、judge 有参考答案时按参考答案严格判定；open、blank 可按语义和关键步骤给部分分。
+5. 客观题参考答案标记为 [未设置] 时，必须根据题干和选项独立求解后判断学生答案；feedback 必须明确这是 AI 独立判断，不得声称学生作答符合参考答案，并建议人工核对。
+6. score 必须在 0 到该题 maxScore 之间；maxScore=0 的题不计分，score 必须为 0，但仍需识别答案。
+7. 参考答案只是开放题的评分参考，不要求逐字一致；不得引入题目以外的评分标准。
+8. confidence 是答卷识别置信度整数 0-100；看不清时不要猜，recognizedAnswer 留空并在 feedback 提醒人工核对。
+9. feedback 使用中文，控制在 100 字内；不要输出 JSON 之外的内容。
 
 `)
 
@@ -1507,7 +1508,11 @@ func buildPaperGradePrompt(questions []aiPaperQuestion) string {
 		for index, option := range question.Options {
 			builder.WriteString(fmt.Sprintf("%s. %s\n", string(rune('A'+index)), strings.TrimSpace(stripPaperText(option))))
 		}
-		builder.WriteString("参考答案：" + truncateRunes(stripPaperText(question.ReferenceAnswer), 2000) + "\n")
+		referenceAnswer := truncateRunes(stripPaperText(question.ReferenceAnswer), 2000)
+		if strings.TrimSpace(referenceAnswer) == "" {
+			referenceAnswer = "[未设置]"
+		}
+		builder.WriteString("参考答案：" + referenceAnswer + "\n")
 		if analysis := strings.TrimSpace(stripPaperText(question.Analysis)); analysis != "" {
 			builder.WriteString("解析：" + truncateRunes(analysis, 2000) + "\n")
 		}

@@ -659,11 +659,23 @@ func normalizePaperGradeItems(aiQuestions []aiPaperQuestion, aiItems []aiPaperGr
 			}
 		}
 		if isObjectivePaperQuestion(question.Type) {
-			correct = objectivePaperAnswerMatches(aiItem.RecognizedAnswer, question.ReferenceAnswer)
-			if correct {
-				awarded = question.MaxScore
+			if strings.TrimSpace(stripPaperText(question.ReferenceAnswer)) == "" {
+				if recognized && strings.TrimSpace(aiItem.RecognizedAnswer) != "" {
+					correct = aiItem.Correct
+					if correct {
+						awarded = question.MaxScore
+					} else {
+						awarded = 0
+					}
+					feedback = missingObjectiveReferenceFeedback(feedback, correct)
+				}
 			} else {
-				awarded = 0
+				correct = objectivePaperAnswerMatches(aiItem.RecognizedAnswer, question.ReferenceAnswer)
+				if correct {
+					awarded = question.MaxScore
+				} else {
+					awarded = 0
+				}
 			}
 		}
 		if question.MaxScore <= 0 {
@@ -697,6 +709,19 @@ func normalizePaperGradeItems(aiQuestions []aiPaperQuestion, aiItems []aiPaperGr
 		total += awarded
 	}
 	return result, roundPaperScore(total)
+}
+
+func missingObjectiveReferenceFeedback(aiFeedback string, correct bool) string {
+	judgment := "需订正"
+	if correct {
+		judgment = "正确"
+	}
+	prefix := "题库未设置参考答案，本题由 AI 独立判断为" + judgment + "，建议人工核对。"
+	aiFeedback = strings.TrimSpace(aiFeedback)
+	if aiFeedback == "" || strings.Contains(aiFeedback, "参考答案") {
+		return prefix
+	}
+	return truncateRunes(prefix+" "+aiFeedback, 500)
 }
 
 func gradingRuleQuestionText(question dto.BankQuestionVO) string {
