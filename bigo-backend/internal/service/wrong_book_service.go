@@ -401,26 +401,65 @@ func (s *WrongBookService) applyPaperGradeToReviewSchedule(
 ) error {
 	now := time.Now()
 	return repository.DB.Transaction(func(tx *gorm.DB) error {
-		for _, gradeItem := range gradeItems {
-			if !paperGradeUpdatesWrongBookReview(gradeItem) {
-				continue
-			}
-			var item model.WrongBookItem
-			if err := wrongBookItemsForOwnedBook(tx, book).
-				Where("id = ?", gradeItem.QuestionID).
-				First(&item).Error; err != nil {
-				if errors.Is(err, gorm.ErrRecordNotFound) {
-					continue
-				}
-				return err
-			}
-			applyWrongBookReviewResult(&item, book, gradeItem.Correct, now)
-			if err := tx.Save(&item).Error; err != nil {
+		var items []model.WrongBookItem
+		if err := wrongBookItemsForOwnedBook(tx, book).Find(&items).Error; err != nil {
+			return err
+		}
+		for _, index := range applyPaperGradesToWrongBookItems(items, book, gradeItems, now) {
+			if err := tx.Save(&items[index]).Error; err != nil {
 				return err
 			}
 		}
 		return nil
 	})
+}
+
+func applyPaperGradesToWrongBookItems(
+	items []model.WrongBookItem,
+	book model.WrongBook,
+	gradeItems []dto.PaperGradeQuestionVO,
+	now time.Time,
+) []int {
+	applied := make(map[int64]struct{}, len(gradeItems))
+	changed := make([]int, 0, len(gradeItems))
+	for _, gradeItem := range gradeItems {
+		if !paperGradeUpdatesWrongBookReview(gradeItem) {
+			continue
+		}
+		for _, index := range wrongBookReviewTargetIndexes(items, gradeItem.QuestionID) {
+			if _, exists := applied[items[index].ID]; exists {
+				continue
+			}
+			applyWrongBookReviewResult(&items[index], book, gradeItem.Correct, now)
+			applied[items[index].ID] = struct{}{}
+			changed = append(changed, index)
+		}
+	}
+	return changed
+}
+
+func wrongBookReviewTargetIndexes(items []model.WrongBookItem, questionID int64) []int {
+	seedIndex := -1
+	for index := range items {
+		if items[index].ID == questionID {
+			seedIndex = index
+			break
+		}
+	}
+	if seedIndex < 0 {
+		return nil
+	}
+	seedKey := wrongBookItemContentKey(items[seedIndex])
+	if seedKey == "" {
+		return []int{seedIndex}
+	}
+	targets := make([]int, 0, 1)
+	for index := range items {
+		if wrongBookItemContentKey(items[index]) == seedKey {
+			targets = append(targets, index)
+		}
+	}
+	return targets
 }
 
 func paperGradeUpdatesWrongBookReview(gradeItem dto.PaperGradeQuestionVO) bool {

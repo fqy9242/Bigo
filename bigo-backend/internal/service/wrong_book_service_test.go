@@ -164,6 +164,53 @@ func TestPaperGradeUpdatesWrongBookReviewOnlyForReliableRecognizedAnswers(t *tes
 	}
 }
 
+func TestWrongBookReviewTargetIndexesIncludeEquivalentHistoricalDuplicates(t *testing.T) {
+	items := []model.WrongBookItem{
+		{ID: 64, QuestionTitle: "同一道历史错题", QuestionType: "open", OptionsJSON: `[]`},
+		{ID: 65, QuestionTitle: "  同一道历史错题  ", QuestionType: "open", OptionsJSON: `[]`},
+		{ID: 66, QuestionTitle: "另一道题", QuestionType: "open", OptionsJSON: `[]`},
+	}
+
+	targets := wrongBookReviewTargetIndexes(items, 65)
+	if !reflect.DeepEqual(targets, []int{0, 1}) {
+		t.Fatalf("expected both equivalent wrong-book items to share the review result, got %#v", targets)
+	}
+}
+
+func TestApplyPaperGradesAdvancesEquivalentHistoricalDuplicatesTogether(t *testing.T) {
+	now := time.Date(2026, time.September, 16, 9, 24, 0, 0, time.Local)
+	due := time.Date(2026, time.September, 16, 0, 0, 0, 0, time.Local)
+	items := []model.WrongBookItem{
+		{ID: 64, QuestionTitle: "同一道历史错题", QuestionType: "open", OptionsJSON: `[]`, NextReviewAt: &due},
+		{ID: 65, QuestionTitle: "  同一道历史错题  ", QuestionType: "open", OptionsJSON: `[]`, NextReviewAt: &due},
+		{ID: 66, QuestionTitle: "另一道题", QuestionType: "open", OptionsJSON: `[]`, NextReviewAt: &due},
+	}
+	book := model.WrongBook{ReminderEnabled: true, ReminderDaysJSON: `[1,7,14]`}
+	grades := []dto.PaperGradeQuestionVO{{
+		QuestionID:       65,
+		Correct:          true,
+		Confidence:       95,
+		RecognizedAnswer: "答案正确",
+	}}
+
+	changed := applyPaperGradesToWrongBookItems(items, book, grades, now)
+	if !reflect.DeepEqual(changed, []int{0, 1}) {
+		t.Fatalf("expected both duplicate items to be changed, got %#v", changed)
+	}
+	wantNext := time.Date(2026, time.September, 23, 0, 0, 0, 0, time.Local)
+	for _, index := range []int{0, 1} {
+		if items[index].ReviewStage != 1 || items[index].LastResult == nil || !*items[index].LastResult {
+			t.Fatalf("expected duplicate item %d to advance after correct grading, got %#v", items[index].ID, items[index])
+		}
+		if items[index].NextReviewAt == nil || !items[index].NextReviewAt.Equal(wantNext) {
+			t.Fatalf("expected duplicate item %d next review at %v, got %v", items[index].ID, wantNext, items[index].NextReviewAt)
+		}
+	}
+	if items[2].ReviewStage != 0 || items[2].LastReviewedAt != nil || !items[2].NextReviewAt.Equal(due) {
+		t.Fatalf("unrelated item must stay unchanged, got %#v", items[2])
+	}
+}
+
 func TestApplyWrongBookMoveUsesTargetSchedule(t *testing.T) {
 	now := time.Date(2026, 9, 14, 8, 0, 0, 0, time.Local)
 	target := model.WrongBook{
