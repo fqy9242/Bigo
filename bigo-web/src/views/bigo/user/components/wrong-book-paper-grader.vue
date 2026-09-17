@@ -61,6 +61,7 @@
               </div>
             </template>
           </ElUpload>
+          <AnswerImagePreview :files="fileList" />
           <ElAlert
             v-if="barcodeFeedback"
             class="barcode-feedback"
@@ -163,6 +164,7 @@
   } from '@/api/bigo'
   import { UploadFilled } from '@element-plus/icons-vue'
   import type { UploadFile, UploadUserFile } from 'element-plus'
+  import AnswerImagePreview from '@/components/business/answer-image-preview/index.vue'
   import { renderQuestionMarkdown } from '@/utils/bigo/markdown'
   import { detectPaperCodeFromImages, findPaperByBarcode } from '@/utils/bigo/paper-barcode'
   import {

@@ -615,6 +615,7 @@
               按页码顺序选择或拖入答卷图片，最多 8 张，每张不超过 8MB；请包含试卷首页
             </div>
           </ElUpload>
+          <AnswerImagePreview :files="paperGradeFileList" />
           <ElAlert
             v-if="paperBarcodeFeedback"
             class="paper-barcode-feedback"
@@ -743,6 +744,7 @@
     fetchUpdateQuestion,
     fetchUploadImage
   } from '@/api/bigo'
+  import AnswerImagePreview from '@/components/business/answer-image-preview/index.vue'
   import BigoMarkdownEditor from '@/components/business/bigo-markdown-editor/index.vue'
   import PaperGradeHistory from '@/components/business/paper-grade-history/index.vue'
   import '@/assets/styles/core/md.scss'
