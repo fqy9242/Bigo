@@ -85,8 +85,8 @@ func TestBuildPaperGradePromptContainsStableQuestionIDsAndScores(t *testing.T) {
 		"小问答案",
 		"算法分档",
 		"正确暴力解给部分分",
-		"扫描增强图仅用于辅助辨认字迹",
-		"以原图为准",
+		"优先提供扫描增强图",
+		"降低 confidence",
 	} {
 		if !strings.Contains(prompt, expected) {
 			t.Fatalf("expected prompt to contain %q", expected)

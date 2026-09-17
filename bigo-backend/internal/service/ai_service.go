@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"regexp"
 	"strings"
@@ -58,6 +59,7 @@ const (
 	aiPaperGradeQuestionsPerBatch = 25
 	aiPaperGradeMaxTokens         = 7000
 	aiPaperGradeQuestionImages    = 12
+	aiPaperGradeAttemptTimeout    = 2 * time.Minute
 	aiChatMemoryMessageLimit      = 24
 	aiChatMemoryMessageMaxRunes   = 8000
 	aiChatScopeBank               = "bank"
@@ -902,13 +904,60 @@ func (s *AiService) gradePaperImageBatch(
 	answerImages []aiImportFilePart,
 	enhancedAnswerImages []aiImportFilePart,
 ) (aiPaperGradePayload, error) {
+	optimizedImages := selectPaperGradeAnswerImages(answerImages, enhancedAnswerImages)
+	payload, err := s.gradePaperImageAttempt(
+		ctx,
+		questions,
+		optimizedImages,
+		"学生答卷图像（按上传顺序排列；系统优先提供扫描增强图，增强不可用时使用原图）",
+	)
+	if err == nil {
+		return payload, nil
+	}
+	if ctx.Err() != nil {
+		return aiPaperGradePayload{}, ctx.Err()
+	}
+
+	log.Printf("paper grade optimized-image attempt failed, retrying with originals: %v", err)
+	retryPayload, retryErr := s.gradePaperImageAttempt(
+		ctx,
+		questions,
+		answerImages,
+		"学生答卷原图（扫描增强识别失败后的重试，按上传顺序排列）",
+	)
+	if retryErr != nil {
+		return aiPaperGradePayload{}, fmt.Errorf("AI 阅卷连续两次失败（首次: %v；原图重试: %w）", err, retryErr)
+	}
+	return retryPayload, nil
+}
+
+func selectPaperGradeAnswerImages(
+	answerImages []aiImportFilePart,
+	enhancedAnswerImages []aiImportFilePart,
+) []aiImportFilePart {
+	selected := make([]aiImportFilePart, 0, len(answerImages))
+	for index, original := range answerImages {
+		if index < len(enhancedAnswerImages) && enhancedAnswerImages[index].DataURL != "" {
+			selected = append(selected, enhancedAnswerImages[index])
+			continue
+		}
+		selected = append(selected, original)
+	}
+	return selected
+}
+
+func (s *AiService) gradePaperImageAttempt(
+	ctx context.Context,
+	questions []aiPaperQuestion,
+	answerImages []aiImportFilePart,
+	answerImageLabel string,
+) (aiPaperGradePayload, error) {
 	multimodalLLM, multimodalModel, _, _ := s.multimodalRuntime()
 	if multimodalLLM == nil {
 		return aiPaperGradePayload{}, errors.New("AI 服务未初始化")
 	}
 	parts := []llms.ContentPart{llms.TextPart(buildPaperGradePrompt(questions))}
-	parts = append(parts, buildImportContentParts("学生答卷原图（按上传顺序排列，作为最终判断依据）", answerImages)...)
-	parts = append(parts, buildImportContentParts("扫描增强图（与原图按页对应，仅用于辅助辨认字迹）", enhancedAnswerImages)...)
+	parts = append(parts, buildImportContentParts(answerImageLabel, answerImages)...)
 	questionImageCount := 0
 	for _, question := range questions {
 		if questionImageCount >= aiPaperGradeQuestionImages {
@@ -930,8 +979,10 @@ func (s *AiService) gradePaperImageBatch(
 		questionImageCount += len(questionImages)
 	}
 
+	attemptContext, cancel := context.WithTimeout(ctx, aiPaperGradeAttemptTimeout)
+	defer cancel()
 	response, err := multimodalLLM.GenerateContent(
-		ctx,
+		attemptContext,
 		[]llms.MessageContent{
 			{
 				Role: schema.ChatMessageTypeSystem,
@@ -1438,8 +1489,8 @@ func buildPaperGradePrompt(questions []aiPaperQuestion) string {
 
 规则：
 1. 必须为下列每个 questionId 返回且只返回一条结果，不得改写、编造或省略 questionId。
-2. 先依据答卷上的题号匹配作答；原图和扫描增强图均按上传页码排列，同序图片互相对应。不要把印刷题干误认为学生答案。
-3. 扫描增强图仅用于辅助辨认字迹；若某页提示增强图不可用，直接使用对应原图。若增强图与原图存在差异，以原图为准。尤其不得把阴影、纸张纹理或增强伪影当成作答，也不得因增强图中浅色笔迹变淡而判定未作答。
+2. 先依据答卷上的题号匹配作答；答卷图像按上传页码排列。不要把印刷题干误认为学生答案。
+3. 系统会优先提供扫描增强图，增强不可用或重试时会提供原图。不得把阴影、纸张纹理或增强伪影当成作答；遇到看不清或可能因增强而丢失的浅色笔迹时不要猜，应降低 confidence 并提示人工核对。
 4. single、multi、judge 按参考答案严格判定；open、blank 可按语义和关键步骤给部分分。
 5. score 必须在 0 到该题 maxScore 之间；maxScore=0 的题不计分，score 必须为 0，但仍需识别答案。
 6. 参考答案只是开放题的评分参考，不要求逐字一致；不得引入题目以外的评分标准。

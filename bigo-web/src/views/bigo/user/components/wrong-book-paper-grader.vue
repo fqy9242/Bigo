@@ -17,7 +17,12 @@
       <ElForm label-position="top">
         <ElFormItem label="对应试卷（上传后可自动识别）">
           <div class="paper-picker">
-            <ElSelect v-model="selectedPaperId" filterable placeholder="请选择已导出的试卷">
+            <ElSelect
+              v-model="selectedPaperId"
+              filterable
+              :disabled="grading"
+              placeholder="请选择已导出的试卷"
+            >
               <ElOption
                 v-for="paper in papers"
                 :key="paper.id"
@@ -49,6 +54,7 @@
             :auto-upload="false"
             :limit="8"
             :file-list="fileList"
+            :disabled="grading"
             @change="handleFileChange"
             @remove="handleFileRemove"
             @exceed="handleFileExceed"
@@ -72,10 +78,15 @@
           />
         </ElFormItem>
 
-        <ElCheckbox v-model="consent" class="consent-box">
+        <ElCheckbox v-model="consent" class="consent-box" :disabled="grading">
           我确认允许将试卷题目、参考答案和本次答卷照片发送到当前配置的外部 AI 服务进行阅卷
         </ElCheckbox>
       </ElForm>
+      <PaperGradeProgress
+        :active="grading"
+        :image-count="fileList.length"
+        :error-message="gradingError"
+      />
     </div>
 
     <section v-if="result" class="grade-result">
@@ -142,7 +153,9 @@
     </section>
 
     <template #footer>
-      <ElButton @click="emit('update:modelValue', false)">关闭</ElButton>
+      <ElButton @click="emit('update:modelValue', false)">{{
+        grading ? '收起弹窗' : '关闭'
+      }}</ElButton>
       <ElButton
         type="primary"
         :loading="grading"
@@ -165,6 +178,7 @@
   import { UploadFilled } from '@element-plus/icons-vue'
   import type { UploadFile, UploadUserFile } from 'element-plus'
   import AnswerImagePreview from '@/components/business/answer-image-preview/index.vue'
+  import PaperGradeProgress from '@/components/business/paper-grade-progress/index.vue'
   import { renderQuestionMarkdown } from '@/utils/bigo/markdown'
   import { detectPaperCodeFromImages, findPaperByBarcode } from '@/utils/bigo/paper-barcode'
   import {
@@ -190,6 +204,7 @@
   const paperLoading = ref(false)
   const deletingPaper = ref(false)
   const grading = ref(false)
+  const gradingError = ref('')
   const result = ref<Api.Bigo.PaperGradeResult>()
   const barcodeFeedback = ref<{ type: 'success' | 'warning' | 'info'; message: string }>()
   let barcodeScanTimer: ReturnType<typeof setTimeout> | undefined
@@ -324,12 +339,17 @@
     const images = fileList.value.flatMap((file) => (file.raw ? [file.raw] : []))
     if (!images.length) return void ElMessage.warning('请上传答卷照片')
     if (!consent.value) return void ElMessage.warning('请先确认外部 AI 阅卷授权')
+    gradingError.value = ''
+    result.value = undefined
     grading.value = true
     try {
       result.value = await fetchGradeWrongBookPaperImages(paper.wrongBookId, paper.id, images)
       ElMessage.success('AI 阅卷完成，复习进度已按可信结果更新')
       await loadPapers()
       emit('graded')
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'AI 阅卷失败，请稍后重试'
+      gradingError.value = `${message}。请先检查“阅卷记录”是否已有结果；没有新增记录时再重试。`
     } finally {
       grading.value = false
     }
@@ -343,6 +363,7 @@
       if (barcodeScanTimer) clearTimeout(barcodeScanTimer)
       barcodeScanRevision++
       barcodeFeedback.value = undefined
+      gradingError.value = ''
       consent.value = false
       result.value = undefined
       void loadPapers()

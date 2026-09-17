@@ -587,6 +587,7 @@
             v-model="selectedPaperId"
             filterable
             :loading="paperListLoading"
+            :disabled="paperGrading"
             placeholder="请选择已导出的试卷"
             style="width: 100%"
           >
@@ -607,6 +608,7 @@
             :auto-upload="false"
             :limit="8"
             :file-list="paperGradeFileList"
+            :disabled="paperGrading"
             @change="handlePaperGradeFileChange"
             @remove="handlePaperGradeFileRemove"
             @exceed="handlePaperGradeFileExceed"
@@ -626,12 +628,18 @@
           />
         </ElFormItem>
         <ElFormItem label="外部 AI 授权">
-          <ElCheckbox v-model="paperGradeConsent">
+          <ElCheckbox v-model="paperGradeConsent" :disabled="paperGrading">
             我确认允许将该试卷的题干、题图、参考答案和本次答卷图片发送到当前配置的外部 AI
             服务进行阅卷
           </ElCheckbox>
         </ElFormItem>
       </ElForm>
+
+      <PaperGradeProgress
+        :active="paperGrading"
+        :image-count="paperGradeFileList.length"
+        :error-message="paperGradingError"
+      />
 
       <template v-if="paperGradeResult">
         <ElDivider />
@@ -707,7 +715,9 @@
       </template>
 
       <template #footer>
-        <ElButton @click="paperGradeVisible = false">关闭</ElButton>
+        <ElButton @click="paperGradeVisible = false">{{
+          paperGrading ? '收起弹窗' : '关闭'
+        }}</ElButton>
         <ElButton
           type="primary"
           :loading="paperGrading"
@@ -745,6 +755,7 @@
     fetchUploadImage
   } from '@/api/bigo'
   import AnswerImagePreview from '@/components/business/answer-image-preview/index.vue'
+  import PaperGradeProgress from '@/components/business/paper-grade-progress/index.vue'
   import BigoMarkdownEditor from '@/components/business/bigo-markdown-editor/index.vue'
   import PaperGradeHistory from '@/components/business/paper-grade-history/index.vue'
   import '@/assets/styles/core/md.scss'
@@ -840,6 +851,7 @@
   const paperGradeFileList = ref<UploadUserFile[]>([])
   const paperGradeConsent = ref(false)
   const paperGradeResult = ref<Api.Bigo.PaperGradeResult>()
+  const paperGradingError = ref('')
   const paperBarcodeFeedback = ref<{
     type: 'success' | 'warning' | 'info'
     message: string
@@ -1395,6 +1407,7 @@
     paperGradeConsent.value = false
     paperGradeFileList.value = []
     paperGradeResult.value = undefined
+    paperGradingError.value = ''
     if (paperBarcodeScanTimer) clearTimeout(paperBarcodeScanTimer)
     paperBarcodeScanRevision++
     paperBarcodeFeedback.value = undefined
@@ -1513,11 +1526,16 @@
       return
     }
 
+    paperGradingError.value = ''
+    paperGradeResult.value = undefined
     paperGrading.value = true
     try {
       paperGradeResult.value = await fetchGradePaperImages(bankId, paperId, images)
       ElMessage.success('AI 阅卷完成，请核对低置信度题目')
       await loadExportedPapers()
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'AI 阅卷失败，请稍后重试'
+      paperGradingError.value = `${message}。请先检查“阅卷记录”是否已有结果；没有新增记录时再重试。`
     } finally {
       paperGrading.value = false
     }

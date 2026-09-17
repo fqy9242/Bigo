@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math"
 	"mime/multipart"
 	"strings"
@@ -355,10 +356,12 @@ func gradeStoredPaperImages(
 	bankName string,
 	imageHeaders []*multipart.FileHeader,
 ) (*dto.PaperGradeResultVO, error) {
+	startedAt := time.Now()
 	imageParts, enhancedImageParts, answerUploads, err := readPaperAnswerImages(imageHeaders)
 	if err != nil {
 		return nil, err
 	}
+	preparedAt := time.Now()
 
 	questions, scores, totalScore, hasConfiguredScores, err := decodePaperExam(paper)
 	if err != nil {
@@ -398,6 +401,7 @@ func gradeStoredPaperImages(
 	if err != nil {
 		return nil, err
 	}
+	storedAt := time.Now()
 	committed := false
 	defer func() {
 		if !committed {
@@ -407,8 +411,19 @@ func gradeStoredPaperImages(
 
 	payload, err := DefaultAiService.GradePaperImages(ctx, aiQuestions, imageParts, enhancedImageParts)
 	if err != nil {
-		return nil, err
+		log.Printf(
+			"paper grade failed user_id=%d paper_id=%d pages=%d prepare=%s storage=%s ai=%s error=%v",
+			userID,
+			paper.ID,
+			len(answerUploads),
+			preparedAt.Sub(startedAt).Round(time.Millisecond),
+			storedAt.Sub(preparedAt).Round(time.Millisecond),
+			time.Since(storedAt).Round(time.Millisecond),
+			err,
+		)
+		return nil, paperGradeAIError(err)
 	}
+	aiCompletedAt := time.Now()
 	items, earnedScore := normalizePaperGradeItems(aiQuestions, payload.Items)
 	percentage := 0.0
 	if totalScore > 0 {
@@ -467,7 +482,35 @@ func gradeStoredPaperImages(
 		return nil, err
 	}
 	committed = true
+	log.Printf(
+		"paper grade completed user_id=%d paper_id=%d grade_id=%d pages=%d prepare=%s storage=%s ai=%s total=%s",
+		userID,
+		paper.ID,
+		grade.ID,
+		len(answerUploads),
+		preparedAt.Sub(startedAt).Round(time.Millisecond),
+		storedAt.Sub(preparedAt).Round(time.Millisecond),
+		aiCompletedAt.Sub(storedAt).Round(time.Millisecond),
+		time.Since(startedAt).Round(time.Millisecond),
+	)
 	return result, nil
+}
+
+func paperGradeAIError(err error) error {
+	if err == nil {
+		return nil
+	}
+	message := strings.ToLower(err.Error())
+	if errors.Is(err, context.DeadlineExceeded) || strings.Contains(message, "timeout") || strings.Contains(message, "deadline exceeded") {
+		return errors.New("AI 阅卷超时，系统重试后仍未完成；请稍后重试，或减少单次上传页数")
+	}
+	if strings.Contains(message, "429") || strings.Contains(message, "rate limit") || strings.Contains(message, "too many requests") {
+		return errors.New("AI 阅卷服务当前繁忙，系统重试后仍不可用，请稍后再试")
+	}
+	if strings.Contains(message, "json") || strings.Contains(message, "未找到完整") || strings.Contains(message, "返回内容为空") {
+		return errors.New("AI 返回的阅卷结果格式异常，系统重试后仍无法解析，请稍后再试")
+	}
+	return errors.New("AI 阅卷失败，系统已自动重试，请稍后再试")
 }
 
 func readPaperAnswerImages(headers []*multipart.FileHeader) ([]aiImportFilePart, []aiImportFilePart, []paperAnswerUpload, error) {

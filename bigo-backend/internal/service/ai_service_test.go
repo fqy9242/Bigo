@@ -2,7 +2,9 @@ package service
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strconv"
@@ -22,6 +24,101 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (fn roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 	return fn(req)
+}
+
+type flakyPaperGradeModel struct {
+	calls       int
+	imageURLs   [][]string
+	firstErr    error
+	responseRaw string
+}
+
+func (model *flakyPaperGradeModel) GenerateContent(
+	_ context.Context,
+	messages []llms.MessageContent,
+	_ ...llms.CallOption,
+) (*llms.ContentResponse, error) {
+	model.calls++
+	urls := make([]string, 0)
+	for _, message := range messages {
+		for _, part := range message.Parts {
+			if image, ok := part.(llms.ImageURLContent); ok {
+				urls = append(urls, image.URL)
+			}
+		}
+	}
+	model.imageURLs = append(model.imageURLs, urls)
+	if model.calls == 1 && model.firstErr != nil {
+		return nil, model.firstErr
+	}
+	return &llms.ContentResponse{Choices: []*llms.ContentChoice{{Content: model.responseRaw}}}, nil
+}
+
+func (model *flakyPaperGradeModel) Call(
+	_ context.Context,
+	_ string,
+	_ ...llms.CallOption,
+) (string, error) {
+	return "", errors.New("not implemented")
+}
+
+func TestSelectPaperGradeAnswerImagesPrefersEnhancedWithOriginalFallback(t *testing.T) {
+	originals := []aiImportFilePart{
+		{Name: "page-1.jpg", DataURL: "data:original-1"},
+		{Name: "page-2.jpg", DataURL: "data:original-2"},
+	}
+	enhanced := []aiImportFilePart{
+		{Name: "page-1-scan.jpg", DataURL: "data:enhanced-1"},
+		{Name: "page-2-scan-unavailable", Text: "unavailable"},
+	}
+
+	selected := selectPaperGradeAnswerImages(originals, enhanced)
+
+	if len(selected) != len(originals) {
+		t.Fatalf("expected one AI image per answer page, got %d", len(selected))
+	}
+	if selected[0].DataURL != "data:enhanced-1" {
+		t.Fatalf("expected enhanced first page, got %#v", selected[0])
+	}
+	if selected[1].DataURL != "data:original-2" {
+		t.Fatalf("expected original fallback for second page, got %#v", selected[1])
+	}
+}
+
+func TestGradePaperImageBatchRetriesWithOriginalImages(t *testing.T) {
+	model := &flakyPaperGradeModel{
+		firstErr:    errors.New("temporary upstream error"),
+		responseRaw: `{"summary":"完成","items":[{"questionId":1,"recognizedAnswer":"A","score":10,"correct":true,"confidence":95}]}`,
+	}
+	service := &AiService{multimodalLLM: model, multimodalModel: "test-model"}
+	originals := []aiImportFilePart{
+		{Name: "page-1.jpg", DataURL: "data:original-1"},
+		{Name: "page-2.jpg", DataURL: "data:original-2"},
+	}
+	enhanced := []aiImportFilePart{
+		{Name: "page-1-scan.jpg", DataURL: "data:enhanced-1"},
+		{Name: "page-2-scan.jpg", DataURL: "data:enhanced-2"},
+	}
+
+	payload, err := service.gradePaperImageBatch(
+		context.Background(),
+		[]aiPaperQuestion{{ID: 1, Index: 1, Type: "single", MaxScore: 10}},
+		originals,
+		enhanced,
+	)
+
+	if err != nil {
+		t.Fatalf("expected retry to recover, got %v", err)
+	}
+	if len(payload.Items) != 1 || model.calls != 2 {
+		t.Fatalf("expected one result after two attempts, items=%d calls=%d", len(payload.Items), model.calls)
+	}
+	if got := strings.Join(model.imageURLs[0], ","); got != "data:enhanced-1,data:enhanced-2" {
+		t.Fatalf("expected optimized images on first attempt, got %s", got)
+	}
+	if got := strings.Join(model.imageURLs[1], ","); got != "data:original-1,data:original-2" {
+		t.Fatalf("expected original images on retry, got %s", got)
+	}
 }
 
 func TestAIRequestTransportDisablesThinking(t *testing.T) {
