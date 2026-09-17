@@ -48,6 +48,7 @@ func (h *BankHandler) RegisterRoutes(r *gin.RouterGroup) {
 		bankGroup.POST("/:bankId/questions/:questionId/wrong-book", h.AddQuestionToWrongBook)
 		bankGroup.POST("/:bankId/wrong-book/export", h.ExportWrongBookPDF)
 		bankGroup.POST("/:bankId/questions/:questionId/ai-explain", h.GenerateQuestionAIExplanation)
+		bankGroup.GET("/:bankId/questions/:questionId/answer-records", h.ListQuestionAnswerRecords)
 		bankGroup.POST("/:bankId/questions/ai-fill-answers", h.FillMissingAnswersWithAI)
 		bankGroup.PUT("/:bankId/questions/:questionId", h.UpdateQuestion)
 		bankGroup.DELETE("/:bankId/questions/:questionId", h.DeleteQuestion)
@@ -606,6 +607,20 @@ func (h *BankHandler) SubmitQuestion(c *gin.Context) {
 	}
 
 	res, err := h.bankService.SubmitQuestion(c.Request.Context(), userID, bankID, questionID, req)
+	if err != nil {
+		response.Error(c, 500, err.Error())
+		return
+	}
+	response.Success(c, res)
+}
+
+func (h *BankHandler) ListQuestionAnswerRecords(c *gin.Context) {
+	userID := c.GetInt64("userID")
+	bankID, _ := strconv.ParseInt(c.Param("bankId"), 10, 64)
+	questionID, _ := strconv.ParseInt(c.Param("questionId"), 10, 64)
+	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
+
+	res, err := h.bankService.ListQuestionAnswerRecords(userID, bankID, questionID, limit)
 	if err != nil {
 		response.Error(c, 500, err.Error())
 		return

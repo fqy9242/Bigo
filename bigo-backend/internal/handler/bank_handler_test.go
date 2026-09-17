@@ -58,6 +58,20 @@ func TestQuestionSearchRouteRegistered(t *testing.T) {
 	t.Fatal("expected GET /api/v1/banks/search/questions route")
 }
 
+func TestQuestionAnswerRecordRouteRegistered(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	router := gin.New()
+	NewBankHandler().RegisterRoutes(router.Group("/api/v1"))
+
+	for _, route := range router.Routes() {
+		if route.Method == http.MethodGet && route.Path == "/api/v1/banks/:bankId/questions/:questionId/answer-records" {
+			return
+		}
+	}
+	t.Fatal("expected GET /api/v1/banks/:bankId/questions/:questionId/answer-records route")
+}
+
 func TestPaperGradingRoutesRegistered(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 

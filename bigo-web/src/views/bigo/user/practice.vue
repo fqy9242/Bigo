@@ -164,6 +164,52 @@
             <div v-if="aiFeedback" class="result-item mt-2"><strong>AI 反馈：</strong>{{ aiFeedback }}</div>
           </div>
 
+          <ElCollapse
+            v-if="questionAnswered || answerRecords.length > 0"
+            v-model="answerHistoryExpanded"
+            class="answer-history mt-4"
+          >
+            <ElCollapseItem name="records">
+              <template #title>
+                <div class="answer-history-title">
+                  <span>作答记录</span>
+                  <ElTag v-if="answerRecords.length > 0" size="small" effect="plain">
+                    最近 {{ answerRecords.length }} 次
+                  </ElTag>
+                </div>
+              </template>
+              <div v-loading="answerRecordsLoading" class="answer-record-list">
+                <ElEmpty
+                  v-if="!answerRecordsLoading && answerRecords.length === 0"
+                  description="暂无历史作答"
+                  :image-size="56"
+                />
+                <div v-for="record in answerRecords" :key="record.id" class="answer-record-item">
+                  <div class="answer-record-head">
+                    <div class="answer-record-status">
+                      <ElTag :type="record.correct ? 'success' : 'danger'" size="small">
+                        {{ record.correct ? '正确' : '错误' }}
+                      </ElTag>
+                      <span v-if="record.aiScore !== undefined" class="answer-record-score">
+                        AI {{ record.aiScore }} 分
+                      </span>
+                    </div>
+                    <span class="answer-record-time">{{ record.answeredAt }}</span>
+                  </div>
+                  <div class="answer-record-label">我的作答</div>
+                  <div
+                    class="answer-record-content markdown-body"
+                    v-highlight
+                    v-html="renderQuestionMarkdown(record.userAnswer || '-')"
+                  />
+                  <div v-if="record.aiFeedback" class="answer-record-feedback">
+                    <strong>AI 反馈：</strong>{{ record.aiFeedback }}
+                  </div>
+                </div>
+              </div>
+            </ElCollapseItem>
+          </ElCollapse>
+
           <div class="mt-4 note-box">
             <div class="flex items-center justify-between">
               <div class="font-semibold">我的笔记</div>
@@ -320,6 +366,7 @@
     fetchAddQuestionToWrongBook,
     fetchBankDetail,
     fetchQuestionAiExplanation,
+    fetchQuestionAnswerRecords,
     fetchQuestionNote,
     fetchQuestionNotes,
     fetchResetPractice,
@@ -402,6 +449,9 @@
   const aiScore = ref<number>()
   const aiFeedback = ref('')
   const answering = ref(false)
+  const answerRecordsLoading = ref(false)
+  const answerRecords = ref<Api.Bigo.QuestionAnswerRecord[]>([])
+  const answerHistoryExpanded = ref<string[]>([])
   const autoNextOnCorrect = ref(true)
   const memorizeStorageKey = 'bigo.practice.memorizeMode'
   const memorizeMode = ref(
@@ -1196,6 +1246,15 @@
         aiFeedback: String(result.aiFeedback || '').trim(),
         inWrongBook: result.inWrongBook === true
       })
+      if (result.record) {
+        answerRecords.value = [
+          result.record,
+          ...answerRecords.value.filter((record) => record.id !== result.record?.id)
+        ].slice(0, 20)
+      } else {
+        await loadQuestionAnswerRecords()
+      }
+      answerHistoryExpanded.value = ['records']
       saveCurrentQuestionState()
 
       if (autoNextOnCorrect.value && correct) {
@@ -1515,6 +1574,27 @@
     answerSheetVisible.value = false
   }
 
+  const loadQuestionAnswerRecords = async () => {
+    const requestedBankId = bankId.value
+    const requestedQuestionId = Number(currentQuestion.value?.id || 0)
+    if (!requestedBankId || !requestedQuestionId) {
+      answerRecords.value = []
+      return
+    }
+
+    answerRecordsLoading.value = true
+    try {
+      const records = await fetchQuestionAnswerRecords(requestedBankId, requestedQuestionId, 20)
+      if (bankId.value === requestedBankId && Number(currentQuestion.value?.id || 0) === requestedQuestionId) {
+        answerRecords.value = records || []
+      }
+    } finally {
+      if (bankId.value === requestedBankId && Number(currentQuestion.value?.id || 0) === requestedQuestionId) {
+        answerRecordsLoading.value = false
+      }
+    }
+  }
+
   const generateAiExplain = async () => {
     if (!bankId.value || !currentQuestion.value?.id) {
       return
@@ -1645,6 +1725,15 @@
       window.localStorage.setItem(memorizeStorageKey, String(value))
     }
   })
+
+  watch(
+    () => [bankId.value, currentQuestion.value?.id],
+    () => {
+      answerRecords.value = []
+      loadQuestionAnswerRecords()
+    },
+    { immediate: true }
+  )
 
   watch(
     () => [
@@ -1791,6 +1880,69 @@
     padding: 12px;
     border-radius: 10px;
     background: #f8fafc;
+  }
+
+  .answer-history {
+    padding: 0 12px;
+    border: 1px solid var(--art-border-color);
+    border-radius: 10px;
+    background: var(--el-bg-color);
+  }
+
+  .answer-history-title,
+  .answer-record-head,
+  .answer-record-status {
+    display: flex;
+    align-items: center;
+  }
+
+  .answer-history-title,
+  .answer-record-status {
+    gap: 8px;
+  }
+
+  .answer-record-list {
+    display: flex;
+    min-height: 72px;
+    flex-direction: column;
+    gap: 10px;
+    padding-bottom: 12px;
+  }
+
+  .answer-record-item {
+    padding: 12px;
+    border: 1px solid var(--art-border-color);
+    border-radius: 8px;
+    background: var(--el-fill-color-extra-light);
+  }
+
+  .answer-record-head {
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 10px;
+  }
+
+  .answer-record-time,
+  .answer-record-score,
+  .answer-record-label {
+    color: var(--el-text-color-secondary);
+    font-size: 12px;
+  }
+
+  .answer-record-label {
+    margin-bottom: 4px;
+  }
+
+  .answer-record-content {
+    font-size: 14px;
+    line-height: 1.7;
+  }
+
+  .answer-record-feedback {
+    margin-top: 8px;
+    color: var(--el-text-color-regular);
+    font-size: 13px;
+    line-height: 1.6;
   }
 
   .practice-actions {

@@ -108,6 +108,25 @@ func (UserQuestionProgress) TableName() string {
 	return "user_question_progress"
 }
 
+// UserQuestionAnswerRecord stores an immutable snapshot for every practice submission.
+type UserQuestionAnswerRecord struct {
+	BaseEntity
+	ID              int64  `gorm:"primaryKey;autoIncrement" json:"id"`
+	UserID          int64  `gorm:"column:user_id;not null;index:idx_answer_record_user_question,priority:1;index" json:"userId"`
+	BankID          int64  `gorm:"column:bank_id;not null;index" json:"bankId"`
+	QuestionID      int64  `gorm:"column:question_id;not null;index:idx_answer_record_user_question,priority:2;index" json:"questionId"`
+	UserAnswer      string `gorm:"column:user_answer;type:longtext;not null" json:"userAnswer"`
+	Correct         bool   `gorm:"column:correct;not null;index" json:"correct"`
+	CorrectAnswer   string `gorm:"column:correct_answer;type:longtext" json:"correctAnswer"`
+	AIScore         *int   `gorm:"column:ai_score" json:"aiScore,omitempty"`
+	AIFeedback      string `gorm:"column:ai_feedback;type:longtext" json:"aiFeedback,omitempty"`
+	DurationSeconds int    `gorm:"column:duration_seconds;not null;default:0" json:"durationSeconds"`
+}
+
+func (UserQuestionAnswerRecord) TableName() string {
+	return "user_question_answer_record"
+}
+
 // UserWrongQuestionBookmark stores questions a user manually adds to the wrong book.
 type UserWrongQuestionBookmark struct {
 	BaseEntity

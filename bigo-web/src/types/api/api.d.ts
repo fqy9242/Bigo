@@ -175,6 +175,19 @@ declare namespace Api {
       defeatRate?: number
       userAccuracyRate?: number
       userTotalQuestions?: number
+      record?: QuestionAnswerRecord
+    }
+
+    interface QuestionAnswerRecord {
+      id: number
+      questionId: number
+      userAnswer: string
+      correct: boolean
+      correctAnswer?: string
+      aiScore?: number
+      aiFeedback?: string
+      durationSeconds: number
+      answeredAt: string
     }
 
     interface WrongBookStatus {

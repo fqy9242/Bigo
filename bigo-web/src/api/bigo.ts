@@ -494,6 +494,13 @@ export function fetchSubmitQuestion(
   })
 }
 
+export function fetchQuestionAnswerRecords(bankId: number, questionId: number, limit = 20) {
+  return request.get<Api.Bigo.QuestionAnswerRecord[]>({
+    url: `/banks/${bankId}/questions/${questionId}/answer-records`,
+    params: { limit }
+  })
+}
+
 export function fetchAddQuestionToWrongBook(bankId: number, questionId: number) {
   return request.post<Api.Bigo.WrongBookStatus>({
     url: `/banks/${bankId}/questions/${questionId}/wrong-book`

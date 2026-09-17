@@ -71,6 +71,7 @@ func autoMigrate() {
 		&model.QuestionBankTag{},
 		&model.QuestionItem{},
 		&model.UserQuestionProgress{},
+		&model.UserQuestionAnswerRecord{},
 		&model.UserWrongQuestionBookmark{},
 		&model.WrongBook{},
 		&model.WrongBookItem{},

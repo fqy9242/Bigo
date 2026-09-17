@@ -1333,25 +1333,41 @@ func (s *BankService) SubmitQuestion(
 	} else {
 		correct = compareAnswer(item.CorrectAnswer, userAnswer, item.QuestionType)
 	}
-	if errors.Is(progressErr, gorm.ErrRecordNotFound) {
-		existingProgress = model.UserQuestionProgress{
-			UserID:         userID,
-			BankID:         bankID,
-			QuestionID:     questionID,
-			Completed:      true,
-			CorrectFlag:    &correct,
-			SelectedAnswer: userAnswer,
+	answerRecord := model.UserQuestionAnswerRecord{
+		UserID:          userID,
+		BankID:          bankID,
+		QuestionID:      questionID,
+		UserAnswer:      userAnswer,
+		Correct:         correct,
+		CorrectAnswer:   correctAnswer,
+		AIScore:         aiScore,
+		AIFeedback:      aiFeedback,
+		DurationSeconds: clampStudyDuration(req.DurationSeconds),
+	}
+	if err := repository.DB.Transaction(func(tx *gorm.DB) error {
+		if errors.Is(progressErr, gorm.ErrRecordNotFound) {
+			existingProgress = model.UserQuestionProgress{
+				UserID:         userID,
+				BankID:         bankID,
+				QuestionID:     questionID,
+				Completed:      true,
+				CorrectFlag:    &correct,
+				SelectedAnswer: userAnswer,
+			}
+			if err := tx.Create(&existingProgress).Error; err != nil {
+				return err
+			}
+		} else {
+			existingProgress.Completed = true
+			existingProgress.CorrectFlag = &correct
+			existingProgress.SelectedAnswer = userAnswer
+			if err := tx.Save(&existingProgress).Error; err != nil {
+				return err
+			}
 		}
-		if err := repository.DB.Create(&existingProgress).Error; err != nil {
-			return nil, err
-		}
-	} else {
-		existingProgress.Completed = true
-		existingProgress.CorrectFlag = &correct
-		existingProgress.SelectedAnswer = userAnswer
-		if err := repository.DB.Save(&existingProgress).Error; err != nil {
-			return nil, err
-		}
+		return tx.Create(&answerRecord).Error
+	}); err != nil {
+		return nil, err
 	}
 	if err := DefaultWrongBookService.RecordQuestionResult(userID, bankID, questionID, correct); err != nil {
 		return nil, err
@@ -1369,7 +1385,68 @@ func (s *BankService) SubmitQuestion(
 		AIScore:        aiScore,
 		AIFeedback:     aiFeedback,
 		InWrongBook:    questionIsInWrongBook(true, &correct, manuallyAdded),
+		Record:         toQuestionAnswerRecordVO(answerRecord),
 	}, nil
+}
+
+func (s *BankService) ListQuestionAnswerRecords(
+	userID int64,
+	bankID int64,
+	questionID int64,
+	limit int,
+) ([]dto.QuestionAnswerRecordVO, error) {
+	if _, err := s.ensureBankReadable(userID, bankID); err != nil {
+		return nil, err
+	}
+
+	var questionCount int64
+	if err := repository.DB.Model(&model.QuestionItem{}).
+		Where("id = ? AND bank_id = ?", questionID, bankID).
+		Count(&questionCount).Error; err != nil {
+		return nil, err
+	}
+	if questionCount == 0 {
+		return nil, errors.New("题目不存在")
+	}
+
+	var records []model.UserQuestionAnswerRecord
+	if err := repository.DB.
+		Where("user_id = ? AND bank_id = ? AND question_id = ?", userID, bankID, questionID).
+		Order("created_at desc, id desc").
+		Limit(normalizeAnswerRecordLimit(limit)).
+		Find(&records).Error; err != nil {
+		return nil, err
+	}
+
+	result := make([]dto.QuestionAnswerRecordVO, 0, len(records))
+	for _, record := range records {
+		result = append(result, *toQuestionAnswerRecordVO(record))
+	}
+	return result, nil
+}
+
+func normalizeAnswerRecordLimit(limit int) int {
+	if limit <= 0 {
+		return 20
+	}
+	if limit > 100 {
+		return 100
+	}
+	return limit
+}
+
+func toQuestionAnswerRecordVO(record model.UserQuestionAnswerRecord) *dto.QuestionAnswerRecordVO {
+	return &dto.QuestionAnswerRecordVO{
+		ID:              record.ID,
+		QuestionID:      record.QuestionID,
+		UserAnswer:      record.UserAnswer,
+		Correct:         record.Correct,
+		CorrectAnswer:   record.CorrectAnswer,
+		AIScore:         record.AIScore,
+		AIFeedback:      record.AIFeedback,
+		DurationSeconds: record.DurationSeconds,
+		AnsweredAt:      record.CreatedAt.Format("2006-01-02 15:04:05"),
+	}
 }
 
 func (s *BankService) refreshBankPracticeStats(bankID int64) error {

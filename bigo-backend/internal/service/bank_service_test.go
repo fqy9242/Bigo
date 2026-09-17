@@ -65,3 +65,20 @@ func TestQuestionIsInWrongBook(t *testing.T) {
 		})
 	}
 }
+
+func TestNormalizeAnswerRecordLimit(t *testing.T) {
+	tests := []struct {
+		input int
+		want  int
+	}{
+		{input: 0, want: 20},
+		{input: -1, want: 20},
+		{input: 25, want: 25},
+		{input: 500, want: 100},
+	}
+	for _, test := range tests {
+		if got := normalizeAnswerRecordLimit(test.input); got != test.want {
+			t.Fatalf("normalizeAnswerRecordLimit(%d): expected %d, got %d", test.input, test.want, got)
+		}
+	}
+}

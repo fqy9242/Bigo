@@ -159,15 +159,28 @@ type SubmitQuestionRequest struct {
 }
 
 type SubmitQuestionResultVO struct {
-	QuestionID     int64  `json:"questionId"`
-	Completed      bool   `json:"completed"`
-	Correct        bool   `json:"correct"`
-	SelectedOption string `json:"selectedOption"`
-	CorrectAnswer  string `json:"correctAnswer"`
-	Analysis       string `json:"analysis"`
-	AIScore        *int   `json:"aiScore,omitempty"`
-	AIFeedback     string `json:"aiFeedback,omitempty"`
-	InWrongBook    bool   `json:"inWrongBook"`
+	QuestionID     int64                   `json:"questionId"`
+	Completed      bool                    `json:"completed"`
+	Correct        bool                    `json:"correct"`
+	SelectedOption string                  `json:"selectedOption"`
+	CorrectAnswer  string                  `json:"correctAnswer"`
+	Analysis       string                  `json:"analysis"`
+	AIScore        *int                    `json:"aiScore,omitempty"`
+	AIFeedback     string                  `json:"aiFeedback,omitempty"`
+	InWrongBook    bool                    `json:"inWrongBook"`
+	Record         *QuestionAnswerRecordVO `json:"record,omitempty"`
+}
+
+type QuestionAnswerRecordVO struct {
+	ID              int64  `json:"id"`
+	QuestionID      int64  `json:"questionId"`
+	UserAnswer      string `json:"userAnswer"`
+	Correct         bool   `json:"correct"`
+	CorrectAnswer   string `json:"correctAnswer"`
+	AIScore         *int   `json:"aiScore,omitempty"`
+	AIFeedback      string `json:"aiFeedback,omitempty"`
+	DurationSeconds int    `json:"durationSeconds"`
+	AnsweredAt      string `json:"answeredAt"`
 }
 
 type WrongBookStatusVO struct {
