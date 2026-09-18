@@ -1,3 +1,5 @@
+@use '../custom/one-dark-pro';
+
 /* 文章标题设置（h1-h6）*/
 /* ------------------------------------------------ */
 $font-color: #24292e;
@@ -903,6 +905,88 @@ $font-color: #24292e;
   word-wrap: normal;
   background-color: initial;
   border: 0;
+}
+
+/* 所有题目、解析、笔记与对话共用同一套代码块外观。 */
+.markdown-body pre {
+  position: relative;
+  padding: 0;
+  margin: 12px 0 16px;
+  overflow: auto;
+  color: #abb2bf;
+  background: #282c34;
+  border: 1px solid #3b4048;
+  border-radius: 8px;
+}
+
+.markdown-body pre > code,
+.markdown-body pre .code-wrapper > code {
+  display: block;
+  min-width: max-content;
+  padding: 14px 48px 14px 0;
+  color: #abb2bf;
+  font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+  font-variant-ligatures: none;
+  line-height: 1.75;
+  white-space: pre;
+  background: transparent;
+}
+
+.markdown-body pre code.hljs {
+  color: #abb2bf;
+}
+
+.markdown-body pre .code-wrapper {
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-color: #59616d transparent;
+  scrollbar-width: thin;
+}
+
+.markdown-body .line-number {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  display: inline-block;
+  width: 44px;
+  padding-right: 12px;
+  margin-right: 14px;
+  color: #9aa4b2;
+  text-align: right;
+  user-select: none;
+  background: #282c34;
+  border-right: 1px solid #454b55;
+  border-radius: 0;
+}
+
+.markdown-body pre .copy-button {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  color: #d7dae0;
+  cursor: pointer;
+  background: #3b4048;
+  border: 1px solid #59616d;
+  border-radius: 6px;
+  opacity: 0.72;
+  transition:
+    background-color 0.15s ease,
+    opacity 0.15s ease;
+}
+
+.markdown-body pre:hover .copy-button,
+.markdown-body pre .copy-button:hover,
+.markdown-body pre .copy-button:focus-visible {
+  background: #4a515c;
+  outline: none;
+  opacity: 1;
 }
 
 .markdown-body .commit-tease-sha {

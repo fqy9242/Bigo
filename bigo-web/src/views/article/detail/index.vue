@@ -11,7 +11,6 @@
 
 <script setup lang="ts">
   import '@/assets/styles/core/md.scss'
-  import '@/assets/styles/custom/one-dark-pro.scss'
   import { useCommon } from '@/hooks/core/useCommon'
   import axios from 'axios'
 
@@ -71,65 +70,6 @@
       img {
         width: 100%;
         border: 1px solid var(--art-gray-200);
-      }
-
-      pre {
-        position: relative;
-
-        &:hover {
-          .copy-button {
-            opacity: 1;
-          }
-        }
-
-        &::before {
-          position: absolute;
-          top: 0;
-          left: 50px;
-          width: 1px;
-          height: 100%;
-          content: '';
-          background: #0a0a0e;
-        }
-      }
-
-      .code-wrapper {
-        overflow-x: auto;
-      }
-
-      .line-number {
-        position: sticky;
-        left: 0;
-        z-index: 2;
-        box-sizing: border-box;
-        display: inline-block;
-        width: 50px;
-        margin-right: 10px;
-        font-size: 14px;
-        color: #9e9e9e;
-        text-align: center;
-      }
-
-      .copy-button {
-        position: absolute;
-        top: 6px;
-        right: 6px;
-        z-index: 1;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        width: 40px;
-        height: 40px;
-        font-size: 20px;
-        line-height: 40px;
-        color: #999;
-        text-align: center;
-        cursor: pointer;
-        background-color: #000;
-        border: none;
-        border-radius: 8px;
-        opacity: 0;
-        transition: all 0.2s;
       }
     }
   }
