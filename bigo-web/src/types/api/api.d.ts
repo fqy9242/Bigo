@@ -391,12 +391,25 @@ declare namespace Api {
     interface PaperExam {
       id: number
       paperCode: string
+      bankId: number
+      sourceType: 'bank' | 'wrong_book'
+      sourceId: number
       title: string
       questionCount: number
       totalScore: number
       hasConfiguredScores: boolean
+      gradeCount: number
       createdAt: string
       latestGrade?: PaperGradeSummary
+    }
+
+    interface PaperExamPage {
+      list: PaperExam[]
+      total: number
+      pendingCount: number
+      gradedCount: number
+      page: number
+      pageSize: number
     }
 
     interface PaperLocator {

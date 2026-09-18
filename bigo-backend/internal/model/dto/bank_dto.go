@@ -245,12 +245,25 @@ type PaperGradeSummaryVO struct {
 type PaperExamVO struct {
 	ID                  int64                `json:"id"`
 	PaperCode           string               `json:"paperCode"`
+	BankID              int64                `json:"bankId"`
+	SourceType          string               `json:"sourceType"`
+	SourceID            int64                `json:"sourceId"`
 	Title               string               `json:"title"`
 	QuestionCount       int                  `json:"questionCount"`
 	TotalScore          float64              `json:"totalScore"`
 	HasConfiguredScores bool                 `json:"hasConfiguredScores"`
+	GradeCount          int                  `json:"gradeCount"`
 	CreatedAt           string               `json:"createdAt"`
 	LatestGrade         *PaperGradeSummaryVO `json:"latestGrade,omitempty"`
+}
+
+type PaperExamPageVO struct {
+	List         []PaperExamVO `json:"list"`
+	Total        int64         `json:"total"`
+	PendingCount int64         `json:"pendingCount"`
+	GradedCount  int64         `json:"gradedCount"`
+	Page         int           `json:"page"`
+	PageSize     int           `json:"pageSize"`
 }
 
 type PaperLocatorVO struct {

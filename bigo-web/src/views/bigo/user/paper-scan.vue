@@ -2,11 +2,28 @@
   <div class="paper-scan-page">
     <section class="page-heading">
       <div>
-        <span class="eyebrow">扫码试卷</span>
-        <h1>试卷阅卷与查分</h1>
-        <p>已按试卷编号自动定位，无需手动查找。</p>
+        <span class="eyebrow">PAPER DETAIL</span>
+        <h1>试卷详情</h1>
+        <p>提交手写答卷、查看评分结果和历次阅卷记录。</p>
       </div>
-      <ElButton :loading="loading" @click="loadPaper">重新载入</ElButton>
+      <div class="heading-actions">
+        <ElButton @click="goToPaperCenter">
+          <ElIcon><ArrowLeft /></ElIcon>
+          试卷中心
+        </ElButton>
+        <ElButton v-if="locator" :loading="downloading" @click="downloadPaper">
+          <ElIcon><Download /></ElIcon>
+          下载试卷
+        </ElButton>
+        <ElButton v-if="locator" @click="historyVisible = true">
+          <ElIcon><Clock /></ElIcon>
+          阅卷记录
+        </ElButton>
+        <ElButton :loading="loading" @click="loadPaper">
+          <ElIcon><RefreshRight /></ElIcon>
+          重新载入
+        </ElButton>
+      </div>
     </section>
 
     <section v-loading="loading" class="content-card">
@@ -30,9 +47,14 @@
               {{ scoreModeLabel }}
             </p>
           </div>
-          <ElButton v-if="detail && !showUpload" type="primary" plain @click="openUpload">
-            重新提交答卷
-          </ElButton>
+          <div class="paper-actions">
+            <ElButton v-if="detail && !showUpload" type="primary" plain @click="openUpload">
+              重新提交答卷
+            </ElButton>
+            <ElButton type="danger" plain :loading="deleting" @click="deletePaper">
+              删除试卷
+            </ElButton>
+          </div>
         </header>
 
         <section v-if="detail" v-loading="detailLoading" class="result-panel">
@@ -99,12 +121,17 @@
                   </div>
                 </template>
                 <div class="item-content">
-                  <div class="question markdown-body" v-html="renderQuestionMarkdown(item.title)" />
+                  <div
+                    class="question markdown-body"
+                    v-highlight
+                    v-html="renderQuestionMarkdown(item.title)"
+                  />
                   <dl>
                     <div>
                       <dt>识别作答</dt>
                       <dd
                         class="markdown-body"
+                        v-highlight
                         v-html="renderQuestionMarkdown(item.recognizedAnswer || '未识别/未作答')"
                       />
                     </div>
@@ -112,6 +139,7 @@
                       <dt>参考答案</dt>
                       <dd
                         class="markdown-body"
+                        v-highlight
                         v-html="renderQuestionMarkdown(item.correctAnswer || '未设置')"
                       />
                     </div>
@@ -119,6 +147,7 @@
                       <dt>阅卷反馈</dt>
                       <dd
                         class="markdown-body"
+                        v-highlight
                         v-html="renderQuestionMarkdown(item.feedback || '暂无反馈')"
                       />
                     </div>
@@ -135,7 +164,7 @@
           <p>最近阅卷：{{ locator.paper.latestGrade.gradedAt }}</p>
         </section>
 
-        <section v-if="showUpload || !detail" class="upload-panel">
+        <section v-if="!detailLoading && (showUpload || !detail)" class="upload-panel">
           <div class="section-heading upload-heading">
             <div>
               <h3>{{ detail ? '重新提交答卷' : '上传答卷 AI 阅卷' }}</h3>
@@ -189,26 +218,37 @@
         </section>
       </template>
     </section>
+
+    <PaperGradeHistory
+      v-model="historyVisible"
+      :paper-id="locator?.paper.id"
+      @deleted="loadPaper"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
-  import { UploadFilled } from '@element-plus/icons-vue'
+  import { ArrowLeft, Clock, Download, RefreshRight, UploadFilled } from '@element-plus/icons-vue'
   import type { UploadFile, UploadUserFile } from 'element-plus'
   import {
-    fetchGradePaperImages,
-    fetchGradeWrongBookPaperImages,
+    fetchDeletePaper,
+    fetchGradeUnifiedPaperImages,
     fetchPaperByCode,
+    fetchPaperById,
     fetchPaperGradeDetail,
-    fetchPaperGradeImage
+    fetchPaperGradeImage,
+    fetchPaperPdf
   } from '@/api/bigo'
   import AnswerImagePreview from '@/components/business/answer-image-preview/index.vue'
+  import PaperGradeHistory from '@/components/business/paper-grade-history/index.vue'
   import PaperGradeProgress from '@/components/business/paper-grade-progress/index.vue'
   import { normalizePaperBarcodeValue } from '@/utils/bigo/paper-barcode'
   import { renderQuestionMarkdown } from '@/utils/bigo/markdown'
+  import { buildPaperDownloadFilename } from '@/utils/bigo/wrong-book'
   import '@/assets/styles/core/md.scss'
 
   const route = useRoute()
+  const router = useRouter()
   const locator = ref<Api.Bigo.PaperLocator>()
   const detail = ref<Api.Bigo.PaperGradeDetail>()
   const loading = ref(false)
@@ -219,14 +259,29 @@
   const consent = ref(false)
   const grading = ref(false)
   const gradingError = ref('')
+  const historyVisible = ref(false)
+  const downloading = ref(false)
+  const deleting = ref(false)
   const imageUrls = ref<Record<number, string>>({})
   let loadRevision = 0
   let detailRevision = 0
 
+  const paperId = computed(() => {
+    const value = Array.isArray(route.params.paperId)
+      ? route.params.paperId[0]
+      : route.params.paperId
+    const parsed = Number(value || 0)
+    return Number.isInteger(parsed) && parsed > 0 ? parsed : undefined
+  })
   const paperCode = computed(() => {
-    const value = Array.isArray(route.query.code) ? route.query.code[0] : route.query.code
+    const param = Array.isArray(route.params.paperCode)
+      ? route.params.paperCode[0]
+      : route.params.paperCode
+    const query = Array.isArray(route.query.code) ? route.query.code[0] : route.query.code
+    const value = param || query
     return normalizePaperBarcodeValue(String(value || ''))
   })
+  const paperIdentity = computed(() => `${paperId.value || ''}:${paperCode.value || ''}`)
   const sourceLabel = computed(() =>
     locator.value?.sourceType === 'wrong_book' ? '错题复习卷' : '题库试卷'
   )
@@ -300,20 +355,26 @@
     showUpload.value = false
     detailRevision++
     revokeImageUrls()
-    if (!paperCode.value) {
-      loadError.value = '二维码中的试卷编号无效，请重新扫描试卷首页。'
+    if (!paperId.value && !paperCode.value) {
+      loadError.value = '试卷编号无效，请从试卷中心重新打开，或重新扫描试卷首页。'
       return
     }
     loading.value = true
     try {
-      const located = await fetchPaperByCode(paperCode.value)
+      const located = paperId.value
+        ? await fetchPaperById(paperId.value)
+        : await fetchPaperByCode(paperCode.value!)
       if (revision !== loadRevision) return
       locator.value = located
       const gradeId = Number(located.paper.latestGrade?.gradeId || 0)
       if (gradeId > 0) {
         await loadGradeDetail(gradeId)
+        showUpload.value = route.query.upload === '1'
       } else {
         showUpload.value = true
+      }
+      if (!paperId.value) {
+        void router.replace({ name: 'UserPaperDetail', params: { paperId: located.paper.id } })
       }
     } catch (error) {
       if (revision !== loadRevision) return
@@ -369,10 +430,7 @@
     gradingError.value = ''
     grading.value = true
     try {
-      const result =
-        current.sourceType === 'wrong_book'
-          ? await fetchGradeWrongBookPaperImages(current.sourceId, current.paper.id, images)
-          : await fetchGradePaperImages(current.bankId, current.paper.id, images)
+      const result = await fetchGradeUnifiedPaperImages(current.paper.id, images)
       showUpload.value = false
       fileList.value = []
       consent.value = false
@@ -383,6 +441,7 @@
         percentage: result.percentage,
         gradedAt: result.gradedAt
       }
+      current.paper.gradeCount = Number(current.paper.gradeCount || 0) + 1
       detail.value = {
         ...result,
         paperTitle: current.paper.title,
@@ -405,7 +464,52 @@
     }
   }
 
-  watch(paperCode, loadPaper, { immediate: true })
+  function goToPaperCenter(): void {
+    void router.push({ name: 'UserPapers' })
+  }
+
+  async function downloadPaper(): Promise<void> {
+    const paper = locator.value?.paper
+    if (!paper) return
+    downloading.value = true
+    try {
+      const blob = await fetchPaperPdf(paper.id)
+      const url = URL.createObjectURL(blob)
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = buildPaperDownloadFilename(paper.title, paper.paperCode)
+      document.body.appendChild(anchor)
+      anchor.click()
+      anchor.remove()
+      URL.revokeObjectURL(url)
+    } finally {
+      downloading.value = false
+    }
+  }
+
+  async function deletePaper(): Promise<void> {
+    const paper = locator.value?.paper
+    if (!paper) return
+    try {
+      await ElMessageBox.confirm(
+        `删除试卷“${paper.title}”？阅卷记录和已上传答卷也会一并删除。`,
+        '删除试卷',
+        { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' }
+      )
+    } catch {
+      return
+    }
+    deleting.value = true
+    try {
+      await fetchDeletePaper(paper.id)
+      ElMessage.success('试卷已删除')
+      await router.replace({ name: 'UserPapers' })
+    } finally {
+      deleting.value = false
+    }
+  }
+
+  watch(paperIdentity, loadPaper, { immediate: true })
   onBeforeUnmount(() => {
     loadRevision++
     detailRevision++
@@ -440,6 +544,17 @@
     p {
       margin: 0;
       color: #64748b;
+    }
+  }
+  .heading-actions,
+  .paper-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    justify-content: flex-end;
+
+    .el-button {
+      margin-left: 0;
     }
   }
   .eyebrow {
@@ -648,6 +763,7 @@
       border-radius: 8px;
     }
     .page-heading {
+      flex-direction: column;
       align-items: flex-start;
       padding: 16px;
       h1 {
@@ -656,6 +772,11 @@
       p {
         font-size: 13px;
       }
+    }
+    .heading-actions,
+    .paper-actions {
+      width: 100%;
+      justify-content: flex-start;
     }
     .content-card {
       padding: 16px;

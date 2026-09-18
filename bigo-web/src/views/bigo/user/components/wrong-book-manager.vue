@@ -49,8 +49,9 @@
           </div>
           <div class="action-row">
             <ElButton @click="openExportDialog">导出打印试卷</ElButton>
-            <ElButton type="primary" plain @click="openPaperGrader">上传答卷 AI 阅卷</ElButton>
-            <ElButton @click="paperGradeHistoryVisible = true">阅卷记录</ElButton>
+            <ElButton type="primary" plain @click="router.push({ name: 'UserPapers' })">
+              试卷中心
+            </ElButton>
             <ElButton @click="openEditDialog(selectedBook)">设置</ElButton>
             <ElButton
               v-if="!selectedBook.isDefault"
@@ -292,19 +293,6 @@
         <ElButton type="primary" :loading="savingBook" @click="saveBook">保存</ElButton>
       </template>
     </ElDialog>
-
-    <WrongBookPaperGrader
-      v-model="paperGraderVisible"
-      :books="books"
-      :preferred-paper-id="preferredPaperId"
-      @graded="handlePaperGraded"
-    />
-    <PaperGradeHistory
-      v-model="paperGradeHistoryVisible"
-      source-type="wrong_book"
-      :source-id="selectedBookId"
-      @deleted="loadBooks"
-    />
   </section>
 </template>
 
@@ -326,8 +314,6 @@
   import { renderQuestionMarkdown } from '@/utils/bigo/markdown'
   import { buildPaperDownloadFilename, normalizeWrongBookItem } from '@/utils/bigo/wrong-book'
   import WrongBookAiRecorder from './wrong-book-ai-recorder.vue'
-  import WrongBookPaperGrader from './wrong-book-paper-grader.vue'
-  import PaperGradeHistory from '@/components/business/paper-grade-history/index.vue'
   import '@/assets/styles/core/md.scss'
 
   const router = useRouter()
@@ -341,8 +327,6 @@
   const aiRecorderVisible = ref(false)
   const moveDialogVisible = ref(false)
   const exportDialogVisible = ref(false)
-  const paperGraderVisible = ref(false)
-  const paperGradeHistoryVisible = ref(false)
   const dialogVisible = ref(false)
   const savingBook = ref(false)
   const testingEmail = ref(false)
@@ -350,7 +334,6 @@
   const exporting = ref(false)
   const exportDueOnly = ref(false)
   const exportIncludeAnswers = ref(false)
-  const preferredPaperId = ref<number>()
   const itemToMove = ref<Api.Bigo.WrongBookItem>()
   const moveTargetBookId = ref<number>()
   const editingBook = ref<Api.Bigo.WrongBook>()
@@ -434,9 +417,6 @@
   function openExportDialog(): void {
     exportDueOnly.value = reviewScope.value === 'today' && Boolean(selectedBook.value?.dueCount)
     exportDialogVisible.value = true
-  }
-  function openPaperGrader(): void {
-    paperGraderVisible.value = true
   }
   function openEditDialog(book: Api.Bigo.WrongBook): void {
     editingBook.value = book
@@ -547,9 +527,8 @@
       anchor.remove()
       URL.revokeObjectURL(objectURL)
       exportDialogVisible.value = false
-      preferredPaperId.value = result.paperId || undefined
       ElMessage.success(
-        `已导出 ${result.questionCount} 道错题，试卷编号 ${result.paperCode || '已生成'}；打印作答后点击“上传答卷 AI 阅卷”`
+        `已导出 ${result.questionCount} 道错题，试卷编号 ${result.paperCode || '已生成'}；打印作答后可到“试卷中心”提交阅卷`
       )
     } catch (error) {
       ElMessage.error(error instanceof Error ? error.message : '导出错题本失败')
@@ -604,11 +583,7 @@
     await loadBooks()
     if (selectedBookId.value === bookId) await loadItems()
   }
-  async function handlePaperGraded(): Promise<void> {
-    await Promise.all([loadItems(), loadBooks()])
-  }
   watch([selectedBookId, includeMastered, reviewScope], () => void loadItems())
-  watch(selectedBookId, () => (preferredPaperId.value = undefined))
   onMounted(() => void loadBooks())
 </script>
 

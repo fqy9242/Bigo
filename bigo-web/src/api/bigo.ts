@@ -380,6 +380,72 @@ export function fetchPaperByCode(paperCode: string) {
   })
 }
 
+export function fetchPapers(params: {
+  keyword?: string
+  sourceType?: 'all' | 'bank' | 'wrong_book'
+  status?: 'all' | 'pending' | 'graded'
+  page?: number
+  pageSize?: number
+}) {
+  return request.get<Api.Bigo.PaperExamPage>({
+    url: '/papers',
+    params
+  })
+}
+
+export function fetchPaperById(paperId: number) {
+  return request.get<Api.Bigo.PaperLocator>({
+    url: `/papers/${paperId}`,
+    showErrorMessage: false
+  })
+}
+
+export function fetchGradeUnifiedPaperImages(paperId: number, images: File[]) {
+  const formData = new FormData()
+  images.forEach((image) => {
+    formData.append('answerImages', image)
+  })
+  formData.append('confirmExternalAI', 'true')
+
+  return request.post<Api.Bigo.PaperGradeResult>({
+    url: `/papers/${paperId}/grade`,
+    data: formData,
+    timeout: 600000,
+    headers: {
+      'Content-Type': 'multipart/form-data'
+    }
+  })
+}
+
+export function fetchDeletePaper(paperId: number) {
+  return request.del<boolean>({
+    url: `/papers/${paperId}`
+  })
+}
+
+export async function fetchPaperPdf(paperId: number): Promise<Blob> {
+  const userStore = useUserStore()
+  const accessToken = userStore.accessToken
+  const normalizedToken = accessToken?.startsWith('Bearer ')
+    ? accessToken
+    : accessToken
+      ? `Bearer ${accessToken}`
+      : ''
+  const response = await fetch(`${import.meta.env.VITE_API_URL}/papers/${paperId}/pdf`, {
+    headers: {
+      ...(normalizedToken ? { Authorization: normalizedToken } : {}),
+      ...(userStore.info?.userId ? { 'X-USER-ID': String(userStore.info.userId) } : {})
+    }
+  })
+  const contentType = response.headers.get('content-type') || ''
+  if (contentType.includes('application/json')) {
+    const result = await response.json()
+    throw new Error(result?.message || '下载试卷失败')
+  }
+  if (!response.ok) throw new Error('下载试卷失败')
+  return response.blob()
+}
+
 export function fetchGradePaperImages(bankId: number, paperId: number, images: File[]) {
   const formData = new FormData()
   images.forEach((image) => {

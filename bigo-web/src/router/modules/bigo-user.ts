@@ -74,6 +74,43 @@ export const bigoUserRoutes: AppRouteRecord[] = [
     }
   },
   {
+    path: '/user-papers',
+    name: 'UserPapers',
+    component: '/bigo/user/papers',
+    meta: {
+      title: '试卷中心',
+      icon: 'ri:file-paper-2-line',
+      keepAlive: true,
+      roles: ['R_USER', 'R_ADMIN', 'R_SUPER']
+    }
+  },
+  {
+    path: '/user-papers/:paperId(\\d+)',
+    name: 'UserPaperDetail',
+    component: '/bigo/user/paper-scan',
+    meta: {
+      title: '试卷详情',
+      icon: 'ri:file-paper-2-line',
+      isHide: true,
+      isHideTab: true,
+      activePath: '/user-papers',
+      roles: ['R_USER', 'R_ADMIN', 'R_SUPER']
+    }
+  },
+  {
+    path: '/user-papers/code/:paperCode',
+    name: 'UserPaperCode',
+    component: '/bigo/user/paper-scan',
+    meta: {
+      title: '试卷详情',
+      icon: 'ri:file-paper-2-line',
+      isHide: true,
+      isHideTab: true,
+      activePath: '/user-papers',
+      roles: ['R_USER', 'R_ADMIN', 'R_SUPER']
+    }
+  },
+  {
     path: '/user-drive',
     name: 'UserDrive',
     component: '/bigo/user/drive',
@@ -102,10 +139,11 @@ export const bigoUserRoutes: AppRouteRecord[] = [
     name: 'PaperScan',
     component: '/bigo/user/paper-scan',
     meta: {
-      title: '试卷阅卷与查分',
+      title: '试卷详情',
       icon: 'ri:qr-scan-2-line',
       isHide: true,
       isHideTab: true,
+      activePath: '/user-papers',
       roles: ['R_USER', 'R_ADMIN', 'R_SUPER']
     }
   },

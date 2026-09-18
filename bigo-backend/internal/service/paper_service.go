@@ -267,6 +267,7 @@ func buildPaperExamVOs(userID int64, papers []model.PaperExam) ([]dto.PaperExamV
 		paperIDs = append(paperIDs, paper.ID)
 	}
 	latestGrades := make(map[int64]model.PaperGrade, len(paperIDs))
+	gradeCounts := make(map[int64]int, len(paperIDs))
 	if len(paperIDs) > 0 {
 		var grades []model.PaperGrade
 		if err := repository.DB.
@@ -276,6 +277,7 @@ func buildPaperExamVOs(userID int64, papers []model.PaperExam) ([]dto.PaperExamV
 			return nil, err
 		}
 		for _, grade := range grades {
+			gradeCounts[grade.PaperID]++
 			if _, ok := latestGrades[grade.PaperID]; !ok {
 				latestGrades[grade.PaperID] = grade
 			}
@@ -289,10 +291,14 @@ func buildPaperExamVOs(userID int64, papers []model.PaperExam) ([]dto.PaperExamV
 		item := dto.PaperExamVO{
 			ID:                  paper.ID,
 			PaperCode:           paper.PaperCode,
+			BankID:              paper.BankID,
+			SourceType:          paper.SourceType,
+			SourceID:            paper.SourceID,
 			Title:               paper.Title,
 			QuestionCount:       len(questionIDs),
 			TotalScore:          roundPaperScore(paper.TotalScore),
 			HasConfiguredScores: paper.HasConfiguredScores,
+			GradeCount:          gradeCounts[paper.ID],
 			CreatedAt:           paper.CreatedAt.Format("2006-01-02 15:04:05"),
 		}
 		if grade, ok := latestGrades[paper.ID]; ok {

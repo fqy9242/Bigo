@@ -1,13 +1,17 @@
 const directPaperScanPath = '/paper/scan'
+const directPaperDetailPattern = /^\/papers\/(BG[0-9A-F]{16})\/?$/i
 
 export function resolveDirectPaperScanHash(
   pathname: string,
   search: string,
   hash: string
 ): string | undefined {
-  if (pathname !== directPaperScanPath || hash.startsWith('#/paper/scan')) {
-    return undefined
+  if (hash) return undefined
+  const detailMatch = pathname.match(directPaperDetailPattern)
+  if (detailMatch) {
+    return `/#/user-papers/code/${detailMatch[1].toUpperCase()}`
   }
+  if (pathname !== directPaperScanPath) return undefined
   return `/#/paper/scan${search || ''}`
 }
 

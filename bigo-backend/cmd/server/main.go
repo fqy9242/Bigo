@@ -82,6 +82,9 @@ func main() {
 			bankHandler := handler.NewBankHandler()
 			bankHandler.RegisterRoutes(protectedV1)
 
+			paperManagementHandler := handler.NewPaperManagementHandler()
+			paperManagementHandler.RegisterRoutes(protectedV1)
+
 			paperGradeHandler := handler.NewPaperGradeHandler()
 			paperGradeHandler.RegisterRoutes(protectedV1)
 

@@ -8,7 +8,6 @@ import (
 	"image/color"
 	"image/draw"
 	"image/png"
-	"net/url"
 	"os"
 	"strings"
 
@@ -62,7 +61,7 @@ func buildPaperReviewURL(paperCode string) string {
 	if baseURL == "" {
 		baseURL = defaultBigoWebPublicURL
 	}
-	return baseURL + "/paper/scan?code=" + url.QueryEscape(code)
+	return baseURL + "/papers/" + code
 }
 
 func buildPaperReviewQRPNG(paperCode string) ([]byte, error) {

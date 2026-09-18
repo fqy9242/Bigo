@@ -17,11 +17,8 @@
             </template>
           </ElPopconfirm>
           <ElButton :disabled="!currentBankId" @click="openExportDialog">导出题目/试卷</ElButton>
-          <ElButton type="primary" plain :disabled="!currentBankId" @click="openPaperGradeDialog">
-            AI 图片阅卷
-          </ElButton>
-          <ElButton :disabled="!currentBankId" @click="paperGradeHistoryVisible = true">
-            阅卷记录
+          <ElButton type="primary" plain @click="router.push({ name: 'UserPapers' })">
+            试卷中心
           </ElButton>
           <ElButton @click="router.push({ name: 'AdminGradingRules' })">阅卷规则</ElButton>
           <ElButton
