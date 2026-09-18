@@ -138,7 +138,7 @@ func (s *ReminderService) SendDueReminders() error {
 
 	groups := make(map[int64]*dueReminderGroup)
 	for _, item := range items {
-		if reminderWasSentForDueDate(item) {
+		if reminderWasSentToday(item, now) {
 			continue
 		}
 		group := groups[item.WrongBookID]
@@ -212,19 +212,17 @@ func reminderDueDayEnd(now time.Time) time.Time {
 	return time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 0, 0, now.Location())
 }
 
-func reminderWasSentForDueDate(item model.WrongBookItem) bool {
-	if item.NextReviewAt == nil || item.ReminderSentAt == nil {
+func reminderWasSentToday(item model.WrongBookItem, now time.Time) bool {
+	if item.ReminderSentAt == nil {
 		return false
 	}
-	dueDate := time.Date(
-		item.NextReviewAt.Year(), item.NextReviewAt.Month(), item.NextReviewAt.Day(),
-		0, 0, 0, 0, item.NextReviewAt.Location(),
-	)
+	sentAt := item.ReminderSentAt.In(now.Location())
 	sentDate := time.Date(
-		item.ReminderSentAt.Year(), item.ReminderSentAt.Month(), item.ReminderSentAt.Day(),
-		0, 0, 0, 0, item.ReminderSentAt.Location(),
+		sentAt.Year(), sentAt.Month(), sentAt.Day(),
+		0, 0, 0, 0, now.Location(),
 	)
-	return !sentDate.Before(dueDate)
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	return sentDate.Equal(today)
 }
 
 func (s *ReminderService) SendTest(userID, bookID int64) error {

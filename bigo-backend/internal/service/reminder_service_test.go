@@ -48,17 +48,29 @@ func TestNextDailyReminderRunUsesSixThirty(t *testing.T) {
 	}
 }
 
-func TestReminderWasSentForDueDateIgnoresTimeOfDay(t *testing.T) {
+func TestReminderWasSentTodayIgnoresTimeOfDay(t *testing.T) {
 	location := time.FixedZone("CST", 8*60*60)
-	due := time.Date(2026, time.September, 14, 18, 20, 0, 0, location)
+	now := time.Date(2026, time.September, 14, 18, 20, 0, 0, location)
 	sentSameDay := time.Date(2026, time.September, 14, 6, 30, 0, 0, location)
 	sentPreviousDay := time.Date(2026, time.September, 13, 6, 30, 0, 0, location)
 
-	if !reminderWasSentForDueDate(model.WrongBookItem{NextReviewAt: &due, ReminderSentAt: &sentSameDay}) {
+	if !reminderWasSentToday(model.WrongBookItem{ReminderSentAt: &sentSameDay}, now) {
 		t.Fatal("expected a same-day reminder to count as sent")
 	}
-	if reminderWasSentForDueDate(model.WrongBookItem{NextReviewAt: &due, ReminderSentAt: &sentPreviousDay}) {
-		t.Fatal("expected a previous-day reminder not to cover a later due date")
+	if reminderWasSentToday(model.WrongBookItem{ReminderSentAt: &sentPreviousDay}, now) {
+		t.Fatal("expected a previous-day reminder not to cover today's reminder")
+	}
+}
+
+func TestReminderWasSentTodayDoesNotSuppressOverdueItemOnLaterDay(t *testing.T) {
+	location := time.FixedZone("CST", 8*60*60)
+	due := time.Date(2026, time.September, 14, 0, 0, 0, 0, location)
+	sentOnDueDate := time.Date(2026, time.September, 14, 6, 30, 0, 0, location)
+	now := time.Date(2026, time.September, 15, 6, 30, 0, 0, location)
+
+	item := model.WrongBookItem{NextReviewAt: &due, ReminderSentAt: &sentOnDueDate}
+	if reminderWasSentToday(item, now) {
+		t.Fatal("an overdue item reminded on an earlier day must be eligible for today's review paper")
 	}
 }
 
