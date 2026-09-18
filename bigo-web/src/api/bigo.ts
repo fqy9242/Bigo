@@ -667,15 +667,28 @@ export async function fetchExportCustomWrongBookPdf(
     : accessToken
       ? `Bearer ${accessToken}`
       : ''
-  const response = await fetch(`${import.meta.env.VITE_API_URL}/wrong-books/${bookId}/export`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(normalizedToken ? { Authorization: normalizedToken } : {}),
-      ...(userStore.info?.userId ? { 'X-USER-ID': String(userStore.info.userId) } : {})
-    },
-    body: JSON.stringify(payload)
-  })
+  const controller = new AbortController()
+  const timeoutId = window.setTimeout(() => controller.abort(), 120_000)
+  let response: Response
+  try {
+    response = await fetch(`${import.meta.env.VITE_API_URL}/wrong-books/${bookId}/export`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(normalizedToken ? { Authorization: normalizedToken } : {}),
+        ...(userStore.info?.userId ? { 'X-USER-ID': String(userStore.info.userId) } : {})
+      },
+      body: JSON.stringify(payload),
+      signal: controller.signal
+    })
+  } catch (error) {
+    if (controller.signal.aborted) {
+      throw new Error('PDF 生成超时，请稍后重试或减少导出题目数量')
+    }
+    throw error
+  } finally {
+    window.clearTimeout(timeoutId)
+  }
   const contentType = response.headers.get('content-type') || ''
   if (contentType.includes('application/json')) {
     const result = await response.json()

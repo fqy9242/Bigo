@@ -50,13 +50,6 @@ func buildPaperPDFWithHTMLRenderer(
 	if htmlErr == nil {
 		return data, nil
 	}
-	if paperHTMLRenderShouldRetry(htmlErr) {
-		if retryData, retryErr := renderHTML(bankName, chapterName, questions, options); retryErr == nil {
-			return retryData, nil
-		} else {
-			htmlErr = fmt.Errorf("%v；重试失败: %w", htmlErr, retryErr)
-		}
-	}
 	if paperQuestionsRequireHTMLRenderer(questions) {
 		return nil, fmt.Errorf("HTML 试卷渲染失败，含 Markdown/LaTeX 的试卷不能降级输出: %w", htmlErr)
 	}
@@ -66,20 +59,6 @@ func buildPaperPDFWithHTMLRenderer(
 	}
 	return data, nil
 }
-
-func paperHTMLRenderShouldRetry(err error) bool {
-	if err == nil {
-		return false
-	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return true
-	}
-	message := strings.ToLower(err.Error())
-	return strings.Contains(message, "渲染超时") ||
-		strings.Contains(message, "timeout") ||
-		strings.Contains(message, "deadline exceeded")
-}
-
 func paperQuestionsRequireHTMLRenderer(questions []dto.BankQuestionVO) bool {
 	for _, question := range questions {
 		values := []string{question.Title, question.Answer, question.Analysis}
@@ -164,14 +143,24 @@ func buildPaperHTMLPDF(bankName string, chapterName string, questions []dto.Bank
 		"--no-sandbox",
 		"--disable-gpu",
 		"--disable-dev-shm-usage",
+		"--disable-background-networking",
+		"--disable-breakpad",
+		"--disable-component-update",
+		"--disable-default-apps",
+		"--disable-extensions",
+		"--disable-sync",
+		"--metrics-recording-only",
+		"--no-first-run",
+		"--renderer-process-limit=1",
 		"--allow-file-access-from-files",
 		"--run-all-compositor-stages-before-draw",
-		"--virtual-time-budget=8000",
+		"--virtual-time-budget=2500",
 		"--no-pdf-header-footer",
 		"--user-data-dir="+profileDir,
 		"--print-to-pdf="+pdfPath,
 		paperFileURL(htmlPath),
 	)
+	configurePaperChromeProcess(command)
 	if output, runErr := command.CombinedOutput(); runErr != nil {
 		if ctx.Err() != nil {
 			return nil, errors.New("HTML 试卷渲染超时")

@@ -19,7 +19,7 @@ import (
 	"github.com/jung-kurt/gofpdf"
 )
 
-func TestBuildPaperPDFRetriesTransientHTMLTimeout(t *testing.T) {
+func TestBuildPaperPDFDoesNotRetryHTMLTimeout(t *testing.T) {
 	calls := 0
 	renderer := func(
 		bankName string,
@@ -28,24 +28,21 @@ func TestBuildPaperPDFRetriesTransientHTMLTimeout(t *testing.T) {
 		options paperBuildOptions,
 	) ([]byte, error) {
 		calls++
-		if calls == 1 {
-			return nil, errors.New("HTML 试卷渲染超时")
-		}
-		return []byte("%PDF-retried"), nil
+		return nil, errors.New("HTML 试卷渲染超时")
 	}
 
-	data, err := buildPaperPDFWithHTMLRenderer(
+	_, err := buildPaperPDFWithHTMLRenderer(
 		"定期复盘错题复习卷",
 		"",
 		[]dto.BankQuestionVO{{ID: 1, Type: "open", Title: "求 $x+y$"}},
 		paperBuildOptions{},
 		renderer,
 	)
-	if err != nil {
-		t.Fatal(err)
+	if err == nil {
+		t.Fatal("expected HTML render timeout")
 	}
-	if calls != 2 || string(data) != "%PDF-retried" {
-		t.Fatalf("expected one transient retry, calls=%d data=%q", calls, data)
+	if calls != 1 {
+		t.Fatalf("expected timeout not to be retried, calls=%d", calls)
 	}
 }
 
