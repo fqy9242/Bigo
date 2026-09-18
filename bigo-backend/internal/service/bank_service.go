@@ -2907,6 +2907,19 @@ func writePaperCover(
 ) {
 	paperCode := strings.TrimSpace(options.PaperCode)
 	if paperCode != "" {
+		if qrData, qrErr := buildPaperReviewQRPNG(paperCode); qrErr == nil && len(qrData) > 0 {
+			const qrSize = 16.0
+			qrName := "paper-review-qr-" + paperCode
+			imageOptions := gofpdf.ImageOptions{ImageType: "PNG", ReadDpi: false}
+			if pdf.RegisterImageOptionsReader(qrName, imageOptions, bytes.NewReader(qrData)) != nil {
+				reviewURL := buildPaperReviewURL(paperCode)
+				pdf.ImageOptions(qrName, 18, 5, qrSize, qrSize, false, imageOptions, 0, reviewURL)
+				pdf.SetXY(18, 21.2)
+				pdf.SetTextColor(0, 0, 0)
+				pdf.SetFont("cn", "", 6)
+				pdf.CellFormat(qrSize, 3, "扫码阅卷 / 查分", "", 0, "C", false, 0, reviewURL)
+			}
+		}
 		if barcodeData, barcodeErr := buildPaperBarcodePNG(paperCode); barcodeErr == nil && len(barcodeData) > 0 {
 			const barcodeWidth = 50.0
 			const barcodeHeight = 9.0
@@ -2922,7 +2935,7 @@ func writePaperCover(
 			}
 		}
 	}
-	pdf.SetY(21)
+	pdf.SetY(27)
 	pdf.SetTextColor(0, 0, 0)
 	pdf.SetFont("cn", "B", 18)
 	pdf.MultiCell(0, 10, title, "", "C", false)

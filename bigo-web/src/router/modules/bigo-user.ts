@@ -98,6 +98,18 @@ export const bigoUserRoutes: AppRouteRecord[] = [
     }
   },
   {
+    path: '/paper/scan',
+    name: 'PaperScan',
+    component: '/bigo/user/paper-scan',
+    meta: {
+      title: '试卷阅卷与查分',
+      icon: 'ri:qr-scan-2-line',
+      isHide: true,
+      isHideTab: true,
+      roles: ['R_USER', 'R_ADMIN', 'R_SUPER']
+    }
+  },
+  {
     path: '/user-practice/:bankId',
     name: 'UserPractice',
     component: '/bigo/user/practice',

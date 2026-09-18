@@ -235,6 +235,7 @@ type PaperQuestionScoreRequest struct {
 }
 
 type PaperGradeSummaryVO struct {
+	GradeID     int64   `json:"gradeId"`
 	EarnedScore float64 `json:"earnedScore"`
 	TotalScore  float64 `json:"totalScore"`
 	Percentage  float64 `json:"percentage"`

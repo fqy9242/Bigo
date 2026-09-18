@@ -297,6 +297,7 @@ func buildPaperExamVOs(userID int64, papers []model.PaperExam) ([]dto.PaperExamV
 		}
 		if grade, ok := latestGrades[paper.ID]; ok {
 			item.LatestGrade = &dto.PaperGradeSummaryVO{
+				GradeID:     grade.ID,
 				EarnedScore: roundPaperScore(grade.EarnedScore),
 				TotalScore:  roundPaperScore(grade.TotalScore),
 				Percentage:  roundPaperScore(grade.Percentage),

@@ -381,6 +381,7 @@ declare namespace Api {
     }
 
     interface PaperGradeSummary {
+      gradeId: number
       earnedScore: number
       totalScore: number
       percentage: number

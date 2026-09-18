@@ -50,6 +50,7 @@ func TestBuildPaperPDFRetriesTransientHTMLTimeout(t *testing.T) {
 }
 
 func TestBuildPaperHTMLDocumentHydratesMarkdownLatexAndKeepsBlankAnswerSpace(t *testing.T) {
+	t.Setenv("BIGO_WEB_PUBLIC_URL", "")
 	document, err := buildPaperHTMLDocument(
 		"数据结构复习卷",
 		"树与图",
@@ -80,9 +81,14 @@ func TestBuildPaperHTMLDocumentHydratesMarkdownLatexAndKeepsBlankAnswerSpace(t *
 		`参考答案与解析`,
 		`file:///katex.min.js`,
 		`class="paper-barcode"`,
+		`class="paper-review-qr"`,
+		`扫码阅卷 / 查分`,
+		`https://bigo.codeflux.top/#/paper/scan?code=BG0123456789ABCDEF`,
 		`data:image/png;base64,`,
 		`试卷编号：BG0123456789ABCDEF`,
-		`.paper-header{position:relative;padding-top:12mm`,
+		`.paper-header{position:relative;padding-top:19mm`,
+		`.paper-review-entry{position:absolute;top:0;left:0`,
+		`.paper-review-qr{display:block;width:16mm;height:16mm`,
 		`.paper-identity{position:absolute;top:0;right:0;width:50mm`,
 		`.paper-barcode{display:block;width:50mm;height:9mm`,
 	} {
@@ -92,6 +98,40 @@ func TestBuildPaperHTMLDocumentHydratesMarkdownLatexAndKeepsBlankAnswerSpace(t *
 	}
 	if strings.Contains(document, "答题留白</div>") {
 		t.Fatal("answer area should be visually blank")
+	}
+}
+
+func TestBuildPaperReviewQRUsesConfigurableScanURL(t *testing.T) {
+	t.Setenv("BIGO_WEB_PUBLIC_URL", "https://study.example.com/")
+	const paperCode = "bg0123456789abcdef"
+	if got, want := buildPaperReviewURL(paperCode), "https://study.example.com/#/paper/scan?code=BG0123456789ABCDEF"; got != want {
+		t.Fatalf("unexpected review URL: got %q want %q", got, want)
+	}
+	data, err := buildPaperReviewQRPNG(paperCode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decoded.Bounds().Dx() != paperQRPixelSize || decoded.Bounds().Dy() != paperQRPixelSize {
+		t.Fatalf("unexpected QR dimensions: %v", decoded.Bounds())
+	}
+	if color.GrayModel.Convert(decoded.At(0, 0)).(color.Gray).Y != 255 {
+		t.Fatal("expected a white QR quiet zone")
+	}
+	darkPixelFound := false
+	for y := paperQRQuietZone; y < paperQRPixelSize-paperQRQuietZone && !darkPixelFound; y++ {
+		for x := paperQRQuietZone; x < paperQRPixelSize-paperQRQuietZone; x++ {
+			if color.GrayModel.Convert(decoded.At(x, y)).(color.Gray).Y < 128 {
+				darkPixelFound = true
+				break
+			}
+		}
+	}
+	if !darkPixelFound {
+		t.Fatal("expected dark QR modules")
 	}
 }
 
@@ -142,6 +182,14 @@ func TestBuildPaperHTMLPDFRendersNestedDelimitedCases(t *testing.T) {
 	)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if outputPath := strings.TrimSpace(os.Getenv("BIGO_PDF_QA_OUTPUT")); outputPath != "" {
+		if err := os.MkdirAll(filepath.Dir(outputPath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(outputPath, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	text, err := extractPDFText(data)
 	if err != nil {
