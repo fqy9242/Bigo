@@ -3,7 +3,7 @@
     <section class="page-heading">
       <div>
         <span class="eyebrow">PAPERS</span>
-        <h1>试卷中心</h1>
+        <h1>考试中心</h1>
         <p>统一管理题库试卷和错题复习卷，提交答卷并查看阅卷结果。</p>
       </div>
       <div class="heading-actions">

@@ -50,7 +50,7 @@
           <div class="action-row">
             <ElButton @click="openExportDialog">导出打印试卷</ElButton>
             <ElButton type="primary" plain @click="router.push({ name: 'UserPapers' })">
-              试卷中心
+              考试中心
             </ElButton>
             <ElButton @click="openEditDialog(selectedBook)">设置</ElButton>
             <ElButton
@@ -528,7 +528,7 @@
       URL.revokeObjectURL(objectURL)
       exportDialogVisible.value = false
       ElMessage.success(
-        `已导出 ${result.questionCount} 道错题，试卷编号 ${result.paperCode || '已生成'}；打印作答后可到“试卷中心”提交阅卷`
+        `已导出 ${result.questionCount} 道错题，试卷编号 ${result.paperCode || '已生成'}；打印作答后可到“考试中心”提交阅卷`
       )
     } catch (error) {
       ElMessage.error(error instanceof Error ? error.message : '导出错题本失败')

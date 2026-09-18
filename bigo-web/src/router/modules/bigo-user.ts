@@ -78,7 +78,7 @@ export const bigoUserRoutes: AppRouteRecord[] = [
     name: 'UserPapers',
     component: '/bigo/user/papers',
     meta: {
-      title: '试卷中心',
+      title: '考试中心',
       icon: 'ri:file-paper-2-line',
       keepAlive: true,
       roles: ['R_USER', 'R_ADMIN', 'R_SUPER']

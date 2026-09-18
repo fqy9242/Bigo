@@ -9,7 +9,7 @@
       <div class="heading-actions">
         <ElButton @click="goToPaperCenter">
           <ElIcon><ArrowLeft /></ElIcon>
-          试卷中心
+          考试中心
         </ElButton>
         <ElButton v-if="locator" :loading="downloading" @click="downloadPaper">
           <ElIcon><Download /></ElIcon>
@@ -356,7 +356,7 @@
     detailRevision++
     revokeImageUrls()
     if (!paperId.value && !paperCode.value) {
-      loadError.value = '试卷编号无效，请从试卷中心重新打开，或重新扫描试卷首页。'
+      loadError.value = '试卷编号无效，请从考试中心重新打开，或重新扫描试卷首页。'
       return
     }
     loading.value = true

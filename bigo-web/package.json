@@ -12,6 +12,7 @@
     "test:bigo": "tsx scripts/bigo-open-answer.test.ts",
     "test:bigo:markdown-style": "tsx scripts/bigo-markdown-code-style.test.ts",
     "test:bigo:login": "tsx scripts/bigo-login-target.test.ts",
+    "test:bigo:paper-center": "tsx scripts/bigo-paper-center.test.ts",
     "serve": "vite preview",
     "lint": "eslint",
     "fix": "eslint --fix",
