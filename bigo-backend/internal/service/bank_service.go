@@ -2960,32 +2960,8 @@ func writePaperCover(
 	pdf.SetDrawColor(0, 0, 0)
 	pdf.SetLineWidth(0.25)
 	pdf.Line(18, ruleY, 192, ruleY)
-	fieldsY := ruleY + 5
-	fields := paperCandidateFields()
-	gap := 12.0
-	fieldWidth := (174 - gap) / float64(len(fields))
-	for index, field := range fields {
-		x := 18 + float64(index)*(fieldWidth+gap)
-		writePaperCandidateField(pdf, x, fieldsY, fieldWidth, field)
-	}
-	pdf.SetY(fieldsY + 14)
+	pdf.SetY(ruleY + 7)
 	resetPaperPDFColors(pdf)
-}
-
-func paperCandidateFields() []string {
-	return []string{"姓名", "得分"}
-}
-
-func writePaperCandidateField(pdf *gofpdf.Fpdf, x float64, y float64, width float64, label string) {
-	pdf.SetXY(x, y)
-	pdf.SetTextColor(0, 0, 0)
-	pdf.SetFont("cn", "B", 10.5)
-	labelText := label + "："
-	labelWidth := pdf.GetStringWidth(labelText) + 1.5
-	pdf.CellFormat(labelWidth, 8, labelText, "", 0, "L", false, 0, "")
-	pdf.SetDrawColor(0, 0, 0)
-	pdf.SetLineWidth(0.25)
-	pdf.Line(x+labelWidth, y+7, x+width, y+7)
 }
 
 func writePaperAnswerTitle(pdf *gofpdf.Fpdf, title string, paperCode string) {

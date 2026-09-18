@@ -86,7 +86,7 @@ func TestBuildPaperHTMLDocumentHydratesMarkdownLatexAndKeepsBlankAnswerSpace(t *
 		`https://bigo.codeflux.top/#/paper/scan?code=BG0123456789ABCDEF`,
 		`data:image/png;base64,`,
 		`试卷编号：BG0123456789ABCDEF`,
-		`.paper-header{position:relative;padding-top:19mm`,
+		`.paper-header{position:relative;padding:19mm 0 5mm`,
 		`.paper-review-entry{position:absolute;top:0;left:0`,
 		`.paper-review-qr{display:block;width:16mm;height:16mm`,
 		`.paper-identity{position:absolute;top:0;right:0;width:50mm`,
@@ -98,6 +98,9 @@ func TestBuildPaperHTMLDocumentHydratesMarkdownLatexAndKeepsBlankAnswerSpace(t *
 	}
 	if strings.Contains(document, "答题留白</div>") {
 		t.Fatal("answer area should be visually blank")
+	}
+	if strings.Contains(document, "candidate-fields") || strings.Contains(document, "姓名：") || strings.Contains(document, "得分：") {
+		t.Fatal("paper cover should not contain offline candidate fields")
 	}
 }
 
@@ -318,19 +321,6 @@ func TestBuildPaperPDFEmbedsMarkdownImages(t *testing.T) {
 	}
 	if !bytes.Contains(data, []byte("/Subtype /Image")) {
 		t.Fatal("expected Markdown image to be embedded in exported PDF")
-	}
-}
-
-func TestPaperCandidateFieldsOmitClass(t *testing.T) {
-	fields := paperCandidateFields()
-	expected := []string{"姓名", "得分"}
-	if len(fields) != len(expected) {
-		t.Fatalf("expected %d candidate fields, got %d: %#v", len(expected), len(fields), fields)
-	}
-	for index, field := range expected {
-		if fields[index] != field {
-			t.Fatalf("candidate field %d expected %q, got %q", index, field, fields[index])
-		}
 	}
 }
 
