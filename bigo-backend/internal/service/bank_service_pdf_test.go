@@ -83,7 +83,7 @@ func TestBuildPaperHTMLDocumentHydratesMarkdownLatexAndKeepsBlankAnswerSpace(t *
 		`class="paper-barcode"`,
 		`class="paper-review-qr"`,
 		`扫码阅卷 / 查分`,
-		`https://bigo.codeflux.top/#/paper/scan?code=BG0123456789ABCDEF`,
+		`https://bigo.codeflux.top/paper/scan?code=BG0123456789ABCDEF`,
 		`data:image/png;base64,`,
 		`试卷编号：BG0123456789ABCDEF`,
 		`.paper-header{position:relative;padding:19mm 0 5mm`,
@@ -107,7 +107,7 @@ func TestBuildPaperHTMLDocumentHydratesMarkdownLatexAndKeepsBlankAnswerSpace(t *
 func TestBuildPaperReviewQRUsesConfigurableScanURL(t *testing.T) {
 	t.Setenv("BIGO_WEB_PUBLIC_URL", "https://study.example.com/")
 	const paperCode = "bg0123456789abcdef"
-	if got, want := buildPaperReviewURL(paperCode), "https://study.example.com/#/paper/scan?code=BG0123456789ABCDEF"; got != want {
+	if got, want := buildPaperReviewURL(paperCode), "https://study.example.com/paper/scan?code=BG0123456789ABCDEF"; got != want {
 		t.Fatalf("unexpected review URL: got %q want %q", got, want)
 	}
 	data, err := buildPaperReviewQRPNG(paperCode)

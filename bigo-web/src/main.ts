@@ -9,6 +9,9 @@ import 'katex/dist/katex.min.css'
 import '@utils/sys/console.ts'                      // 控制台输出内容
 import { setupGlobDirectives } from './directives'
 import { setupErrorHandle } from './utils/sys/error-handle'
+import { normalizeDirectPaperScanEntry } from './utils/bigo/paper-scan-entry'
+
+normalizeDirectPaperScanEntry()
 
 document.addEventListener(
   'touchstart',
