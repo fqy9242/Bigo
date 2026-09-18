@@ -28,10 +28,34 @@ const (
 	paperChromeVersionTimeout = 3 * time.Second
 )
 
+type paperHTMLPDFRenderer func(
+	bankName string,
+	chapterName string,
+	questions []dto.BankQuestionVO,
+	options paperBuildOptions,
+) ([]byte, error)
+
 func buildPaperPDF(bankName string, chapterName string, questions []dto.BankQuestionVO, options paperBuildOptions) ([]byte, error) {
-	data, htmlErr := buildPaperHTMLPDF(bankName, chapterName, questions, options)
+	return buildPaperPDFWithHTMLRenderer(bankName, chapterName, questions, options, buildPaperHTMLPDF)
+}
+
+func buildPaperPDFWithHTMLRenderer(
+	bankName string,
+	chapterName string,
+	questions []dto.BankQuestionVO,
+	options paperBuildOptions,
+	renderHTML paperHTMLPDFRenderer,
+) ([]byte, error) {
+	data, htmlErr := renderHTML(bankName, chapterName, questions, options)
 	if htmlErr == nil {
 		return data, nil
+	}
+	if paperHTMLRenderShouldRetry(htmlErr) {
+		if retryData, retryErr := renderHTML(bankName, chapterName, questions, options); retryErr == nil {
+			return retryData, nil
+		} else {
+			htmlErr = fmt.Errorf("%v；重试失败: %w", htmlErr, retryErr)
+		}
 	}
 	if paperQuestionsRequireHTMLRenderer(questions) {
 		return nil, fmt.Errorf("HTML 试卷渲染失败，含 Markdown/LaTeX 的试卷不能降级输出: %w", htmlErr)
@@ -41,6 +65,19 @@ func buildPaperPDF(bankName string, chapterName string, questions []dto.BankQues
 		return nil, fmt.Errorf("HTML 试卷渲染失败: %v；备用渲染失败: %w", htmlErr, fallbackErr)
 	}
 	return data, nil
+}
+
+func paperHTMLRenderShouldRetry(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	message := strings.ToLower(err.Error())
+	return strings.Contains(message, "渲染超时") ||
+		strings.Contains(message, "timeout") ||
+		strings.Contains(message, "deadline exceeded")
 }
 
 func paperQuestionsRequireHTMLRenderer(questions []dto.BankQuestionVO) bool {

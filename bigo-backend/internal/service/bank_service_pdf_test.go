@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"encoding/base64"
+	"errors"
 	"image"
 	"image/color"
 	"image/png"
@@ -17,6 +18,36 @@ import (
 	"bigo-backend-go/internal/model/dto"
 	"github.com/jung-kurt/gofpdf"
 )
+
+func TestBuildPaperPDFRetriesTransientHTMLTimeout(t *testing.T) {
+	calls := 0
+	renderer := func(
+		bankName string,
+		chapterName string,
+		questions []dto.BankQuestionVO,
+		options paperBuildOptions,
+	) ([]byte, error) {
+		calls++
+		if calls == 1 {
+			return nil, errors.New("HTML 试卷渲染超时")
+		}
+		return []byte("%PDF-retried"), nil
+	}
+
+	data, err := buildPaperPDFWithHTMLRenderer(
+		"定期复盘错题复习卷",
+		"",
+		[]dto.BankQuestionVO{{ID: 1, Type: "open", Title: "求 $x+y$"}},
+		paperBuildOptions{},
+		renderer,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls != 2 || string(data) != "%PDF-retried" {
+		t.Fatalf("expected one transient retry, calls=%d data=%q", calls, data)
+	}
+}
 
 func TestBuildPaperHTMLDocumentHydratesMarkdownLatexAndKeepsBlankAnswerSpace(t *testing.T) {
 	document, err := buildPaperHTMLDocument(
