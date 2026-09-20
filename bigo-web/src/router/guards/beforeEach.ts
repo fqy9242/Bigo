@@ -51,6 +51,7 @@ import { useWorktabStore } from '@/store/modules/worktab'
 import { fetchGetUserInfo } from '@/api/auth'
 import { ApiStatus } from '@/utils/http/status'
 import { isHttpError } from '@/utils/http/error'
+import { handleUnauthenticatedRoute } from '@/utils/bigo/login-target'
 import { RouteRegistry, MenuProcessor, IframeRouteManager, RoutePermissionValidator } from '../core'
 
 // 路由注册器实例
@@ -230,12 +231,7 @@ function handleLoginStatus(
   }
 
   // 未登录且访问需要权限的页面，跳转到登录页并携带 redirect 参数
-  userStore.logOut()
-  next({
-    name: 'Login',
-    query: { redirect: to.fullPath }
-  })
-  return false
+  return handleUnauthenticatedRoute(to.fullPath, userStore.logOut, (target) => next(target))
 }
 
 /**
