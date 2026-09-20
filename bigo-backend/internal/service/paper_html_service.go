@@ -186,7 +186,7 @@ func resolvePaperChromePath() (string, error) {
 	if configured := strings.TrimSpace(os.Getenv("BIGO_PDF_CHROME")); configured != "" {
 		candidates = append(candidates, configured)
 	}
-	for _, executable := range []string{"google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "chrome", "msedge"} {
+	for _, executable := range []string{"chrome-headless-shell", "google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "chrome", "msedge"} {
 		if resolved, err := exec.LookPath(executable); err == nil {
 			candidates = append(candidates, resolved)
 		}
