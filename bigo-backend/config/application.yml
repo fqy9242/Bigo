@@ -39,3 +39,5 @@ email:
   from_address: "${BIGO_SMTP_FROM_ADDRESS:}"
   use_tls: ${BIGO_SMTP_USE_TLS:true}
   encryption_key: "${BIGO_SETTINGS_ENCRYPTION_KEY:}"
+  backup_enabled: ${BIGO_BACKUP_EMAIL_ENABLED:false}
+  backup_recipient: "${BIGO_BACKUP_EMAIL_RECIPIENT:}"

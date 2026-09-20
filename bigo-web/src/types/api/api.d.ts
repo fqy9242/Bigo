@@ -330,6 +330,8 @@ declare namespace Api {
       useTls: boolean
       passwordConfigured: boolean
       source: 'environment' | 'database'
+      backupEnabled: boolean
+      backupRecipient: string
     }
 
     interface SaveEmailSettingPayload {
@@ -342,6 +344,22 @@ declare namespace Api {
       fromName: string
       fromAddress: string
       useTls: boolean
+      backupEnabled: boolean
+      backupRecipient: string
+    }
+
+    interface DataBackupRun {
+      id: number
+      backupDate: string
+      recipient: string
+      status: 'running' | 'success' | 'warning' | 'failed'
+      filename: string
+      fileSize: number
+      errorMessage: string
+      manual: boolean
+      createdAt: string
+      completedAt: string
+      downloadable: boolean
     }
 
     interface ImportResult {

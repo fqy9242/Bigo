@@ -47,6 +47,7 @@ func main() {
 	service.InitStorageService(cfg.Storage)
 	service.InitReminderService(cfg.Email)
 	service.DefaultReminderService.Start()
+	service.DefaultDataBackupService.Start()
 
 	r := gin.Default()
 

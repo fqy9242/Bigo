@@ -847,6 +847,44 @@ export function fetchTestEmailSetting(recipient: string) {
   })
 }
 
+export function fetchDatabaseBackupNow() {
+  return request.post<boolean>({
+    url: '/admin/email-settings/backup-now'
+  })
+}
+
+export function fetchDataBackups() {
+  return request.get<Api.Bigo.DataBackupRun[]>({
+    url: '/admin/email-settings/backups'
+  })
+}
+
+export async function fetchDownloadDataBackup(backupId: number): Promise<Blob> {
+  const userStore = useUserStore()
+  const accessToken = userStore.accessToken
+  const normalizedToken = accessToken?.startsWith('Bearer ')
+    ? accessToken
+    : accessToken
+      ? `Bearer ${accessToken}`
+      : ''
+  const response = await fetch(
+    `${import.meta.env.VITE_API_URL}/admin/email-settings/backups/${backupId}/download`,
+    {
+      headers: {
+        ...(normalizedToken ? { Authorization: normalizedToken } : {}),
+        ...(userStore.info?.userId ? { 'X-USER-ID': String(userStore.info.userId) } : {})
+      }
+    }
+  )
+  const contentType = response.headers.get('content-type') || ''
+  if (contentType.includes('application/json')) {
+    const result = await response.json()
+    throw new Error(result?.message || '下载备份失败')
+  }
+  if (!response.ok) throw new Error('下载备份失败')
+  return response.blob()
+}
+
 export function fetchAISetting() {
   return request.get<Api.Bigo.AISetting>({ url: '/admin/ai-settings' })
 }

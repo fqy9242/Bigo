@@ -78,6 +78,7 @@ func autoMigrate() {
 		&model.WrongBookAIMessage{},
 		&model.LearningDriveFile{},
 		&model.SystemEmailSetting{},
+		&model.SystemDataBackupRun{},
 		&model.SystemAISetting{},
 		&model.SystemAIProfile{},
 		&model.SystemAIUsageSetting{},

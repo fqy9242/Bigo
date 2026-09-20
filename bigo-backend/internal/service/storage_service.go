@@ -188,6 +188,15 @@ func (s *StorageService) UploadPrivatePaperGradeImage(
 	return s.uploadPrivateFileAt("bigo/paper-grades", userID, filename, contentType, reader, contentLength)
 }
 
+func (s *StorageService) UploadPrivateSystemBackup(
+	filename string,
+	contentType string,
+	reader io.Reader,
+	contentLength int64,
+) (string, error) {
+	return s.uploadPrivateFileAt("bigo/system-backups", 0, filename, contentType, reader, contentLength)
+}
+
 func (s *StorageService) uploadPrivateFileAt(
 	prefix string,
 	userID int64,

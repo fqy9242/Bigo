@@ -295,29 +295,31 @@ func (s *ReminderService) sendMailWithAttachment(to, subject, body string, attac
 	host := strings.TrimSpace(cfg.SMTPHost)
 	address := net.JoinHostPort(host, fmt.Sprintf("%d", cfg.SMTPPort))
 	tlsConfig := &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}
+	dialer := &net.Dialer{Timeout: 15 * time.Second}
 
-	var client *smtp.Client
+	var connection net.Conn
+	var err error
 	if cfg.UseTLS && cfg.SMTPPort == 465 {
-		connection, err := tls.Dial("tcp", address, tlsConfig)
-		if err != nil {
-			return err
-		}
-		client, err = smtp.NewClient(connection, host)
-		if err != nil {
-			_ = connection.Close()
-			return err
-		}
+		connection, err = tls.DialWithDialer(dialer, "tcp", address, tlsConfig)
 	} else {
-		var err error
-		client, err = smtp.Dial(address)
-		if err != nil {
+		connection, err = dialer.Dial("tcp", address)
+	}
+	if err != nil {
+		return err
+	}
+	if err := connection.SetDeadline(time.Now().Add(90 * time.Second)); err != nil {
+		_ = connection.Close()
+		return err
+	}
+	client, err := smtp.NewClient(connection, host)
+	if err != nil {
+		_ = connection.Close()
+		return err
+	}
+	if cfg.UseTLS && cfg.SMTPPort != 465 {
+		if err := client.StartTLS(tlsConfig); err != nil {
+			_ = client.Close()
 			return err
-		}
-		if cfg.UseTLS {
-			if err := client.StartTLS(tlsConfig); err != nil {
-				_ = client.Close()
-				return err
-			}
 		}
 	}
 	defer client.Close()

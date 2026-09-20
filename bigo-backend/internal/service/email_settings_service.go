@@ -71,6 +71,8 @@ func (s *EmailSettingsService) Save(userID int64, req dto.SaveEmailSettingReques
 	setting.FromName = strings.TrimSpace(req.FromName)
 	setting.FromAddress = strings.TrimSpace(req.FromAddress)
 	setting.UseTLS = req.UseTLS
+	setting.BackupEnabled = req.BackupEnabled
+	setting.BackupRecipient = strings.TrimSpace(req.BackupRecipient)
 
 	if req.ClearPassword {
 		encrypted, err := s.encryptPassword("")
@@ -142,15 +144,17 @@ func (s *EmailSettingsService) configFromSetting(setting *model.SystemEmailSetti
 		password = decrypted
 	}
 	return config.EmailConfig{
-		SMTPHost:      setting.SMTPHost,
-		SMTPPort:      setting.SMTPPort,
-		Username:      setting.Username,
-		Password:      password,
-		FromName:      setting.FromName,
-		FromAddress:   setting.FromAddress,
-		UseTLS:        setting.UseTLS,
-		EncryptionKey: base.EncryptionKey,
-		Disabled:      !setting.Enabled,
+		SMTPHost:        setting.SMTPHost,
+		SMTPPort:        setting.SMTPPort,
+		Username:        setting.Username,
+		Password:        password,
+		FromName:        setting.FromName,
+		FromAddress:     setting.FromAddress,
+		UseTLS:          setting.UseTLS,
+		EncryptionKey:   base.EncryptionKey,
+		BackupEnabled:   setting.BackupEnabled,
+		BackupRecipient: setting.BackupRecipient,
+		Disabled:        !setting.Enabled,
 	}, nil
 }
 
@@ -226,6 +230,14 @@ func validateEmailSetting(req dto.SaveEmailSettingRequest) error {
 			return errors.New("启用邮件服务前请填写有效的发件邮箱")
 		}
 	}
+	if req.BackupEnabled {
+		if !req.Enabled {
+			return errors.New("启用自动备份前请先启用邮件服务")
+		}
+		if !isValidEmail(strings.TrimSpace(req.BackupRecipient)) {
+			return errors.New("请输入有效的备份收件邮箱")
+		}
+	}
 	return nil
 }
 
@@ -262,5 +274,7 @@ func emailSettingVO(current config.EmailConfig, source string) *dto.EmailSetting
 		UseTLS:             current.UseTLS,
 		PasswordConfigured: current.Password != "",
 		Source:             source,
+		BackupEnabled:      current.BackupEnabled,
+		BackupRecipient:    current.BackupRecipient,
 	}
 }

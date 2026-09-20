@@ -84,15 +84,17 @@ type OSSConfig struct {
 }
 
 type EmailConfig struct {
-	SMTPHost      string `yaml:"smtp_host"`
-	SMTPPort      int    `yaml:"smtp_port"`
-	Username      string `yaml:"username"`
-	Password      string `yaml:"password"`
-	FromName      string `yaml:"from_name"`
-	FromAddress   string `yaml:"from_address"`
-	UseTLS        bool   `yaml:"use_tls"`
-	EncryptionKey string `yaml:"encryption_key"`
-	Disabled      bool   `yaml:"-"`
+	SMTPHost        string `yaml:"smtp_host"`
+	SMTPPort        int    `yaml:"smtp_port"`
+	Username        string `yaml:"username"`
+	Password        string `yaml:"password"`
+	FromName        string `yaml:"from_name"`
+	FromAddress     string `yaml:"from_address"`
+	UseTLS          bool   `yaml:"use_tls"`
+	EncryptionKey   string `yaml:"encryption_key"`
+	BackupEnabled   bool   `yaml:"backup_enabled"`
+	BackupRecipient string `yaml:"backup_recipient"`
+	Disabled        bool   `yaml:"-"`
 }
 
 func (c EmailConfig) Enabled() bool {
@@ -294,6 +296,8 @@ func applyEnvOverrides(cfg *Config) {
 	setStringFromEnv(&cfg.Email.FromAddress, "BIGO_SMTP_FROM_ADDRESS")
 	setBoolFromEnv(&cfg.Email.UseTLS, "BIGO_SMTP_USE_TLS")
 	setStringFromEnv(&cfg.Email.EncryptionKey, "BIGO_SETTINGS_ENCRYPTION_KEY")
+	setBoolFromEnv(&cfg.Email.BackupEnabled, "BIGO_BACKUP_EMAIL_ENABLED")
+	setStringFromEnv(&cfg.Email.BackupRecipient, "BIGO_BACKUP_EMAIL_RECIPIENT")
 }
 
 func normalizeAIConfig(cfg *Config) {

@@ -1,6 +1,8 @@
 package handler
 
 import (
+	"strconv"
+
 	"github.com/gin-gonic/gin"
 
 	"bigo-backend-go/internal/model/dto"
@@ -21,6 +23,42 @@ func (h *EmailSettingsHandler) RegisterRoutes(r *gin.RouterGroup) {
 	group.GET("", h.Get)
 	group.PUT("", h.Save)
 	group.POST("/test", h.Test)
+	group.POST("/backup-now", h.BackupNow)
+	group.GET("/backups", h.ListBackups)
+	group.GET("/backups/:backupId/download", h.DownloadBackup)
+}
+
+func (h *EmailSettingsHandler) ListBackups(c *gin.Context) {
+	result, err := service.DefaultDataBackupService.List(c.GetInt64("userID"))
+	if err != nil {
+		response.Error(c, 403, err.Error())
+		return
+	}
+	response.Success(c, result)
+}
+
+func (h *EmailSettingsHandler) DownloadBackup(c *gin.Context) {
+	backupID, err := strconv.ParseInt(c.Param("backupId"), 10, 64)
+	if err != nil || backupID <= 0 {
+		response.Error(c, 400, "备份编号无效")
+		return
+	}
+	run, body, err := service.DefaultDataBackupService.OpenDownload(c.GetInt64("userID"), backupID)
+	if err != nil {
+		response.Error(c, 404, err.Error())
+		return
+	}
+	defer body.Close()
+	c.Header("Content-Disposition", `attachment; filename="`+run.Filename+`"`)
+	c.DataFromReader(200, run.FileSize, "application/gzip", body, nil)
+}
+
+func (h *EmailSettingsHandler) BackupNow(c *gin.Context) {
+	if err := service.DefaultDataBackupService.SendNow(c.GetInt64("userID")); err != nil {
+		response.Error(c, 400, err.Error())
+		return
+	}
+	response.Success(c, true)
 }
 
 func (h *EmailSettingsHandler) Get(c *gin.Context) {

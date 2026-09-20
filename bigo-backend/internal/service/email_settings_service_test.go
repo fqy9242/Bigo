@@ -35,3 +35,26 @@ func TestValidateEnabledEmailSetting(t *testing.T) {
 		t.Fatal("expected invalid sender address error")
 	}
 }
+
+func TestValidateDatabaseBackupEmailSetting(t *testing.T) {
+	request := dto.SaveEmailSettingRequest{
+		Enabled:         true,
+		SMTPHost:        "smtp.example.com",
+		SMTPPort:        465,
+		FromAddress:     "noreply@example.com",
+		BackupEnabled:   true,
+		BackupRecipient: "backup@example.com",
+	}
+	if err := validateEmailSetting(request); err != nil {
+		t.Fatal(err)
+	}
+	request.BackupRecipient = "invalid"
+	if err := validateEmailSetting(request); err == nil {
+		t.Fatal("expected invalid backup recipient error")
+	}
+	request.BackupRecipient = "backup@example.com"
+	request.Enabled = false
+	if err := validateEmailSetting(request); err == nil {
+		t.Fatal("expected backup to require the email service")
+	}
+}
