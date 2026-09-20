@@ -43,11 +43,6 @@ func (s *DataBackupService) Start() {
 		return
 	}
 	go func() {
-		if databaseBackupTimeReached(databaseBackupNow()) {
-			if err := s.send(false); err != nil {
-				log.Printf("daily database backup catch-up failed: %v", err)
-			}
-		}
 		for {
 			now := databaseBackupNow()
 			timer := time.NewTimer(nextDailyDatabaseBackupRun(now).Sub(now))
@@ -287,11 +282,6 @@ func nextDailyDatabaseBackupRun(now time.Time) time.Time {
 		next = next.AddDate(0, 0, 1)
 	}
 	return next
-}
-
-func databaseBackupTimeReached(now time.Time) bool {
-	todayRun := time.Date(now.Year(), now.Month(), now.Day(), databaseBackupHour, databaseBackupMinute, 0, 0, now.Location())
-	return !now.Before(todayRun)
 }
 
 func writeCompressedDatabaseBackup(ctx context.Context, destination io.Writer, generatedAt time.Time) error {

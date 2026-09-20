@@ -17,16 +17,6 @@ func TestNextDailyDatabaseBackupRunUsesNoon(t *testing.T) {
 	}
 }
 
-func TestDatabaseBackupTimeReachedAtNoon(t *testing.T) {
-	location := time.FixedZone("CST", 8*60*60)
-	if databaseBackupTimeReached(time.Date(2026, 9, 20, 11, 59, 59, 0, location)) {
-		t.Fatal("backup must not run before noon")
-	}
-	if !databaseBackupTimeReached(time.Date(2026, 9, 20, 12, 0, 0, 0, location)) {
-		t.Fatal("backup should run at noon")
-	}
-}
-
 func TestBackupSQLLiteralEscapesTextAndPreservesNumbers(t *testing.T) {
 	if got, want := backupSQLLiteral([]byte("12.50"), "DECIMAL"), "12.50"; got != want {
 		t.Fatalf("unexpected numeric literal: got %q want %q", got, want)

@@ -66,11 +66,6 @@ func (s *ReminderService) Start() {
 		log.Println("Wrong-book email reminders disabled: SMTP is not configured.")
 	}
 	go func() {
-		if s.currentConfig().Enabled() && dailyReminderTimeReached(time.Now()) {
-			if err := s.SendDueReminders(); err != nil {
-				log.Printf("wrong-book reminder scan failed: %v", err)
-			}
-		}
 		for {
 			timer := time.NewTimer(time.Until(nextDailyReminderRun(time.Now())))
 			<-timer.C
@@ -91,13 +86,6 @@ func (s *ReminderService) ApplyConfig(cfg config.EmailConfig) {
 	s.mu.Lock()
 	s.config = cfg
 	s.mu.Unlock()
-	if cfg.Enabled() && dailyReminderTimeReached(time.Now()) {
-		go func() {
-			if err := s.SendDueReminders(); err != nil {
-				log.Printf("wrong-book reminder scan after config update failed: %v", err)
-			}
-		}()
-	}
 }
 
 func (s *ReminderService) currentConfig() config.EmailConfig {
@@ -192,20 +180,6 @@ func nextDailyReminderRun(now time.Time) time.Time {
 		next = next.AddDate(0, 0, 1)
 	}
 	return next
-}
-
-func dailyReminderTimeReached(now time.Time) bool {
-	todayRun := time.Date(
-		now.Year(),
-		now.Month(),
-		now.Day(),
-		wrongBookReminderHour,
-		wrongBookReminderMinute,
-		0,
-		0,
-		now.Location(),
-	)
-	return !now.Before(todayRun)
 }
 
 func reminderDueDayEnd(now time.Time) time.Time {
