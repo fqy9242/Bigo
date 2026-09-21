@@ -19,6 +19,10 @@ assert.equal(
   resolveDirectPaperScanHash('/papers/BGA3C5FD0D4CCA5218', '', ''),
   '/#/user-papers/code/BGA3C5FD0D4CCA5218'
 )
+assert.equal(
+  resolveDirectPaperScanHash('/papers/BGA3C5FD0D4CCA5218', '', '#/user-home'),
+  '/#/user-papers/code/BGA3C5FD0D4CCA5218'
+)
 assert.equal(resolveDirectPaperScanHash('/', '', ''), undefined)
 assert.equal(
   resolveDirectPaperScanHash('/paper/scan', '?code=BG0123456789ABCDEF', '#/paper/scan'),

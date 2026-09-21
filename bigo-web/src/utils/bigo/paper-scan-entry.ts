@@ -6,11 +6,13 @@ export function resolveDirectPaperScanHash(
   search: string,
   hash: string
 ): string | undefined {
-  if (hash) return undefined
+  // createWebHashHistory may synthesize `#/` before main.ts runs. A canonical
+  // paper URL must therefore take precedence over any existing hash route.
   const detailMatch = pathname.match(directPaperDetailPattern)
   if (detailMatch) {
     return `/#/user-papers/code/${detailMatch[1].toUpperCase()}`
   }
+  if (hash) return undefined
   if (pathname !== directPaperScanPath) return undefined
   return `/#/paper/scan${search || ''}`
 }
