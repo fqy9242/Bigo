@@ -1,0 +1,26 @@
+(bigo_app) {
+	encode zstd gzip
+
+	route {
+		@paper_review path_regexp paper_review ^/papers/(BG[0-9A-Fa-f]{16})/?$
+		redir @paper_review "/#/user-papers/code/{re.paper_review.1}" 302
+
+		handle /api/v1/* {
+			reverse_proxy 172.17.0.1:18080
+		}
+
+		handle {
+			root * /usr/share/caddy
+			try_files {path} /index.html
+			file_server
+		}
+	}
+}
+
+bigo.codeflux.top {
+	import bigo_app
+}
+
+http://:3006 {
+	import bigo_app
+}
