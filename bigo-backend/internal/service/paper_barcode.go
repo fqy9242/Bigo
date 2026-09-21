@@ -61,7 +61,7 @@ func buildPaperReviewURL(paperCode string) string {
 	if baseURL == "" {
 		baseURL = defaultBigoWebPublicURL
 	}
-	return baseURL + "/papers/" + code
+	return baseURL + "/#/user-papers/code/" + code
 }
 
 func buildPaperReviewQRPNG(paperCode string) ([]byte, error) {
