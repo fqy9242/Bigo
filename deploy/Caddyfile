@@ -4,6 +4,7 @@
 	route {
 		@paper_review path_regexp paper_review ^/papers/(BG[0-9A-Fa-f]{16})/?$
 		header @paper_review Cache-Control "no-store, no-cache, must-revalidate"
+		header @paper_review Clear-Site-Data "\"cache\""
 		redir @paper_review "/#/user-papers/code/{re.paper_review.1}" 302
 
 		handle /api/v1/* {
