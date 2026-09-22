@@ -1,6 +1,7 @@
 package service
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -14,6 +15,17 @@ func TestNextDailyDatabaseBackupRunUsesNoon(t *testing.T) {
 	afterNoon := time.Date(2026, 9, 20, 12, 1, 0, 0, location)
 	if got, want := nextDailyDatabaseBackupRun(afterNoon), time.Date(2026, 9, 21, 12, 0, 0, 0, location); !got.Equal(want) {
 		t.Fatalf("unexpected next-day run time: got %s want %s", got, want)
+	}
+}
+
+func TestDatabaseBackupEmailBodyDescribesAttachedBackup(t *testing.T) {
+	generatedAt := time.Date(2026, 9, 22, 12, 0, 0, 0, databaseBackupLocation)
+	body := databaseBackupEmailBody(generatedAt, 2*1024*1024)
+	if !strings.Contains(body, "作为本邮件附件发送") {
+		t.Fatalf("backup email must state that the backup is attached: %q", body)
+	}
+	if strings.Contains(body, "邮件不附带数据库文件") {
+		t.Fatalf("backup email still contains the obsolete no-attachment message: %q", body)
 	}
 }
 

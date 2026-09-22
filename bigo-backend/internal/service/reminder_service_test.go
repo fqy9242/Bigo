@@ -2,6 +2,9 @@ package service
 
 import (
 	"bytes"
+	"encoding/base64"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +21,26 @@ func TestWriteBase64MailPartWrapsLines(t *testing.T) {
 		if len(line) > 76 {
 			t.Fatalf("base64 line exceeds 76 characters: %d", len(line))
 		}
+	}
+}
+
+func TestWriteMailAttachmentStreamsFileContent(t *testing.T) {
+	payload := bytes.Repeat([]byte("database-backup-data\n"), 20)
+	path := filepath.Join(t.TempDir(), "backup.sql.gz")
+	if err := os.WriteFile(path, payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var output bytes.Buffer
+	if err := writeMailAttachment(&output, &mailAttachment{FilePath: path}); err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(output.String(), "\r\n", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(decoded, payload) {
+		t.Fatal("streamed attachment content changed during base64 encoding")
 	}
 }
 

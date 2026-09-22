@@ -67,7 +67,7 @@
             <div class="backup-heading">
               <div>
                 <strong>每日数据备份</strong>
-                <span>每天 12:00（北京时间）生成数据库备份并发送完成通知。</span>
+                <span>每天 12:00（北京时间）生成数据库备份并作为邮件附件发送。</span>
               </div>
               <ElSwitch
                 v-model="form.backupEnabled"
@@ -76,11 +76,11 @@
                 inactive-text="停用"
               />
             </div>
-            <ElFormItem label="备份通知邮箱" prop="backupRecipient">
+            <ElFormItem label="备份接收邮箱" prop="backupRecipient">
               <ElInput v-model.trim="form.backupRecipient" placeholder="例如 admin@example.com" />
             </ElFormItem>
             <p class="backup-note">
-              备份文件保存在系统私有存储中，邮件仅发送完成通知。管理员登录后可在下方下载。
+              邮件会直接附带 .sql.gz 数据库备份；系统私有存储同时保留一份，可在下方下载。
             </p>
           </div>
 
@@ -167,7 +167,7 @@
             </div>
             <div class="backup-meta">
               <span>{{ item.fileSize ? formatFileSize(item.fileSize) : '等待生成' }}</span>
-              <span>通知：{{ item.recipient }}</span>
+              <span>收件邮箱：{{ item.recipient }}</span>
               <span v-if="item.errorMessage" class="backup-error">{{ item.errorMessage }}</span>
               <ElButton
                 v-if="item.downloadable"
@@ -332,7 +332,7 @@
     backupStarting.value = true
     try {
       await fetchDatabaseBackupNow()
-      ElMessage.success('备份任务已启动，可稍后刷新查看结果')
+      ElMessage.success('备份任务已启动，完成后将通过邮件附件发送')
       window.setTimeout(() => void loadBackups(), 1000)
     } finally {
       backupStarting.value = false
@@ -358,7 +358,7 @@
   }
 
   function backupStatusLabel(status: Api.Bigo.DataBackupRun['status']): string {
-    return { running: '执行中', success: '成功', warning: '已备份，通知失败', failed: '失败' }[
+    return { running: '执行中', success: '成功', warning: '已备份，附件发送失败', failed: '失败' }[
       status
     ]
   }

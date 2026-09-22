@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/smtp"
 	"net/textproto"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -47,6 +48,7 @@ type mailAttachment struct {
 	Filename    string
 	ContentType string
 	Data        []byte
+	FilePath    string
 }
 
 func InitReminderService(cfg config.EmailConfig) {
@@ -324,13 +326,19 @@ func (s *ReminderService) sendMailWithAttachment(to, subject, body string, attac
 		"Subject: " + mime.BEncoding.Encode("UTF-8", subject),
 		"MIME-Version: 1.0",
 	}
-	var content bytes.Buffer
 	if attachment == nil {
 		headers = append(headers, "Content-Type: text/plain; charset=UTF-8", "Content-Transfer-Encoding: 8bit")
-		content.WriteString(body)
+		if _, err := io.WriteString(dataWriter, strings.Join(headers, "\r\n")+"\r\n\r\n"+body); err != nil {
+			_ = dataWriter.Close()
+			return err
+		}
 	} else {
-		mimeWriter := mimeMultipart.NewWriter(&content)
+		mimeWriter := mimeMultipart.NewWriter(dataWriter)
 		headers = append(headers, `Content-Type: multipart/mixed; boundary="`+mimeWriter.Boundary()+`"`)
+		if _, err := io.WriteString(dataWriter, strings.Join(headers, "\r\n")+"\r\n\r\n"); err != nil {
+			_ = dataWriter.Close()
+			return err
+		}
 		textHeader := make(textproto.MIMEHeader)
 		textHeader.Set("Content-Type", "text/plain; charset=UTF-8")
 		textHeader.Set("Content-Transfer-Encoding", "8bit")
@@ -352,7 +360,7 @@ func (s *ReminderService) sendMailWithAttachment(to, subject, body string, attac
 			_ = dataWriter.Close()
 			return err
 		}
-		if err := writeBase64MailPart(attachmentPart, attachment.Data); err != nil {
+		if err := writeMailAttachment(attachmentPart, attachment); err != nil {
 			_ = dataWriter.Close()
 			return err
 		}
@@ -361,11 +369,6 @@ func (s *ReminderService) sendMailWithAttachment(to, subject, body string, attac
 			return err
 		}
 	}
-	message := strings.Join(headers, "\r\n") + "\r\n\r\n" + content.String()
-	if _, err := dataWriter.Write([]byte(message)); err != nil {
-		_ = dataWriter.Close()
-		return err
-	}
 	if err := dataWriter.Close(); err != nil {
 		return err
 	}
@@ -373,17 +376,46 @@ func (s *ReminderService) sendMailWithAttachment(to, subject, body string, attac
 }
 
 func writeBase64MailPart(writer io.Writer, data []byte) error {
-	encoded := base64.StdEncoding.EncodeToString(data)
-	for len(encoded) > 76 {
-		if _, err := io.WriteString(writer, encoded[:76]+"\r\n"); err != nil {
+	return writeBase64MailReader(writer, bytes.NewReader(data))
+}
+
+func writeMailAttachment(writer io.Writer, attachment *mailAttachment) error {
+	if attachment == nil {
+		return errors.New("邮件附件不能为空")
+	}
+	if strings.TrimSpace(attachment.FilePath) == "" {
+		return writeBase64MailPart(writer, attachment.Data)
+	}
+	file, err := os.Open(attachment.FilePath)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	return writeBase64MailReader(writer, file)
+}
+
+func writeBase64MailReader(writer io.Writer, reader io.Reader) error {
+	const sourceLineSize = 57 // 57 bytes become one RFC 2045-compliant 76-character line.
+	buffer := make([]byte, sourceLineSize)
+	encoded := make([]byte, base64.StdEncoding.EncodedLen(sourceLineSize))
+	for {
+		readCount, readErr := io.ReadFull(reader, buffer)
+		if readErr == io.EOF {
+			return nil
+		}
+		if readErr != nil && readErr != io.ErrUnexpectedEOF {
+			return readErr
+		}
+		encodedLength := base64.StdEncoding.EncodedLen(readCount)
+		base64.StdEncoding.Encode(encoded[:encodedLength], buffer[:readCount])
+		if _, err := writer.Write(encoded[:encodedLength]); err != nil {
 			return err
 		}
-		encoded = encoded[76:]
-	}
-	if encoded != "" {
-		if _, err := io.WriteString(writer, encoded+"\r\n"); err != nil {
+		if _, err := io.WriteString(writer, "\r\n"); err != nil {
 			return err
 		}
+		if readErr == io.ErrUnexpectedEOF {
+			return nil
+		}
 	}
-	return nil
 }

@@ -148,7 +148,7 @@ func (s *DataBackupService) sendLocked(manual bool) error {
 		return err
 	}
 
-	filename, objectKey, fileSize, err := s.createStoreAndNotify(recipient, now)
+	filename, objectKey, fileSize, err := s.createStoreAndEmail(recipient, now)
 	completedAt := databaseBackupNow()
 	updates := map[string]any{
 		"completed_at": completedAt,
@@ -173,7 +173,7 @@ func (s *DataBackupService) sendLocked(manual bool) error {
 		log.Printf("failed to update database backup run %d: %v", run.ID, updateErr)
 	}
 	if err != nil && strings.TrimSpace(objectKey) != "" {
-		log.Printf("database backup %d stored but notification failed: %v", run.ID, err)
+		log.Printf("database backup %d stored but attachment email failed: %v", run.ID, err)
 		return nil
 	}
 	return err
@@ -187,12 +187,12 @@ func validateDatabaseBackupConfig(cfg config.EmailConfig) error {
 		return errors.New("数据库自动备份尚未启用")
 	}
 	if !isValidEmail(strings.TrimSpace(cfg.BackupRecipient)) {
-		return errors.New("数据库备份通知邮箱无效")
+		return errors.New("数据库备份接收邮箱无效")
 	}
 	return nil
 }
 
-func (s *DataBackupService) createStoreAndNotify(recipient string, generatedAt time.Time) (string, string, int64, error) {
+func (s *DataBackupService) createStoreAndEmail(recipient string, generatedAt time.Time) (string, string, int64, error) {
 	tempFile, err := os.CreateTemp("", "bigo-database-backup-*.sql.gz")
 	if err != nil {
 		return "", "", 0, fmt.Errorf("创建数据库备份临时文件失败: %w", err)
@@ -232,24 +232,33 @@ func (s *DataBackupService) createStoreAndNotify(recipient string, generatedAt t
 	if err != nil {
 		return filename, "", info.Size(), fmt.Errorf("保存数据库备份到私有存储失败: %w", err)
 	}
-	body := strings.Join([]string{
+	body := databaseBackupEmailBody(generatedAt, info.Size())
+	if err := DefaultReminderService.sendMailWithAttachment(
+		recipient,
+		"[Bigo] 数据库备份 "+generatedAt.Format("2006-01-02"),
+		body,
+		&mailAttachment{
+			Filename:    filename,
+			ContentType: "application/gzip",
+			FilePath:    tempPath,
+		},
+	); err != nil {
+		return filename, objectKey, info.Size(), fmt.Errorf("发送数据库备份附件失败: %w", err)
+	}
+	return filename, objectKey, info.Size(), nil
+}
+
+func databaseBackupEmailBody(generatedAt time.Time, fileSize int64) string {
+	return strings.Join([]string{
 		"Bigo 数据库自动备份已完成。",
 		"",
 		"生成时间：" + generatedAt.Format("2006-01-02 15:04:05"),
-		fmt.Sprintf("压缩大小：%.2f MB", float64(info.Size())/1024/1024),
+		fmt.Sprintf("压缩大小：%.2f MB", float64(fileSize)/1024/1024),
 		"文件格式：MySQL SQL（gzip 压缩）",
 		"",
-		"备份已保存到系统私有存储。为保护用户数据，邮件不附带数据库文件。",
-		"请登录 Bigo 管理后台的“邮件设置”页面查看并下载备份。",
+		"完整数据库备份已作为本邮件附件发送，请妥善保存本邮件及附件。",
+		"系统私有存储中同时保留一份副本，可在 Bigo 管理后台的“邮件设置”页面下载。",
 	}, "\n")
-	if err := DefaultReminderService.sendMail(
-		recipient,
-		"[Bigo] 数据库备份完成 "+generatedAt.Format("2006-01-02"),
-		body,
-	); err != nil {
-		return filename, objectKey, info.Size(), fmt.Errorf("发送数据库备份通知失败: %w", err)
-	}
-	return filename, objectKey, info.Size(), nil
 }
 
 func dataBackupRunVO(run model.SystemDataBackupRun) dto.DataBackupRunVO {
