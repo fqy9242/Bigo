@@ -43,7 +43,7 @@ func TestAIProfileConnectionRequest(t *testing.T) {
 	}))
 	defer server.Close()
 
-	latency, err := testAIProviderRequest(context.Background(), config.AIProviderConfig{
+	latency, responseText, err := testAIProviderRequest(context.Background(), config.AIProviderConfig{
 		Model:   "test-model",
 		BaseURL: server.URL + "/v1",
 		APIKey:  "test-secret",
@@ -54,6 +54,19 @@ func TestAIProfileConnectionRequest(t *testing.T) {
 	if latency < 0 {
 		t.Fatalf("expected non-negative latency, got %s", latency)
 	}
+	if responseText != "OK" {
+		t.Fatalf("expected model response to be returned, got %q", responseText)
+	}
+}
+
+func TestAIProfileConnectionErrorMasksBearerToken(t *testing.T) {
+	err := formatAIProfileTestError(
+		errors.New("403 authorization: Bearer another-secret is forbidden"),
+		"",
+	)
+	if strings.Contains(err.Error(), "another-secret") {
+		t.Fatalf("expected bearer token to be masked, got %q", err)
+	}
 }
 
 func TestAIProfileConnectionErrorIsClassifiedAndSecretIsMasked(t *testing.T) {
@@ -63,6 +76,9 @@ func TestAIProfileConnectionErrorIsClassifiedAndSecretIsMasked(t *testing.T) {
 	)
 	if !strings.Contains(err.Error(), "鉴权失败") {
 		t.Fatalf("expected authentication error, got %q", err)
+	}
+	if !strings.Contains(err.Error(), "Authentication Fails") {
+		t.Fatalf("expected sanitized upstream detail, got %q", err)
 	}
 	if strings.Contains(err.Error(), "test-secret") {
 		t.Fatalf("expected API key to be masked, got %q", err)

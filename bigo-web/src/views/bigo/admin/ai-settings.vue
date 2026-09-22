@@ -140,7 +140,8 @@
         v-if="profileTestResult"
         class="test-result"
         :type="profileTestResult.type"
-        :title="profileTestResult.message"
+        :title="profileTestResult.title"
+        :description="profileTestResult.description"
         :closable="false"
         show-icon
       />
@@ -194,7 +195,11 @@
   const bindingSaving = ref(false)
   const profileSaving = ref(false)
   const profileTesting = ref(false)
-  const profileTestResult = ref<{ type: 'success' | 'error'; message: string }>()
+  const profileTestResult = ref<{
+    type: 'success' | 'error'
+    title: string
+    description: string
+  }>()
   const dialogVisible = ref(false)
   const editingProfile = ref<Api.Bigo.AIProfile>()
   const saved = reactive<Api.Bigo.AISetting>({
@@ -284,12 +289,14 @@
       })
       profileTestResult.value = {
         type: 'success',
-        message: `${result.message}（${result.latencyMs} ms）`
+        title: `${result.message}（${result.latencyMs} ms）`,
+        description: `模型返回：${result.responsePreview}`
       }
     } catch (error) {
       profileTestResult.value = {
         type: 'error',
-        message: error instanceof Error ? error.message : 'AI 请求测试失败'
+        title: '测试失败',
+        description: error instanceof Error ? error.message : 'AI 请求测试失败'
       }
     } finally {
       profileTesting.value = false
@@ -475,6 +482,11 @@
   }
   .test-result {
     margin-top: 4px;
+    :deep(.el-alert__description) {
+      line-height: 1.6;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
   }
   .dialog-actions {
     display: flex;

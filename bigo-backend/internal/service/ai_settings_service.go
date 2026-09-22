@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -89,21 +90,25 @@ func (s *AISettingsService) TestProfile(
 	}
 	testContext, cancel := context.WithTimeout(ctx, aiProfileTestTimeout)
 	defer cancel()
-	latency, err := testAIProviderRequest(testContext, provider)
+	latency, responseText, err := testAIProviderRequest(testContext, provider)
 	if err != nil {
 		return nil, formatAIProfileTestError(err, apiKey)
 	}
 	return &dto.AIProfileTestVO{
-		Message:   "连接成功，模型已正常返回响应",
-		LatencyMS: max(latency.Milliseconds(), 1),
+		Message:         "连接成功，模型已正常返回响应",
+		LatencyMS:       max(latency.Milliseconds(), 1),
+		ResponsePreview: truncateAIProfileTestMessage(strings.TrimSpace(responseText), 800),
 	}, nil
 }
 
-func testAIProviderRequest(ctx context.Context, provider config.AIProviderConfig) (time.Duration, error) {
+func testAIProviderRequest(
+	ctx context.Context,
+	provider config.AIProviderConfig,
+) (time.Duration, string, error) {
 	startedAt := time.Now()
 	model, modelName, err := newOpenAIModel(provider, false)
 	if err != nil {
-		return time.Since(startedAt), err
+		return time.Since(startedAt), "", err
 	}
 	result, err := llms.GenerateFromSinglePrompt(
 		ctx,
@@ -115,39 +120,58 @@ func testAIProviderRequest(ctx context.Context, provider config.AIProviderConfig
 	)
 	latency := time.Since(startedAt)
 	if err != nil {
-		return latency, err
+		return latency, "", err
 	}
 	if strings.TrimSpace(result) == "" {
-		return latency, errors.New("AI 返回了空响应")
+		return latency, "", errors.New("AI 返回了空响应")
 	}
-	return latency, nil
+	return latency, result, nil
 }
 
 func formatAIProfileTestError(err error, apiKey string) error {
 	if err == nil {
 		return nil
 	}
-	message := strings.TrimSpace(err.Error())
+	message := sanitizeAIProfileTestDetail(err.Error(), apiKey)
+	lower := strings.ToLower(message)
+	summary := ""
+	switch {
+	case errors.Is(err, context.DeadlineExceeded) || strings.Contains(lower, "deadline exceeded") || strings.Contains(lower, "timeout"):
+		summary = "AI 请求超时，请检查接口地址、网络或模型响应速度"
+	case strings.Contains(lower, "401") || strings.Contains(lower, "unauthorized") || strings.Contains(lower, "authentication") || strings.Contains(lower, "invalid api key"):
+		summary = "AI 鉴权失败，请检查 API Key 是否正确且仍然有效"
+	case strings.Contains(lower, "403") || strings.Contains(lower, "forbidden"):
+		summary = "AI 服务拒绝访问，请检查 API Key 权限和模型授权"
+	case strings.Contains(lower, "404") || strings.Contains(lower, "model not found") || strings.Contains(lower, "does not exist"):
+		summary = "AI 接口或模型不存在，请检查 Base URL 和模型名称"
+	case strings.Contains(lower, "429") || strings.Contains(lower, "rate limit") || strings.Contains(lower, "too many requests"):
+		summary = "AI 请求被限流，请检查额度或稍后重试"
+	case strings.Contains(lower, "connection refused") || strings.Contains(lower, "no such host") || strings.Contains(lower, "dial tcp") || strings.Contains(lower, "tls"):
+		summary = "无法连接 AI 接口，请检查 Base URL、DNS 和 TLS 配置"
+	default:
+		summary = "AI 请求失败"
+	}
+	if message == "" {
+		return errors.New(summary)
+	}
+	return errors.New(summary + "；服务返回：" + message)
+}
+
+var aiProfileSecretPatterns = []*regexp.Regexp{
+	regexp.MustCompile(`(?i)(authorization["']?\s*[:=]\s*["']?(?:bearer\s+)?)[^"',\s}]+`),
+	regexp.MustCompile(`(?i)((?:api[_-]?key|access[_-]?token|token)["']?\s*[:=]\s*["']?)[^"',&\s}]+`),
+	regexp.MustCompile(`(?i)([?&](?:api[_-]?key|access_token|token|key)=)[^&\s]+`),
+}
+
+func sanitizeAIProfileTestDetail(value string, apiKey string) string {
+	message := strings.TrimSpace(value)
 	if apiKey != "" {
 		message = strings.ReplaceAll(message, apiKey, "****")
 	}
-	lower := strings.ToLower(message)
-	switch {
-	case errors.Is(err, context.DeadlineExceeded) || strings.Contains(lower, "deadline exceeded") || strings.Contains(lower, "timeout"):
-		return errors.New("AI 请求超时，请检查接口地址、网络或模型响应速度")
-	case strings.Contains(lower, "401") || strings.Contains(lower, "unauthorized") || strings.Contains(lower, "authentication") || strings.Contains(lower, "invalid api key"):
-		return errors.New("AI 鉴权失败，请检查 API Key 是否正确且仍然有效")
-	case strings.Contains(lower, "403") || strings.Contains(lower, "forbidden"):
-		return errors.New("AI 服务拒绝访问，请检查 API Key 权限和模型授权")
-	case strings.Contains(lower, "404") || strings.Contains(lower, "model not found") || strings.Contains(lower, "does not exist"):
-		return errors.New("AI 接口或模型不存在，请检查 Base URL 和模型名称")
-	case strings.Contains(lower, "429") || strings.Contains(lower, "rate limit") || strings.Contains(lower, "too many requests"):
-		return errors.New("AI 请求被限流，请检查额度或稍后重试")
-	case strings.Contains(lower, "connection refused") || strings.Contains(lower, "no such host") || strings.Contains(lower, "dial tcp") || strings.Contains(lower, "tls"):
-		return errors.New("无法连接 AI 接口，请检查 Base URL、DNS 和 TLS 配置")
-	default:
-		return errors.New("AI 请求失败：" + truncateAIProfileTestMessage(message, 300))
+	for _, pattern := range aiProfileSecretPatterns {
+		message = pattern.ReplaceAllString(message, "${1}****")
 	}
+	return truncateAIProfileTestMessage(message, 500)
 }
 
 func truncateAIProfileTestMessage(value string, maxRunes int) string {

@@ -899,7 +899,9 @@ export function fetchCreateAIProfile(payload: Api.Bigo.SaveAIProfilePayload) {
 export function fetchTestAIProfile(payload: Api.Bigo.TestAIProfilePayload) {
   return request.post<Api.Bigo.AIProfileTestResult>({
     url: '/admin/ai-settings/profiles/test',
-    params: payload
+    params: payload,
+    timeout: 40000,
+    showErrorMessage: false
   })
 }
 

@@ -322,6 +322,7 @@ declare namespace Api {
     interface AIProfileTestResult {
       message: string
       latencyMs: number
+      responsePreview: string
     }
 
     interface SaveAIUsageSettingPayload {

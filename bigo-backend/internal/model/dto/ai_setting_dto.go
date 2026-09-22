@@ -24,8 +24,9 @@ type TestAIProfileRequest struct {
 }
 
 type AIProfileTestVO struct {
-	Message   string `json:"message"`
-	LatencyMS int64  `json:"latencyMs"`
+	Message         string `json:"message"`
+	LatencyMS       int64  `json:"latencyMs"`
+	ResponsePreview string `json:"responsePreview"`
 }
 
 type SaveAIUsageSettingRequest struct {
