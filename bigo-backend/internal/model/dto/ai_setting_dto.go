@@ -15,6 +15,19 @@ type SaveAIProfileRequest struct {
 	ClearAPIKey bool   `json:"clearApiKey"`
 }
 
+type TestAIProfileRequest struct {
+	ProfileID   int64  `json:"profileId"`
+	Model       string `json:"model" binding:"required"`
+	BaseURL     string `json:"baseUrl" binding:"required"`
+	APIKey      string `json:"apiKey"`
+	ClearAPIKey bool   `json:"clearApiKey"`
+}
+
+type AIProfileTestVO struct {
+	Message   string `json:"message"`
+	LatencyMS int64  `json:"latencyMs"`
+}
+
 type SaveAIUsageSettingRequest struct {
 	ChatProfileID       int64 `json:"chatProfileId"`
 	MultimodalProfileID int64 `json:"multimodalProfileId"`

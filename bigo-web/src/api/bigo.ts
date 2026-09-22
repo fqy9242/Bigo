@@ -896,6 +896,13 @@ export function fetchCreateAIProfile(payload: Api.Bigo.SaveAIProfilePayload) {
   })
 }
 
+export function fetchTestAIProfile(payload: Api.Bigo.TestAIProfilePayload) {
+  return request.post<Api.Bigo.AIProfileTestResult>({
+    url: '/admin/ai-settings/profiles/test',
+    params: payload
+  })
+}
+
 export function fetchUpdateAIProfile(profileId: number, payload: Api.Bigo.SaveAIProfilePayload) {
   return request.put<Api.Bigo.AIProfile>({
     url: `/admin/ai-settings/profiles/${profileId}`,

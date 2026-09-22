@@ -136,9 +136,35 @@
           </ElCheckbox>
         </ElFormItem>
       </ElForm>
+      <ElAlert
+        v-if="profileTestResult"
+        class="test-result"
+        :type="profileTestResult.type"
+        :title="profileTestResult.message"
+        :closable="false"
+        show-icon
+      />
       <template #footer>
-        <ElButton @click="dialogVisible = false">取消</ElButton>
-        <ElButton type="primary" :loading="profileSaving" @click="saveProfile">保存</ElButton>
+        <div class="dialog-actions">
+          <ElButton
+            :loading="profileTesting"
+            :disabled="profileSaving"
+            @click="testProfile"
+          >
+            测试连接
+          </ElButton>
+          <div>
+            <ElButton :disabled="profileTesting" @click="dialogVisible = false">取消</ElButton>
+            <ElButton
+              type="primary"
+              :loading="profileSaving"
+              :disabled="profileTesting"
+              @click="saveProfile"
+            >
+              保存
+            </ElButton>
+          </div>
+        </div>
       </template>
     </ElDialog>
   </div>
@@ -150,6 +176,7 @@
     fetchCreateAIProfile,
     fetchDeleteAIProfile,
     fetchSaveAIUsage,
+    fetchTestAIProfile,
     fetchUpdateAIProfile
   } from '@/api/bigo'
   import { Plus } from '@element-plus/icons-vue'
@@ -166,6 +193,8 @@
   const loading = ref(false)
   const bindingSaving = ref(false)
   const profileSaving = ref(false)
+  const profileTesting = ref(false)
+  const profileTestResult = ref<{ type: 'success' | 'error'; message: string }>()
   const dialogVisible = ref(false)
   const editingProfile = ref<Api.Bigo.AIProfile>()
   const saved = reactive<Api.Bigo.AISetting>({
@@ -185,6 +214,18 @@
     editingProfile.value?.apiKeyConfigured
       ? `已配置 ${editingProfile.value.maskedApiKey}，留空表示不修改`
       : '请输入 API Key'
+  )
+
+  watch(
+    () => [
+      profileForm.model,
+      profileForm.baseUrl,
+      profileForm.apiKey,
+      profileForm.clearApiKey
+    ],
+    () => {
+      profileTestResult.value = undefined
+    }
   )
 
   function assignSetting(setting: Api.Bigo.AISetting): void {
@@ -209,6 +250,7 @@
   function openCreateDialog(): void {
     editingProfile.value = undefined
     Object.assign(profileForm, emptyProfileForm())
+    profileTestResult.value = undefined
     dialogVisible.value = true
   }
 
@@ -221,7 +263,37 @@
       apiKey: '',
       clearApiKey: false
     })
+    profileTestResult.value = undefined
     dialogVisible.value = true
+  }
+
+  async function testProfile(): Promise<void> {
+    if (!profileForm.model || !profileForm.baseUrl) {
+      ElMessage.warning('请先填写模型名称和接口地址')
+      return
+    }
+    profileTesting.value = true
+    profileTestResult.value = undefined
+    try {
+      const result = await fetchTestAIProfile({
+        profileId: editingProfile.value?.id ?? 0,
+        model: profileForm.model,
+        baseUrl: profileForm.baseUrl,
+        apiKey: profileForm.apiKey,
+        clearApiKey: profileForm.clearApiKey
+      })
+      profileTestResult.value = {
+        type: 'success',
+        message: `${result.message}（${result.latencyMs} ms）`
+      }
+    } catch (error) {
+      profileTestResult.value = {
+        type: 'error',
+        message: error instanceof Error ? error.message : 'AI 请求测试失败'
+      }
+    } finally {
+      profileTesting.value = false
+    }
   }
 
   async function saveProfile(): Promise<void> {
@@ -401,6 +473,15 @@
     width: 100%;
     margin-top: 6px;
   }
+  .test-result {
+    margin-top: 4px;
+  }
+  .dialog-actions {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    justify-content: space-between;
+  }
   @media (max-width: 720px) {
     .settings-page {
       padding: 14px;
@@ -435,6 +516,19 @@
     }
     .profile-url {
       max-width: 100%;
+    }
+    .dialog-actions {
+      align-items: stretch;
+      flex-direction: column;
+      > .el-button {
+        width: 100%;
+      }
+      > div {
+        display: flex;
+        .el-button {
+          flex: 1;
+        }
+      }
     }
   }
 </style>

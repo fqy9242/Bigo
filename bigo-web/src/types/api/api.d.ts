@@ -315,6 +315,15 @@ declare namespace Api {
       name: string
     }
 
+    interface TestAIProfilePayload extends SaveAIProviderSettingPayload {
+      profileId: number
+    }
+
+    interface AIProfileTestResult {
+      message: string
+      latencyMs: number
+    }
+
     interface SaveAIUsageSettingPayload {
       chatProfileId: number
       multimodalProfileId: number

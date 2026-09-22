@@ -15,6 +15,7 @@ func TestAISettingsProfileRoutesRegistered(t *testing.T) {
 	expected := map[string]bool{
 		http.MethodGet + " /api/v1/admin/ai-settings":                        false,
 		http.MethodPost + " /api/v1/admin/ai-settings/profiles":              false,
+		http.MethodPost + " /api/v1/admin/ai-settings/profiles/test":         false,
 		http.MethodPut + " /api/v1/admin/ai-settings/profiles/:profileId":    false,
 		http.MethodDelete + " /api/v1/admin/ai-settings/profiles/:profileId": false,
 		http.MethodPut + " /api/v1/admin/ai-settings/bindings":               false,

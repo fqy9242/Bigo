@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
@@ -12,7 +13,9 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"time"
 
+	"github.com/tmc/langchaingo/llms"
 	"gorm.io/gorm"
 
 	"bigo-backend-go/internal/config"
@@ -25,6 +28,7 @@ const (
 	systemAISettingID              int64 = 1
 	environmentChatProfileID       int64 = -1
 	environmentMultimodalProfileID int64 = -2
+	aiProfileTestTimeout                 = 30 * time.Second
 )
 
 type AISettingsService struct {
@@ -51,6 +55,107 @@ func (s *AISettingsService) Get(userID int64) (*dto.AISettingVO, error) {
 		return nil, err
 	}
 	return s.overview()
+}
+
+func (s *AISettingsService) TestProfile(
+	ctx context.Context,
+	userID int64,
+	req dto.TestAIProfileRequest,
+) (*dto.AIProfileTestVO, error) {
+	if err := ensureSystemAdmin(userID); err != nil {
+		return nil, err
+	}
+	providerRequest := dto.SaveAIProviderSettingRequest{
+		Model:   req.Model,
+		BaseURL: req.BaseURL,
+		APIKey:  req.APIKey,
+	}
+	if err := validateAIProviderSetting("AI 模型", providerRequest); err != nil {
+		return nil, err
+	}
+
+	apiKey := strings.TrimSpace(req.APIKey)
+	if apiKey == "" && !req.ClearAPIKey && req.ProfileID != 0 {
+		stored, err := s.providerConfigForProfileID(req.ProfileID, nil)
+		if err != nil {
+			return nil, err
+		}
+		apiKey = stored.APIKey
+	}
+	provider := config.AIProviderConfig{
+		Model:   strings.TrimSpace(req.Model),
+		BaseURL: strings.TrimRight(strings.TrimSpace(req.BaseURL), "/"),
+		APIKey:  apiKey,
+	}
+	testContext, cancel := context.WithTimeout(ctx, aiProfileTestTimeout)
+	defer cancel()
+	latency, err := testAIProviderRequest(testContext, provider)
+	if err != nil {
+		return nil, formatAIProfileTestError(err, apiKey)
+	}
+	return &dto.AIProfileTestVO{
+		Message:   "连接成功，模型已正常返回响应",
+		LatencyMS: max(latency.Milliseconds(), 1),
+	}, nil
+}
+
+func testAIProviderRequest(ctx context.Context, provider config.AIProviderConfig) (time.Duration, error) {
+	startedAt := time.Now()
+	model, modelName, err := newOpenAIModel(provider, false)
+	if err != nil {
+		return time.Since(startedAt), err
+	}
+	result, err := llms.GenerateFromSinglePrompt(
+		ctx,
+		model,
+		"这是连接测试。请只回复 OK。",
+		llms.WithModel(modelName),
+		llms.WithTemperature(0),
+		llms.WithMaxTokens(64),
+	)
+	latency := time.Since(startedAt)
+	if err != nil {
+		return latency, err
+	}
+	if strings.TrimSpace(result) == "" {
+		return latency, errors.New("AI 返回了空响应")
+	}
+	return latency, nil
+}
+
+func formatAIProfileTestError(err error, apiKey string) error {
+	if err == nil {
+		return nil
+	}
+	message := strings.TrimSpace(err.Error())
+	if apiKey != "" {
+		message = strings.ReplaceAll(message, apiKey, "****")
+	}
+	lower := strings.ToLower(message)
+	switch {
+	case errors.Is(err, context.DeadlineExceeded) || strings.Contains(lower, "deadline exceeded") || strings.Contains(lower, "timeout"):
+		return errors.New("AI 请求超时，请检查接口地址、网络或模型响应速度")
+	case strings.Contains(lower, "401") || strings.Contains(lower, "unauthorized") || strings.Contains(lower, "authentication") || strings.Contains(lower, "invalid api key"):
+		return errors.New("AI 鉴权失败，请检查 API Key 是否正确且仍然有效")
+	case strings.Contains(lower, "403") || strings.Contains(lower, "forbidden"):
+		return errors.New("AI 服务拒绝访问，请检查 API Key 权限和模型授权")
+	case strings.Contains(lower, "404") || strings.Contains(lower, "model not found") || strings.Contains(lower, "does not exist"):
+		return errors.New("AI 接口或模型不存在，请检查 Base URL 和模型名称")
+	case strings.Contains(lower, "429") || strings.Contains(lower, "rate limit") || strings.Contains(lower, "too many requests"):
+		return errors.New("AI 请求被限流，请检查额度或稍后重试")
+	case strings.Contains(lower, "connection refused") || strings.Contains(lower, "no such host") || strings.Contains(lower, "dial tcp") || strings.Contains(lower, "tls"):
+		return errors.New("无法连接 AI 接口，请检查 Base URL、DNS 和 TLS 配置")
+	default:
+		return errors.New("AI 请求失败：" + truncateAIProfileTestMessage(message, 300))
+	}
+}
+
+func truncateAIProfileTestMessage(value string, maxRunes int) string {
+	runes := []rune(value)
+	if len(runes) <= maxRunes {
+		return value
+	}
+	return string(runes[:maxRunes]) + "…"
 }
 
 func (s *AISettingsService) CreateProfile(userID int64, req dto.SaveAIProfileRequest) (*dto.AIProfileVO, error) {

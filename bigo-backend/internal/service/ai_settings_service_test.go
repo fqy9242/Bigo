@@ -1,12 +1,73 @@
 package service
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"bigo-backend-go/internal/config"
 	"bigo-backend-go/internal/model"
 	"bigo-backend-go/internal/model/dto"
 )
+
+func TestAIProfileConnectionRequest(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/chat/completions" {
+			t.Fatalf("unexpected request path: %s", r.URL.Path)
+		}
+		if got := r.Header.Get("Authorization"); got != "Bearer test-secret" {
+			t.Fatalf("unexpected authorization header: %q", got)
+		}
+		var payload struct {
+			Model string `json:"model"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Fatal(err)
+		}
+		if payload.Model != "test-model" {
+			t.Fatalf("unexpected model: %q", payload.Model)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"id":"chatcmpl-test",
+			"object":"chat.completion",
+			"created":1,
+			"model":"test-model",
+			"choices":[{"index":0,"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}],
+			"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}
+		}`))
+	}))
+	defer server.Close()
+
+	latency, err := testAIProviderRequest(context.Background(), config.AIProviderConfig{
+		Model:   "test-model",
+		BaseURL: server.URL + "/v1",
+		APIKey:  "test-secret",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if latency < 0 {
+		t.Fatalf("expected non-negative latency, got %s", latency)
+	}
+}
+
+func TestAIProfileConnectionErrorIsClassifiedAndSecretIsMasked(t *testing.T) {
+	err := formatAIProfileTestError(
+		errors.New("401 Authentication Fails, key test-secret is invalid"),
+		"test-secret",
+	)
+	if !strings.Contains(err.Error(), "鉴权失败") {
+		t.Fatalf("expected authentication error, got %q", err)
+	}
+	if strings.Contains(err.Error(), "test-secret") {
+		t.Fatalf("expected API key to be masked, got %q", err)
+	}
+}
 
 func TestAISettingsAPIKeyEncryptionRoundTrip(t *testing.T) {
 	service := &AISettingsService{encryptionKey: "test-only-key"}
