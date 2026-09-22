@@ -62,6 +62,61 @@ func (model *flakyPaperGradeModel) Call(
 	return "", errors.New("not implemented")
 }
 
+func TestGradeOpenQuestionUsesEightyPointPassingScore(t *testing.T) {
+	tests := []struct {
+		name        string
+		responseRaw string
+		wantScore   int
+		wantCorrect bool
+	}{
+		{
+			name:        "AI correct flag cannot override a score below eighty",
+			responseRaw: `{"score":79,"correct":true,"feedback":"基本正确"}`,
+			wantScore:   79,
+			wantCorrect: false,
+		},
+		{
+			name:        "score at eighty passes even if AI flag is false",
+			responseRaw: `{"score":80,"correct":false,"feedback":"达到通过线"}`,
+			wantScore:   80,
+			wantCorrect: true,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			model := &flakyPaperGradeModel{responseRaw: test.responseRaw}
+			service := &AiService{multimodalLLM: model, multimodalModel: "test-model"}
+			score, correct, feedback, err := service.GradeOpenQuestion(
+				context.Background(),
+				"题干",
+				"参考答案",
+				"解析",
+				"学生作答",
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if score != test.wantScore || correct != test.wantCorrect {
+				t.Fatalf("got score=%d correct=%v, want score=%d correct=%v", score, correct, test.wantScore, test.wantCorrect)
+			}
+			if !test.wantCorrect && !strings.Contains(feedback, "按错题处理") {
+				t.Fatalf("failed AI answer must explain wrong-book handling: %q", feedback)
+			}
+		})
+	}
+}
+
+func TestBuildOpenQuestionGradePromptUsesEightyPointRule(t *testing.T) {
+	prompt := buildOpenQuestionGradePrompt("题干", "参考答案", "解析", "作答")
+	if !strings.Contains(prompt, "分数 >= 80") || !strings.Contains(prompt, "分数 < 80") {
+		t.Fatalf("open-question grading prompt does not contain the 80-point rule: %q", prompt)
+	}
+	if strings.Contains(prompt, "分数 >= 60") {
+		t.Fatalf("open-question grading prompt still contains the obsolete 60-point rule: %q", prompt)
+	}
+}
+
 func TestSelectPaperGradeAnswerImagesPrefersEnhancedWithOriginalFallback(t *testing.T) {
 	originals := []aiImportFilePart{
 		{Name: "page-1.jpg", DataURL: "data:original-1"},

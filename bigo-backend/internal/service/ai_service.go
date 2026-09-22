@@ -56,6 +56,7 @@ const (
 	aiAnswerChoiceBaseMaxTokens   = 256
 	aiAnswerChoiceTokensPerItem   = 64
 	aiAnswerOpenMaxTokens         = 12000
+	aiOpenQuestionPassingScore    = 80
 	aiPaperGradeQuestionsPerBatch = 25
 	aiPaperGradeMaxTokens         = 7000
 	aiPaperGradeQuestionImages    = 12
@@ -861,7 +862,16 @@ func (s *AiService) GradeOpenQuestion(
 	if score > 100 {
 		score = 100
 	}
-	return score, payload.Correct || score >= 60, strings.TrimSpace(payload.Feedback), nil
+	correct := openQuestionScoreIsCorrect(score)
+	feedback := strings.TrimSpace(payload.Feedback)
+	if !correct {
+		feedback = fmt.Sprintf("得分低于 %d 分，按错题处理。%s", aiOpenQuestionPassingScore, feedback)
+	}
+	return score, correct, feedback, nil
+}
+
+func openQuestionScoreIsCorrect(score int) bool {
+	return score >= aiOpenQuestionPassingScore
 }
 
 func (s *AiService) GradePaperImages(
@@ -1451,7 +1461,7 @@ func buildOpenQuestionGradePrompt(
 1. 参考答案只是评分参考，不要求逐字一致。
 2. 题干和学生作答可能是 Markdown，图片内容如已附带图片，请结合图片理解。
 3. 只依据题干、参考答案、解析和学生作答判分，不要编造额外标准。
-4. 分数 >= 60 通常视为 correct=true；严重偏题、空答或核心结论错误应低于 60。
+4. 分数 >= 80 视为 correct=true；分数 < 80 必须返回 correct=false，并按错题处理。
 5. feedback 使用中文，控制在 120 字内。
 
 [题干 Markdown]

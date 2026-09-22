@@ -66,6 +66,19 @@ func TestQuestionIsInWrongBook(t *testing.T) {
 	}
 }
 
+func TestAIOpenAnswerBelowEightyIsWrongBookMaterial(t *testing.T) {
+	correct := openQuestionScoreIsCorrect(79)
+	if correct {
+		t.Fatal("a 79-point AI answer must be marked wrong")
+	}
+	if !questionIsInWrongBook(true, &correct, false) {
+		t.Fatal("a completed AI answer below 80 must be shown as added to the wrong book")
+	}
+	if !openQuestionScoreIsCorrect(80) {
+		t.Fatal("an 80-point AI answer must pass")
+	}
+}
+
 func TestNormalizeAnswerRecordLimit(t *testing.T) {
 	tests := []struct {
 		input int
