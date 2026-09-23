@@ -713,6 +713,95 @@ func (s *WrongBookService) DeleteItem(userID, bookID, itemID int64) error {
 	return nil
 }
 
+func (s *WrongBookService) UpdateItem(
+	userID, bookID, itemID int64,
+	req dto.UpdateWrongBookItemRequest,
+) (*dto.WrongBookItemVO, error) {
+	book, err := s.ensureBookOwner(userID, bookID)
+	if err != nil {
+		return nil, err
+	}
+	var item model.WrongBookItem
+	if err := wrongBookItemsForOwnedBook(repository.DB, *book).Where("id = ?", itemID).
+		First(&item).Error; err != nil {
+		return nil, errors.New("错题不存在")
+	}
+	if err := applyWrongBookItemContentEdit(&item, req); err != nil {
+		return nil, err
+	}
+	if err := repository.DB.Model(&item).Updates(map[string]interface{}{
+		"question_title":     item.QuestionTitle,
+		"question_type":      item.QuestionType,
+		"question_chapter":   item.QuestionChapter,
+		"options_json":       item.OptionsJSON,
+		"answer":             item.Answer,
+		"analysis":           item.Analysis,
+		"use_original_image": item.UseOriginalImage,
+	}).Error; err != nil {
+		return nil, err
+	}
+	return s.buildItemVO(item, time.Now())
+}
+
+func applyWrongBookItemContentEdit(item *model.WrongBookItem, req dto.UpdateWrongBookItemRequest) error {
+	if item.SourceType != wrongBookSourceAI || item.BankID != nil || item.QuestionID != nil {
+		return errors.New("题库关联错题请到题库的题目管理中修改")
+	}
+	title := strings.TrimSpace(req.Title)
+	if title == "" {
+		return errors.New("请输入题干")
+	}
+	if len([]rune(title)) > 20000 {
+		return errors.New("题干不能超过 20000 个字符")
+	}
+	questionType, err := validateEditableWrongBookQuestionType(req.Type)
+	if err != nil {
+		return err
+	}
+	chapter := truncateWrongBookRunes(strings.TrimSpace(req.Chapter), 128)
+	options := cleanOptionList(req.Options)
+	if len(options) > 20 {
+		return errors.New("选项不能超过 20 个")
+	}
+	for _, option := range options {
+		if len([]rune(option)) > 4000 {
+			return errors.New("单个选项不能超过 4000 个字符")
+		}
+	}
+	switch questionType {
+	case "single", "multi":
+		if len(options) < 2 {
+			return errors.New("选择题至少需要 2 个选项")
+		}
+	case "judge":
+		if len(options) < 2 {
+			options = []string{"正确", "错误"}
+		}
+	default:
+		options = []string{}
+	}
+	storedImages := parseStringSlice(item.ImageURLsJSON)
+	useOriginalImage := req.UseOriginalImage && len(storedImages) > 0
+
+	item.QuestionTitle = title
+	item.QuestionType = questionType
+	item.QuestionChapter = chapter
+	item.OptionsJSON = marshalStringSlice(options)
+	item.Answer = strings.TrimSpace(req.Answer)
+	item.Analysis = strings.TrimSpace(req.Analysis)
+	item.UseOriginalImage = &useOriginalImage
+	return nil
+}
+
+func validateEditableWrongBookQuestionType(value string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "single", "multi", "judge", "blank", "open":
+		return strings.ToLower(strings.TrimSpace(value)), nil
+	default:
+		return "", errors.New("请选择正确的题型")
+	}
+}
+
 func (s *WrongBookService) MoveItem(userID, sourceBookID, itemID, targetBookID int64) (*dto.WrongBookItemVO, error) {
 	if sourceBookID == targetBookID {
 		return nil, errors.New("题目已在当前错题本中")
@@ -1386,31 +1475,35 @@ func (s *WrongBookService) buildItemVO(item model.WrongBookItem, now time.Time) 
 		}
 	}
 	options := cleanOptionList(parseStringSlice(item.OptionsJSON))
-	imageURLs := parseStringSlice(item.ImageURLsJSON)
-	if item.SourceType == wrongBookSourceAI && !wrongBookItemUsesOriginalImage(item, options, imageURLs) {
+	storedImageURLs := parseStringSlice(item.ImageURLsJSON)
+	useOriginalImage := wrongBookItemUsesOriginalImage(item, options, storedImageURLs)
+	imageURLs := append([]string(nil), storedImageURLs...)
+	if item.SourceType == wrongBookSourceAI && !useOriginalImage {
 		imageURLs = []string{}
 	}
 	return &dto.WrongBookItemVO{
-		ID:              item.ID,
-		WrongBookID:     item.WrongBookID,
-		BankID:          item.BankID,
-		QuestionID:      item.QuestionID,
-		BankName:        bankName,
-		SourceType:      item.SourceType,
-		Title:           item.QuestionTitle,
-		Type:            item.QuestionType,
-		Chapter:         item.QuestionChapter,
-		Options:         options,
-		Answer:          item.Answer,
-		Analysis:        item.Analysis,
-		ImageURLs:       imageURLs,
-		ReviewStage:     item.ReviewStage,
-		NextReviewAt:    formatOptionalDate(item.NextReviewAt),
-		LastReviewedAt:  formatOptionalTime(item.LastReviewedAt),
-		LastResult:      item.LastResult,
-		Mastered:        item.Mastered,
-		ReminderDue:     !item.Mastered && item.NextReviewAt != nil && item.NextReviewAt.Before(reminderDueDayEnd(now)),
-		ReminderPending: !item.Mastered && item.NextReviewAt != nil,
+		ID:                item.ID,
+		WrongBookID:       item.WrongBookID,
+		BankID:            item.BankID,
+		QuestionID:        item.QuestionID,
+		BankName:          bankName,
+		SourceType:        item.SourceType,
+		Title:             item.QuestionTitle,
+		Type:              item.QuestionType,
+		Chapter:           item.QuestionChapter,
+		Options:           options,
+		Answer:            item.Answer,
+		Analysis:          item.Analysis,
+		ImageURLs:         imageURLs,
+		HasOriginalImages: len(storedImageURLs) > 0,
+		UseOriginalImage:  useOriginalImage,
+		ReviewStage:       item.ReviewStage,
+		NextReviewAt:      formatOptionalDate(item.NextReviewAt),
+		LastReviewedAt:    formatOptionalTime(item.LastReviewedAt),
+		LastResult:        item.LastResult,
+		Mastered:          item.Mastered,
+		ReminderDue:       !item.Mastered && item.NextReviewAt != nil && item.NextReviewAt.Before(reminderDueDayEnd(now)),
+		ReminderPending:   !item.Mastered && item.NextReviewAt != nil,
 	}, nil
 }
 

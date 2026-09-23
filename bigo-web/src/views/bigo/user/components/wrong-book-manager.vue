@@ -123,6 +123,14 @@
                 <ElTag v-else-if="item.mastered" size="small" type="success">已掌握</ElTag>
               </div>
               <div class="item-top-actions">
+                <ElButton
+                  v-if="item.sourceType === 'ai' && !item.bankId && !item.questionId"
+                  link
+                  type="primary"
+                  @click="openItemEditDialog(item)"
+                >
+                  编辑
+                </ElButton>
                 <ElButton link :disabled="books.length < 2" @click="openMoveDialog(item)">
                   移动
                 </ElButton>
@@ -242,6 +250,115 @@
       </template>
     </ElDialog>
 
+    <ElDialog
+      v-model="itemEditDialogVisible"
+      title="编辑自录错题"
+      width="760px"
+      append-to-body
+      destroy-on-close
+      class="wrong-book-item-editor-dialog"
+    >
+      <ElAlert
+        title="修改后会用于错题预览、后续复习和新导出的试卷；已经导出的试卷及阅卷记录保持不变。"
+        type="info"
+        :closable="false"
+        show-icon
+      />
+      <ElForm class="item-edit-form" label-position="top">
+        <div class="item-edit-meta">
+          <ElFormItem label="题型" required>
+            <ElSelect
+              v-model="itemEditForm.type"
+              style="width: 100%"
+              @change="handleItemEditTypeChange"
+            >
+              <ElOption label="单选题" value="single" />
+              <ElOption label="多选题" value="multi" />
+              <ElOption label="判断题" value="judge" />
+              <ElOption label="填空题" value="blank" />
+              <ElOption label="问答题" value="open" />
+            </ElSelect>
+          </ElFormItem>
+          <ElFormItem label="章节">
+            <ElInput v-model="itemEditForm.chapter" maxlength="128" placeholder="可选" />
+          </ElFormItem>
+        </div>
+
+        <ElFormItem label="题干（支持 Markdown / LaTeX）" required>
+          <BigoMarkdownEditor
+            v-model="itemEditForm.title"
+            placeholder="修正识别后的题干，可切换到预览检查公式和排版"
+            :min-height="220"
+            :upload-image="uploadQuestionImage"
+          />
+        </ElFormItem>
+
+        <ElFormItem v-if="itemEditNeedsOptions" label="选项">
+          <div class="item-edit-options">
+            <div
+              v-for="(_option, index) in itemEditForm.options"
+              :key="index"
+              class="item-edit-option"
+            >
+              <span>{{ String.fromCharCode(65 + index) }}</span>
+              <ElInput
+                v-model="itemEditForm.options[index]"
+                :disabled="itemEditForm.type === 'judge'"
+                placeholder="支持 Markdown / LaTeX"
+              />
+              <ElButton
+                v-if="itemEditForm.type !== 'judge'"
+                link
+                type="danger"
+                :disabled="itemEditForm.options.length <= 2"
+                @click="removeItemEditOption(index)"
+              >
+                删除
+              </ElButton>
+            </div>
+            <ElButton
+              v-if="itemEditForm.type !== 'judge' && itemEditForm.options.length < 20"
+              plain
+              @click="addItemEditOption"
+            >
+              添加选项
+            </ElButton>
+          </div>
+        </ElFormItem>
+
+        <ElFormItem label="参考答案（支持 Markdown / LaTeX）">
+          <BigoMarkdownEditor
+            v-model="itemEditForm.answer"
+            placeholder="可留空"
+            :min-height="150"
+            :upload-image="uploadQuestionImage"
+          />
+        </ElFormItem>
+        <ElFormItem label="解析（支持 Markdown / LaTeX）">
+          <BigoMarkdownEditor
+            v-model="itemEditForm.analysis"
+            placeholder="可留空"
+            :min-height="170"
+            :upload-image="uploadQuestionImage"
+          />
+        </ElFormItem>
+
+        <div v-if="editingItem?.hasOriginalImages" class="setting-row original-image-setting">
+          <div>
+            <strong>保留原题图</strong>
+            <small>题目必须依赖图形时开启；文字和公式已修正完整时可关闭，打印会更清晰。</small>
+          </div>
+          <ElSwitch v-model="itemEditForm.useOriginalImage" />
+        </div>
+      </ElForm>
+      <template #footer>
+        <ElButton @click="itemEditDialogVisible = false">取消</ElButton>
+        <ElButton type="primary" :loading="savingItemEdit" @click="saveItemEdit">
+          保存修改
+        </ElButton>
+      </template>
+    </ElDialog>
+
     <ElDialog v-model="exportDialogVisible" title="导出错题练习 PDF" width="460px">
       <ElForm label-position="top">
         <ElFormItem label="导出范围">
@@ -326,6 +443,8 @@
     fetchSetDefaultImportWrongBook,
     fetchTestWrongBookReminder,
     fetchUpdateWrongBook,
+    fetchUpdateWrongBookItem,
+    fetchUploadImage,
     fetchWrongBookItems,
     fetchWrongBooks
   } from '@/api/bigo'
@@ -333,6 +452,7 @@
   import { createLatestRequestGuard } from '@/utils/bigo/latest-request'
   import { renderQuestionMarkdown } from '@/utils/bigo/markdown'
   import { buildPaperDownloadFilename, normalizeWrongBookItem } from '@/utils/bigo/wrong-book'
+  import BigoMarkdownEditor from '@/components/business/bigo-markdown-editor/index.vue'
   import WrongBookAiRecorder from './wrong-book-ai-recorder.vue'
   import '@/assets/styles/core/md.scss'
 
@@ -346,16 +466,19 @@
   const reviewScope = ref<'all' | 'today' | 'tomorrow'>('all')
   const aiRecorderVisible = ref(false)
   const moveDialogVisible = ref(false)
+  const itemEditDialogVisible = ref(false)
   const exportDialogVisible = ref(false)
   const dialogVisible = ref(false)
   const savingBook = ref(false)
   const defaultImportSaving = ref(false)
   const testingEmail = ref(false)
   const movingItem = ref(false)
+  const savingItemEdit = ref(false)
   const exporting = ref(false)
   const exportDueOnly = ref(false)
   const exportIncludeAnswers = ref(false)
   const itemToMove = ref<Api.Bigo.WrongBookItem>()
+  const editingItem = ref<Api.Bigo.WrongBookItem>()
   const moveTargetBookId = ref<number>()
   const editingBook = ref<Api.Bigo.WrongBook>()
   const reminderDaysText = ref('1, 7, 14, 30')
@@ -367,6 +490,15 @@
     reminderDays: [1, 7, 14, 30],
     emailEnabled: false,
     reminderEmail: ''
+  })
+  const itemEditForm = reactive<Api.Bigo.UpdateWrongBookItemRequest>({
+    title: '',
+    type: 'open',
+    chapter: '',
+    options: [],
+    answer: '',
+    analysis: '',
+    useOriginalImage: false
   })
   const selectedBook = computed(() => books.value.find((book) => book.id === selectedBookId.value))
   const defaultImportBookId = computed(
@@ -385,6 +517,9 @@
       ? `移动后将按第 ${target.reminderDays.join('、')} 天的规则，从第一阶段重新复习。`
       : '目标错题本未开启定期复习，移动后不会生成到期提醒。'
   })
+  const itemEditNeedsOptions = computed(() =>
+    ['single', 'multi', 'judge'].includes(itemEditForm.type)
+  )
 
   async function loadBooks(preserveSelection = true): Promise<void> {
     booksLoading.value = true
@@ -513,6 +648,92 @@
     await ElMessageBox.confirm('确定从当前错题本移除这道题吗？', '移除题目', { type: 'warning' })
     await fetchDeleteWrongBookItem(selectedBookId.value, item.id)
     await Promise.all([loadItems(), loadBooks()])
+  }
+  function openItemEditDialog(item: Api.Bigo.WrongBookItem): void {
+    editingItem.value = item
+    const type = normalizeEditableQuestionType(item.type)
+    Object.assign(itemEditForm, {
+      title: item.title || '',
+      type,
+      chapter: item.chapter || '',
+      options:
+        type === 'judge'
+          ? item.options.length >= 2
+            ? [...item.options]
+            : ['正确', '错误']
+          : ['single', 'multi'].includes(type)
+            ? ensureMinimumOptions(item.options)
+            : [],
+      answer: item.answer || '',
+      analysis: item.analysis || '',
+      useOriginalImage: Boolean(item.useOriginalImage)
+    })
+    itemEditDialogVisible.value = true
+  }
+  function normalizeEditableQuestionType(
+    value: string
+  ): Api.Bigo.UpdateWrongBookItemRequest['type'] {
+    return ['single', 'multi', 'judge', 'blank', 'open'].includes(value)
+      ? (value as Api.Bigo.UpdateWrongBookItemRequest['type'])
+      : 'open'
+  }
+  function ensureMinimumOptions(options: string[]): string[] {
+    const result = [...options]
+    while (result.length < 2) result.push('')
+    return result
+  }
+  function handleItemEditTypeChange(type: Api.Bigo.UpdateWrongBookItemRequest['type']): void {
+    if (type === 'judge') {
+      itemEditForm.options = ['正确', '错误']
+    } else if (type === 'single' || type === 'multi') {
+      itemEditForm.options = ensureMinimumOptions(itemEditForm.options)
+    } else {
+      itemEditForm.options = []
+    }
+  }
+  function addItemEditOption(): void {
+    if (itemEditForm.options.length < 20) itemEditForm.options.push('')
+  }
+  function removeItemEditOption(index: number): void {
+    if (itemEditForm.options.length > 2) itemEditForm.options.splice(index, 1)
+  }
+  const uploadQuestionImage = async (file: File): Promise<string> => {
+    const result = await fetchUploadImage(file)
+    return result.url
+  }
+  async function saveItemEdit(): Promise<void> {
+    const bookId = selectedBookId.value
+    const item = editingItem.value
+    if (!bookId || !item) return
+    const title = itemEditForm.title.trim()
+    if (!title) {
+      ElMessage.warning('请输入题干')
+      return
+    }
+    const options = itemEditForm.options.map((option) => option.trim()).filter(Boolean)
+    if (itemEditNeedsOptions.value && options.length < 2) {
+      ElMessage.warning('选择题或判断题至少需要 2 个选项')
+      return
+    }
+    savingItemEdit.value = true
+    try {
+      const updated = normalizeWrongBookItem(
+        await fetchUpdateWrongBookItem(bookId, item.id, {
+          ...itemEditForm,
+          title,
+          chapter: itemEditForm.chapter.trim(),
+          options,
+          answer: itemEditForm.answer.trim(),
+          analysis: itemEditForm.analysis.trim()
+        })
+      )
+      items.value = items.value.map((current) => (current.id === updated.id ? updated : current))
+      itemEditDialogVisible.value = false
+      editingItem.value = undefined
+      ElMessage.success('错题内容已更新，后续复习和新导出的试卷将使用修正内容')
+    } finally {
+      savingItemEdit.value = false
+    }
   }
   function openMoveDialog(item: Api.Bigo.WrongBookItem): void {
     if (!moveTargetBooks.value.length) {
@@ -860,6 +1081,37 @@
     gap: 12px;
     min-height: 180px;
   }
+  .item-edit-form {
+    margin-top: 18px;
+  }
+  .item-edit-meta {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+  }
+  .item-edit-options {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    width: 100%;
+  }
+  .item-edit-option {
+    display: grid;
+    grid-template-columns: 24px minmax(0, 1fr) 42px;
+    gap: 8px;
+    align-items: center;
+    > span {
+      font-weight: 600;
+      color: #475569;
+      text-align: center;
+    }
+  }
+  .original-image-setting {
+    padding: 14px;
+    background: #f8fafc;
+    border: 1px solid #e5e7eb;
+    border-radius: 10px;
+  }
   .review-item {
     padding: 16px;
     border: 1px solid #e5e7eb;
@@ -967,6 +1219,19 @@
     }
     .item-footer .action-row {
       flex-wrap: wrap;
+    }
+    .item-edit-meta {
+      grid-template-columns: 1fr;
+      gap: 0;
+    }
+    .item-edit-option {
+      grid-template-columns: 20px minmax(0, 1fr) 38px;
+      gap: 6px;
+    }
+    :global(.wrong-book-item-editor-dialog) {
+      width: calc(100vw - 24px) !important;
+      margin-top: 12px !important;
+      margin-bottom: 12px !important;
     }
     .ai-recorder-fab {
       right: 16px;

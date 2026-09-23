@@ -235,6 +235,8 @@ declare namespace Api {
       answer: string
       analysis: string
       imageUrls: string[]
+      hasOriginalImages: boolean
+      useOriginalImage: boolean
       reviewStage: number
       nextReviewAt: string
       lastReviewedAt: string
@@ -242,6 +244,16 @@ declare namespace Api {
       mastered: boolean
       reminderDue: boolean
       reminderPending: boolean
+    }
+
+    interface UpdateWrongBookItemRequest {
+      title: string
+      type: 'single' | 'multi' | 'judge' | 'blank' | 'open'
+      chapter: string
+      options: string[]
+      answer: string
+      analysis: string
+      useOriginalImage: boolean
     }
 
     interface WrongBookAIMessage {

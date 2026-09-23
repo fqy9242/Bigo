@@ -34,6 +34,7 @@ func (h *WrongBookHandler) RegisterRoutes(r *gin.RouterGroup) {
 		group.POST("/:bookId/papers/:paperId/grade", h.GradePaperImages)
 		group.GET("/:bookId/items", h.ListItems)
 		group.POST("/:bookId/items", h.AddQuestion)
+		group.PUT("/:bookId/items/:itemId", h.UpdateItem)
 		group.DELETE("/:bookId/items/:itemId", h.DeleteItem)
 		group.POST("/:bookId/items/:itemId/move", h.MoveItem)
 		group.POST("/:bookId/items/:itemId/review", h.ReviewItem)
@@ -302,6 +303,28 @@ func (h *WrongBookHandler) DeleteItem(c *gin.Context) {
 		return
 	}
 	response.Success(c, true)
+}
+
+func (h *WrongBookHandler) UpdateItem(c *gin.Context) {
+	bookID, ok := positivePathID(c, "bookId")
+	if !ok {
+		return
+	}
+	itemID, ok := positivePathID(c, "itemId")
+	if !ok {
+		return
+	}
+	var req dto.UpdateWrongBookItemRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Error(c, 400, "请填写完整的题目信息")
+		return
+	}
+	result, err := h.service.UpdateItem(c.GetInt64("userID"), bookID, itemID, req)
+	if err != nil {
+		response.Error(c, 400, err.Error())
+		return
+	}
+	response.Success(c, result)
 }
 
 func (h *WrongBookHandler) MoveItem(c *gin.Context) {

@@ -42,6 +42,16 @@ type AddWrongBookQuestionRequest struct {
 	QuestionID int64 `json:"questionId" binding:"required"`
 }
 
+type UpdateWrongBookItemRequest struct {
+	Title            string   `json:"title" binding:"required"`
+	Type             string   `json:"type" binding:"required"`
+	Chapter          string   `json:"chapter"`
+	Options          []string `json:"options"`
+	Answer           string   `json:"answer"`
+	Analysis         string   `json:"analysis"`
+	UseOriginalImage bool     `json:"useOriginalImage"`
+}
+
 type ReviewWrongBookItemRequest struct {
 	Correct bool `json:"correct"`
 }
@@ -56,26 +66,28 @@ type ExportCustomWrongBookPDFRequest struct {
 }
 
 type WrongBookItemVO struct {
-	ID              int64    `json:"id"`
-	WrongBookID     int64    `json:"wrongBookId"`
-	BankID          *int64   `json:"bankId"`
-	QuestionID      *int64   `json:"questionId"`
-	BankName        string   `json:"bankName"`
-	SourceType      string   `json:"sourceType"`
-	Title           string   `json:"title"`
-	Type            string   `json:"type"`
-	Chapter         string   `json:"chapter"`
-	Options         []string `json:"options"`
-	Answer          string   `json:"answer"`
-	Analysis        string   `json:"analysis"`
-	ImageURLs       []string `json:"imageUrls"`
-	ReviewStage     int      `json:"reviewStage"`
-	NextReviewAt    string   `json:"nextReviewAt"`
-	LastReviewedAt  string   `json:"lastReviewedAt"`
-	LastResult      *bool    `json:"lastResult"`
-	Mastered        bool     `json:"mastered"`
-	ReminderDue     bool     `json:"reminderDue"`
-	ReminderPending bool     `json:"reminderPending"`
+	ID                int64    `json:"id"`
+	WrongBookID       int64    `json:"wrongBookId"`
+	BankID            *int64   `json:"bankId"`
+	QuestionID        *int64   `json:"questionId"`
+	BankName          string   `json:"bankName"`
+	SourceType        string   `json:"sourceType"`
+	Title             string   `json:"title"`
+	Type              string   `json:"type"`
+	Chapter           string   `json:"chapter"`
+	Options           []string `json:"options"`
+	Answer            string   `json:"answer"`
+	Analysis          string   `json:"analysis"`
+	ImageURLs         []string `json:"imageUrls"`
+	HasOriginalImages bool     `json:"hasOriginalImages"`
+	UseOriginalImage  bool     `json:"useOriginalImage"`
+	ReviewStage       int      `json:"reviewStage"`
+	NextReviewAt      string   `json:"nextReviewAt"`
+	LastReviewedAt    string   `json:"lastReviewedAt"`
+	LastResult        *bool    `json:"lastResult"`
+	Mastered          bool     `json:"mastered"`
+	ReminderDue       bool     `json:"reminderDue"`
+	ReminderPending   bool     `json:"reminderPending"`
 }
 
 type WrongBookAIMessageVO struct {

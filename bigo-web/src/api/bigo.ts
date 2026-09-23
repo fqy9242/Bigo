@@ -752,6 +752,17 @@ export function fetchDeleteWrongBookItem(bookId: number, itemId: number) {
   return request.del<boolean>({ url: `/wrong-books/${bookId}/items/${itemId}` })
 }
 
+export function fetchUpdateWrongBookItem(
+  bookId: number,
+  itemId: number,
+  payload: Api.Bigo.UpdateWrongBookItemRequest
+) {
+  return request.put<Api.Bigo.WrongBookItem>({
+    url: `/wrong-books/${bookId}/items/${itemId}`,
+    params: payload
+  })
+}
+
 export function fetchMoveWrongBookItem(bookId: number, itemId: number, targetBookId: number) {
   return request.post<Api.Bigo.WrongBookItem>({
     url: `/wrong-books/${bookId}/items/${itemId}/move`,

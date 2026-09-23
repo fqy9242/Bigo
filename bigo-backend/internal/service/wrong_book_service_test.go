@@ -455,6 +455,70 @@ func TestBuildItemVOKeepsHiddenAIImageCollectionsNonNil(t *testing.T) {
 	}
 }
 
+func TestApplyWrongBookItemContentEditUpdatesOnlyEditableContent(t *testing.T) {
+	useOriginalImage := true
+	nextReviewAt := time.Date(2026, time.September, 24, 0, 0, 0, 0, time.Local)
+	item := model.WrongBookItem{
+		ID:               61,
+		SourceType:       wrongBookSourceAI,
+		QuestionTitle:    "识别错误的题干",
+		QuestionType:     "single",
+		OptionsJSON:      `["旧选项一","旧选项二"]`,
+		ImageURLsJSON:    `["https://example.com/source.png"]`,
+		UseOriginalImage: &useOriginalImage,
+		ReviewStage:      2,
+		NextReviewAt:     &nextReviewAt,
+		Mastered:         false,
+	}
+
+	err := applyWrongBookItemContentEdit(&item, dto.UpdateWrongBookItemRequest{
+		Title:            `修正后的 $f(x)=x^2$ 题干`,
+		Type:             "multi",
+		Chapter:          "函数",
+		Options:          []string{"A. 选项一", "B. 选项二", "C. 选项三"},
+		Answer:           "A, C",
+		Analysis:         "修正后的解析",
+		UseOriginalImage: false,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if item.QuestionTitle != `修正后的 $f(x)=x^2$ 题干` || item.QuestionType != "multi" {
+		t.Fatalf("unexpected edited item: %+v", item)
+	}
+	if item.OptionsJSON != `["选项一","选项二","选项三"]` {
+		t.Fatalf("expected normalized options, got %s", item.OptionsJSON)
+	}
+	if item.UseOriginalImage == nil || *item.UseOriginalImage {
+		t.Fatal("expected original image to be disabled")
+	}
+	if item.ReviewStage != 2 || item.NextReviewAt == nil || !item.NextReviewAt.Equal(nextReviewAt) || item.Mastered {
+		t.Fatalf("content edit must preserve review progress: %+v", item)
+	}
+	questions := wrongBookPaperQuestions([]model.WrongBookItem{item})
+	if len(questions) != 1 || strings.Contains(questions[0].Title, "source.png") {
+		t.Fatalf("expected future papers to use corrected text without the original image, got %#v", questions)
+	}
+}
+
+func TestApplyWrongBookItemContentEditRejectsLinkedQuestion(t *testing.T) {
+	bankID, questionID := int64(3), int64(9)
+	item := model.WrongBookItem{
+		SourceType:   wrongBookSourceManual,
+		BankID:       &bankID,
+		QuestionID:   &questionID,
+		QuestionType: "single",
+	}
+	err := applyWrongBookItemContentEdit(&item, dto.UpdateWrongBookItemRequest{
+		Title:   "不应被修改",
+		Type:    "single",
+		Options: []string{"A", "B"},
+	})
+	if err == nil {
+		t.Fatal("expected linked wrong-book item edit to be rejected")
+	}
+}
+
 func TestBuildItemVONormalizesExistingOptionLabels(t *testing.T) {
 	item := model.WrongBookItem{
 		ID:            50,
