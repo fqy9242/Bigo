@@ -44,6 +44,9 @@ func (s *WrongBookService) List(userID int64) ([]dto.WrongBookVO, error) {
 	if err != nil {
 		return nil, err
 	}
+	if _, err := s.ensureDefaultImportBook(userID); err != nil {
+		return nil, err
+	}
 	if err := s.syncLegacyItems(userID, defaultBook); err != nil {
 		return nil, err
 	}
@@ -144,6 +147,20 @@ func (s *WrongBookService) Update(userID, bookID int64, req dto.UpdateWrongBookR
 	return s.buildBookVO(*book)
 }
 
+func (s *WrongBookService) SetDefaultImport(userID, bookID int64) (*dto.WrongBookVO, error) {
+	book, err := s.ensureBookOwner(userID, bookID)
+	if err != nil {
+		return nil, err
+	}
+	if err := repository.DB.Transaction(func(tx *gorm.DB) error {
+		return setDefaultImportBook(tx, userID, bookID)
+	}); err != nil {
+		return nil, err
+	}
+	book.IsImportDefault = true
+	return s.buildBookVO(*book)
+}
+
 func (s *WrongBookService) Delete(userID, bookID int64) error {
 	book, err := s.ensureBookOwner(userID, bookID)
 	if err != nil {
@@ -151,6 +168,13 @@ func (s *WrongBookService) Delete(userID, bookID int64) error {
 	}
 	if book.IsDefault {
 		return errors.New("默认错题本不能删除")
+	}
+	var fallbackBook *model.WrongBook
+	if book.IsImportDefault {
+		fallbackBook, err = s.ensureDefaultBook(userID)
+		if err != nil {
+			return err
+		}
 	}
 	var ownedPaperIDs []int64
 	if err := repository.DB.Model(&model.PaperExam{}).
@@ -162,6 +186,11 @@ func (s *WrongBookService) Delete(userID, bookID int64) error {
 		return err
 	}
 	return repository.DB.Transaction(func(tx *gorm.DB) error {
+		if fallbackBook != nil {
+			if err := setDefaultImportBook(tx, userID, fallbackBook.ID); err != nil {
+				return err
+			}
+		}
 		var paperIDs []int64
 		if err := tx.Unscoped().Model(&model.PaperExam{}).
 			Where("user_id = ? AND source_type = ? AND source_id = ?", userID, paperSourceWrongBook, book.ID).
@@ -746,7 +775,7 @@ func (s *WrongBookService) ReviewItem(userID, bookID, itemID int64, correct bool
 func (s *WrongBookService) RecordQuestionResult(userID, bankID, questionID int64, correct bool) error {
 	now := time.Now()
 	if !correct {
-		book, err := s.ensureDefaultBook(userID)
+		book, err := s.ensureDefaultImportBook(userID)
 		if err != nil {
 			return err
 		}
@@ -778,17 +807,19 @@ func (s *WrongBookService) RecordQuestionResult(userID, bankID, questionID int64
 	return nil
 }
 
-func (s *WrongBookService) AddQuestionToDefault(userID, bankID, questionID int64) error {
-	book, err := s.ensureDefaultBook(userID)
+func (s *WrongBookService) AddQuestionToImportBook(userID, bankID, questionID int64) (*model.WrongBook, error) {
+	book, err := s.ensureDefaultImportBook(userID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	question, err := DefaultBankService.getBankQuestion(bankID, questionID)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	_, err = s.upsertLinkedQuestion(repository.DB, userID, *book, question, wrongBookSourceManual, true)
-	return err
+	if _, err = s.upsertLinkedQuestion(repository.DB, userID, *book, question, wrongBookSourceManual, true); err != nil {
+		return nil, err
+	}
+	return book, nil
 }
 
 func (s *WrongBookService) AIHistory(userID, bookID int64) ([]dto.WrongBookAIMessageVO, error) {
@@ -1087,6 +1118,7 @@ func (s *WrongBookService) ensureDefaultBook(userID int64) (*model.WrongBook, er
 		Name:             "默认错题本",
 		Description:      "自动收录答错和主动收藏的题目",
 		IsDefault:        true,
+		IsImportDefault:  true,
 		DefaultKey:       &key,
 		ReminderDaysJSON: marshalReminderDays(defaultWrongBookReminderDays),
 		ReminderEmail:    reminderEmail,
@@ -1097,6 +1129,38 @@ func (s *WrongBookService) ensureDefaultBook(userID int64) (*model.WrongBook, er
 		return nil, err
 	}
 	return &book, nil
+}
+
+func (s *WrongBookService) ensureDefaultImportBook(userID int64) (*model.WrongBook, error) {
+	defaultBook, err := s.ensureDefaultBook(userID)
+	if err != nil {
+		return nil, err
+	}
+	var book model.WrongBook
+	if err := repository.DB.Where("user_id = ? AND is_import_default = ?", userID, true).
+		Order("updated_at desc, id desc").First(&book).Error; err == nil {
+		return &book, nil
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, err
+	}
+	if err := repository.DB.Model(&model.WrongBook{}).
+		Where("id = ? AND user_id = ?", defaultBook.ID, userID).
+		Update("is_import_default", true).Error; err != nil {
+		return nil, err
+	}
+	defaultBook.IsImportDefault = true
+	return defaultBook, nil
+}
+
+func setDefaultImportBook(db *gorm.DB, userID, bookID int64) error {
+	if err := db.Model(&model.WrongBook{}).
+		Where("user_id = ? AND is_import_default = ?", userID, true).
+		Update("is_import_default", false).Error; err != nil {
+		return err
+	}
+	return db.Model(&model.WrongBook{}).
+		Where("id = ? AND user_id = ?", bookID, userID).
+		Update("is_import_default", true).Error
 }
 
 func (s *WrongBookService) ensureBookOwner(userID, bookID int64) (*model.WrongBook, error) {
@@ -1302,6 +1366,7 @@ func (s *WrongBookService) buildBookVO(book model.WrongBook) (*dto.WrongBookVO, 
 		Name:            book.Name,
 		Description:     book.Description,
 		IsDefault:       book.IsDefault,
+		IsImportDefault: book.IsImportDefault,
 		ReminderEnabled: book.ReminderEnabled,
 		ReminderDays:    parseReminderDays(book.ReminderDaysJSON),
 		EmailEnabled:    book.EmailEnabled,

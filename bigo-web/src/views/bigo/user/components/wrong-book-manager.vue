@@ -2,9 +2,23 @@
   <section class="book-manager">
     <header class="manager-header">
       <div><h2>自定义错题本</h2></div>
-      <ElButton type="primary" @click="openCreateDialog"
-        ><ElIcon><Plus /></ElIcon>新建错题本</ElButton
-      >
+      <div class="manager-actions">
+        <label class="default-import-setting">
+          <span>默认导入</span>
+          <ElSelect
+            :model-value="defaultImportBookId"
+            :loading="defaultImportSaving"
+            :disabled="!books.length || defaultImportSaving"
+            placeholder="选择错题本"
+            @change="changeDefaultImportBook"
+          >
+            <ElOption v-for="book in books" :key="book.id" :label="book.name" :value="book.id" />
+          </ElSelect>
+        </label>
+        <ElButton type="primary" @click="openCreateDialog"
+          ><ElIcon><Plus /></ElIcon>新建错题本</ElButton
+        >
+      </div>
     </header>
 
     <div v-loading="booksLoading" class="manager-grid">
@@ -20,10 +34,13 @@
             ><ElIcon><Notebook /></ElIcon
           ></span>
           <span class="book-copy">
-            <strong
-              >{{ book.name }}
-              <ElTag v-if="book.isDefault" size="small" effect="plain">默认</ElTag></strong
-            >
+            <strong>
+              {{ book.name }}
+              <ElTag v-if="book.isDefault" size="small" effect="plain">系统</ElTag>
+              <ElTag v-if="book.isImportDefault" size="small" type="success" effect="plain">
+                默认导入
+              </ElTag>
+            </strong>
             <small>{{ book.itemCount }} 道待巩固 · {{ book.dueCount }} 道到期</small>
           </span>
           <ElBadge v-if="book.dueCount" :value="book.dueCount" />
@@ -35,6 +52,8 @@
           <div>
             <div class="title-row"
               ><h3>{{ selectedBook.name }}</h3
+              ><ElTag v-if="selectedBook.isImportDefault" type="success" effect="plain"
+                >默认导入</ElTag
               ><ElTag :type="selectedBook.reminderEnabled ? 'success' : 'info'" effect="plain">{{
                 selectedBook.reminderEnabled ? '定期复习已开启' : '未开启提醒'
               }}</ElTag></div
@@ -187,7 +206,7 @@
     >
       <WrongBookAiRecorder
         :books="books"
-        :initial-book-id="selectedBookId"
+        :initial-book-id="defaultImportBookId"
         @recorded="handleAIRecorded"
       />
     </ElDrawer>
@@ -304,6 +323,7 @@
     fetchExportCustomWrongBookPdf,
     fetchMoveWrongBookItem,
     fetchReviewWrongBookItem,
+    fetchSetDefaultImportWrongBook,
     fetchTestWrongBookReminder,
     fetchUpdateWrongBook,
     fetchWrongBookItems,
@@ -329,6 +349,7 @@
   const exportDialogVisible = ref(false)
   const dialogVisible = ref(false)
   const savingBook = ref(false)
+  const defaultImportSaving = ref(false)
   const testingEmail = ref(false)
   const movingItem = ref(false)
   const exporting = ref(false)
@@ -348,6 +369,9 @@
     reminderEmail: ''
   })
   const selectedBook = computed(() => books.value.find((book) => book.id === selectedBookId.value))
+  const defaultImportBookId = computed(
+    () => books.value.find((book) => book.isImportDefault)?.id || books.value[0]?.id
+  )
   const moveTargetBooks = computed(() =>
     books.value.filter((book) => book.id !== selectedBookId.value)
   )
@@ -461,6 +485,18 @@
       ElMessage.success(editingBook.value ? '错题本设置已保存' : '错题本已创建')
     } finally {
       savingBook.value = false
+    }
+  }
+
+  async function changeDefaultImportBook(bookId: number): Promise<void> {
+    if (!bookId || bookId === defaultImportBookId.value) return
+    defaultImportSaving.value = true
+    try {
+      const book = await fetchSetDefaultImportWrongBook(bookId)
+      await loadBooks()
+      ElMessage.success(`新增错题将默认进入“${book.name}”`)
+    } finally {
+      defaultImportSaving.value = false
     }
   }
 
@@ -675,6 +711,19 @@
       font-weight: 700;
       color: #64748b;
       letter-spacing: 0.12em;
+    }
+  }
+  .manager-actions,
+  .default-import-setting {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+  }
+  .default-import-setting {
+    font-size: 12px;
+    color: #64748b;
+    :deep(.el-select) {
+      width: 180px;
     }
   }
   .manager-grid {
@@ -903,6 +952,18 @@
       gap: 12px;
       align-items: stretch;
       flex-direction: column;
+    }
+    .manager-actions,
+    .default-import-setting {
+      width: 100%;
+    }
+    .manager-actions {
+      align-items: stretch;
+      flex-direction: column;
+    }
+    .default-import-setting :deep(.el-select) {
+      flex: 1;
+      width: auto;
     }
     .item-footer .action-row {
       flex-wrap: wrap;

@@ -193,6 +193,8 @@ declare namespace Api {
     interface WrongBookStatus {
       questionId: number
       inWrongBook: boolean
+      wrongBookId: number
+      wrongBookName: string
     }
 
     interface WrongBook {
@@ -200,6 +202,7 @@ declare namespace Api {
       name: string
       description: string
       isDefault: boolean
+      isImportDefault: boolean
       reminderEnabled: boolean
       reminderDays: number[]
       emailEnabled: boolean

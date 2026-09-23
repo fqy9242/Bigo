@@ -184,8 +184,10 @@ type QuestionAnswerRecordVO struct {
 }
 
 type WrongBookStatusVO struct {
-	QuestionID  int64 `json:"questionId"`
-	InWrongBook bool  `json:"inWrongBook"`
+	QuestionID    int64  `json:"questionId"`
+	InWrongBook   bool   `json:"inWrongBook"`
+	WrongBookID   int64  `json:"wrongBookId"`
+	WrongBookName string `json:"wrongBookName"`
 }
 
 type QuestionImportResultVO struct {

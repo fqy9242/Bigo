@@ -1352,7 +1352,7 @@
       const result = await fetchAddQuestionToWrongBook(bankId.value, questionId)
       if (result.inWrongBook) {
         updateLocalQuestionWrongBook(questionId)
-        ElMessage.success('已加入错题本')
+        ElMessage.success(result.wrongBookName ? `已加入“${result.wrongBookName}”` : '已加入错题本')
       }
     } finally {
       wrongBookAdding.value = false

@@ -1083,13 +1083,16 @@ func (s *BankService) AddQuestionToWrongBook(userID int64, bankID int64, questio
 		FirstOrCreate(&bookmark).Error; err != nil {
 		return nil, err
 	}
-	if err := DefaultWrongBookService.AddQuestionToDefault(userID, bankID, questionID); err != nil {
+	targetBook, err := DefaultWrongBookService.AddQuestionToImportBook(userID, bankID, questionID)
+	if err != nil {
 		return nil, err
 	}
 
 	return &dto.WrongBookStatusVO{
-		QuestionID:  questionID,
-		InWrongBook: true,
+		QuestionID:    questionID,
+		InWrongBook:   true,
+		WrongBookID:   targetBook.ID,
+		WrongBookName: targetBook.Name,
 	}, nil
 }
 

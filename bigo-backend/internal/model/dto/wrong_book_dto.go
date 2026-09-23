@@ -23,6 +23,7 @@ type WrongBookVO struct {
 	Name            string `json:"name"`
 	Description     string `json:"description"`
 	IsDefault       bool   `json:"isDefault"`
+	IsImportDefault bool   `json:"isImportDefault"`
 	ReminderEnabled bool   `json:"reminderEnabled"`
 	ReminderDays    []int  `json:"reminderDays"`
 	EmailEnabled    bool   `json:"emailEnabled"`
@@ -30,6 +31,10 @@ type WrongBookVO struct {
 	ItemCount       int64  `json:"itemCount"`
 	DueCount        int64  `json:"dueCount"`
 	MasteredCount   int64  `json:"masteredCount"`
+}
+
+type SetDefaultImportWrongBookRequest struct {
+	BookID int64 `json:"bookId" binding:"required"`
 }
 
 type AddWrongBookQuestionRequest struct {

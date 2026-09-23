@@ -25,6 +25,7 @@ func (h *WrongBookHandler) RegisterRoutes(r *gin.RouterGroup) {
 	{
 		group.GET("", h.List)
 		group.POST("", h.Create)
+		group.PUT("/default-import", h.SetDefaultImport)
 		group.PUT("/:bookId", h.Update)
 		group.DELETE("/:bookId", h.Delete)
 		group.POST("/:bookId/export", h.ExportPDF)
@@ -40,6 +41,20 @@ func (h *WrongBookHandler) RegisterRoutes(r *gin.RouterGroup) {
 		group.GET("/:bookId/ai/history", h.AIHistory)
 		group.POST("/:bookId/ai-add", h.AIAdd)
 	}
+}
+
+func (h *WrongBookHandler) SetDefaultImport(c *gin.Context) {
+	var req dto.SetDefaultImportWrongBookRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Error(c, 400, "请选择默认导入错题本")
+		return
+	}
+	result, err := h.service.SetDefaultImport(c.GetInt64("userID"), req.BookID)
+	if err != nil {
+		response.Error(c, 400, err.Error())
+		return
+	}
+	response.Success(c, result)
 }
 
 func (h *WrongBookHandler) AIHistory(c *gin.Context) {

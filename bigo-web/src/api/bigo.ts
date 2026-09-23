@@ -641,6 +641,13 @@ export function fetchUpdateWrongBook(bookId: number, payload: Api.Bigo.SaveWrong
   return request.put<Api.Bigo.WrongBook>({ url: `/wrong-books/${bookId}`, params: payload })
 }
 
+export function fetchSetDefaultImportWrongBook(bookId: number) {
+  return request.put<Api.Bigo.WrongBook>({
+    url: '/wrong-books/default-import',
+    params: { bookId }
+  })
+}
+
 export function fetchDeleteWrongBook(bookId: number) {
   return request.del<boolean>({ url: `/wrong-books/${bookId}` })
 }

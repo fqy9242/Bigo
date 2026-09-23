@@ -10,6 +10,7 @@ type WrongBook struct {
 	Name             string  `gorm:"column:name;type:varchar(64);not null" json:"name"`
 	Description      string  `gorm:"column:description;type:varchar(255)" json:"description"`
 	IsDefault        bool    `gorm:"column:is_default;not null;default:false;index" json:"isDefault"`
+	IsImportDefault  bool    `gorm:"column:is_import_default;not null;default:false;index" json:"isImportDefault"`
 	DefaultKey       *string `gorm:"column:default_key;type:varchar(64);uniqueIndex" json:"-"`
 	ReminderEnabled  bool    `gorm:"column:reminder_enabled;not null;default:false" json:"reminderEnabled"`
 	ReminderDaysJSON string  `gorm:"column:reminder_days_json;type:varchar(255);not null" json:"-"`
