@@ -351,8 +351,72 @@ func TestWrongBookPaperQuestionsRespectAIImageFallbackDecision(t *testing.T) {
 		UseOriginalImage: &useOriginalImage,
 	}})
 
-	if len(questions) != 1 || questions[0].Title != "![](https://example.com/full-question.png)" {
-		t.Fatalf("expected AI fallback decision to retain original image, got %#v", questions)
+	if len(questions) != 1 ||
+		!strings.Contains(questions[0].Title, "设函数") ||
+		!strings.Contains(questions[0].Title, "full-question.png") {
+		t.Fatalf("expected complete OCR and required image to be exported together, got %#v", questions)
+	}
+}
+
+func TestWrongBookPaperQuestionsKeepsCompleteOCRWithRequiredImage(t *testing.T) {
+	useOriginalImage := true
+	questions := wrongBookPaperQuestions([]model.WrongBookItem{{
+		ID:               10,
+		SourceType:       wrongBookSourceAI,
+		QuestionTitle:    "如图所示，求图中数据结构的遍历顺序。",
+		QuestionType:     "open",
+		ImageURLsJSON:    `["https://example.com/question-crop.jpg"]`,
+		UseOriginalImage: &useOriginalImage,
+	}})
+
+	if len(questions) != 1 {
+		t.Fatalf("expected one question, got %d", len(questions))
+	}
+	if !strings.Contains(questions[0].Title, "求图中数据结构的遍历顺序") {
+		t.Fatalf("expected complete OCR text to remain in hybrid output, got %q", questions[0].Title)
+	}
+	if !strings.Contains(questions[0].Title, "question-crop.jpg") {
+		t.Fatalf("expected required question crop to remain, got %q", questions[0].Title)
+	}
+}
+
+func TestWrongBookStoredQuestionImagesOmitsOriginalWhenOCRIsComplete(t *testing.T) {
+	useOriginalImage, imageURLs := wrongBookStoredQuestionImages(
+		dto.AIQuestionDraftVO{
+			Title:   `设函数 $f(x)=x^2$，求 $f'(x)$。`,
+			Type:    "open",
+			Options: []string{},
+		},
+		1,
+		nil,
+		[]string{"https://example.com/upload.jpg"},
+	)
+
+	if useOriginalImage {
+		t.Fatal("expected complete OCR-only question not to retain the uploaded image")
+	}
+	if len(imageURLs) != 0 {
+		t.Fatalf("expected no stored question images, got %#v", imageURLs)
+	}
+}
+
+func TestWrongBookStoredQuestionImagesFallsBackToUploadedImage(t *testing.T) {
+	useOriginalImage, imageURLs := wrongBookStoredQuestionImages(
+		dto.AIQuestionDraftVO{
+			Title:   "[无法识别] 题干不完整",
+			Type:    "single",
+			Options: []string{"A. 选项不完整"},
+		},
+		1,
+		nil,
+		[]string{"https://example.com/upload.jpg"},
+	)
+
+	if !useOriginalImage {
+		t.Fatal("expected incomplete OCR question to retain an image")
+	}
+	if len(imageURLs) != 1 || imageURLs[0] != "https://example.com/upload.jpg" {
+		t.Fatalf("expected original image fallback, got %#v", imageURLs)
 	}
 }
 

@@ -389,6 +389,15 @@ declare namespace Api {
       analysis?: string
       subQuestions?: OpenSubQuestion[]
       useOriginalImage?: boolean
+      imageRegions?: AIQuestionImageRegion[]
+    }
+
+    interface AIQuestionImageRegion {
+      imageIndex: number
+      x: number
+      y: number
+      width: number
+      height: number
     }
 
     interface AIQuestionParseResult {

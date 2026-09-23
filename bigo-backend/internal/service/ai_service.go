@@ -82,6 +82,7 @@ type aiImportFilePart struct {
 	MIME    string
 	Text    string
 	DataURL string
+	Data    []byte
 }
 
 type aiQuestionImportBatch struct {
@@ -1056,8 +1057,9 @@ func (s *AiService) ParseWrongBookQuestions(
 	messages := []llms.MessageContent{llms.TextParts(
 		schema.ChatMessageTypeSystem,
 		`你是 Bigo 的错题录入助手。请只根据用户本次发送的文字和题图提取需要收录的题目；历史对话仅用于理解用户的补充说明，不得重复提取历史题目。
-必须返回 JSON 对象：{"questions":[{"title":"题干 Markdown","type":"single|multi|judge|blank|open","chapter":"章节，可空","options":["A. ..."],"answer":"答案，可空","analysis":"解析，可空","subQuestions":[],"useOriginalImage":false}],"warnings":[]}。questions 数组中的每一项必须是 JSON 对象，禁止返回字符串。
+必须返回 JSON 对象：{"questions":[{"title":"题干 Markdown","type":"single|multi|judge|blank|open","chapter":"章节，可空","options":["A. ..."],"answer":"答案，可空","analysis":"解析，可空","subQuestions":[],"useOriginalImage":false,"imageRegions":[{"imageIndex":0,"x":0,"y":0,"width":1000,"height":1000}]}],"warnings":[]}。questions 数组中的每一项必须是 JSON 对象，禁止返回字符串。
 只有当题干、公式、表格和全部选项都能被完整准确地还原为 Markdown/LaTeX，且原图不是解题必要信息时，useOriginalImage 才能为 false；任何文字不清、公式结构不确定、选项缺失，或题目依赖图表、拓扑图、电路图、流程图时都必须为 true。LaTeX 必须使用 $...$、$$...$$、\\(...\\) 或 \\[...\\] 定界。
+useOriginalImage=true 时必须返回 imageRegions，只框选该题所需的题干、选项和图形区域，不得把同页其他题目包含进去。imageIndex 是本次上传题图从 0 开始的编号；x、y、width、height 是相对图片宽高的 0-1000 整数坐标，并应保留少量边距。若一道题跨图，可返回多个区域；整张图只有这一道题时才允许使用 0,0,1000,1000。
 图片中有多道题时全部提取；看不清的内容应在 warnings 说明，不得臆造。即使用户只描述了一道错题，也要整理为一条 question。不要输出 JSON 之外的文字。`,
 	)}
 	for _, historyMessage := range history {
@@ -1069,8 +1071,9 @@ func (s *AiService) ParseWrongBookQuestions(
 	}
 
 	currentParts := []llms.ContentPart{llms.TextPart("本次用户说明：\n" + strings.TrimSpace(message))}
-	for _, part := range imageParts {
+	for index, part := range imageParts {
 		if part.DataURL != "" {
+			currentParts = append(currentParts, llms.TextPart(fmt.Sprintf("下面是题图 imageIndex=%d：", index)))
 			currentParts = append(currentParts, llms.ImageURLPart(part.DataURL))
 		}
 	}
@@ -1299,6 +1302,9 @@ func mergeAIQuestionDraft(existing dto.AIQuestionDraftVO, incoming dto.AIQuestio
 	if incoming.UseOriginalImage != nil &&
 		(existing.UseOriginalImage == nil || *incoming.UseOriginalImage) {
 		existing.UseOriginalImage = incoming.UseOriginalImage
+	}
+	if len(incoming.ImageRegions) > 0 && len(existing.ImageRegions) == 0 {
+		existing.ImageRegions = append([]dto.AIQuestionImageRegionVO(nil), incoming.ImageRegions...)
 	}
 
 	return existing
@@ -1920,6 +1926,7 @@ func normalizeAIQuestionDrafts(items []dto.AIQuestionDraftVO) []dto.AIQuestionDr
 			Analysis:         strings.TrimSpace(item.Analysis),
 			SubQuestions:     subQuestions,
 			UseOriginalImage: item.UseOriginalImage,
+			ImageRegions:     append([]dto.AIQuestionImageRegionVO(nil), item.ImageRegions...),
 		})
 	}
 	return results

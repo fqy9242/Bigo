@@ -195,16 +195,25 @@ type QuestionImportResultVO struct {
 	FailureReasons []string `json:"failureReasons"`
 }
 
+type AIQuestionImageRegionVO struct {
+	ImageIndex int `json:"imageIndex"`
+	X          int `json:"x"`
+	Y          int `json:"y"`
+	Width      int `json:"width"`
+	Height     int `json:"height"`
+}
+
 type AIQuestionDraftVO struct {
-	TempID           string              `json:"tempId"`
-	Title            string              `json:"title"`
-	Type             string              `json:"type"`
-	Chapter          string              `json:"chapter"`
-	Options          []string            `json:"options"`
-	Answer           string              `json:"answer"`
-	Analysis         string              `json:"analysis"`
-	SubQuestions     []OpenSubQuestionVO `json:"subQuestions"`
-	UseOriginalImage *bool               `json:"useOriginalImage,omitempty"`
+	TempID           string                    `json:"tempId"`
+	Title            string                    `json:"title"`
+	Type             string                    `json:"type"`
+	Chapter          string                    `json:"chapter"`
+	Options          []string                  `json:"options"`
+	Answer           string                    `json:"answer"`
+	Analysis         string                    `json:"analysis"`
+	SubQuestions     []OpenSubQuestionVO       `json:"subQuestions"`
+	UseOriginalImage *bool                     `json:"useOriginalImage,omitempty"`
+	ImageRegions     []AIQuestionImageRegionVO `json:"imageRegions,omitempty"`
 }
 
 type AIQuestionParseResultVO struct {

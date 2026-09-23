@@ -527,11 +527,12 @@ func wrongBookPaperQuestions(items []model.WrongBookItem) []dto.BankQuestionVO {
 		title := strings.TrimSpace(item.QuestionTitle)
 		imageURLs := parseStringSlice(item.ImageURLsJSON)
 		options := cleanOptionList(parseStringSlice(item.OptionsJSON))
+		textComplete := aiQuestionOCRTextLooksComplete(item.QuestionTitle, item.QuestionType, options)
 		useOriginalImage := wrongBookItemUsesOriginalImage(item, options, imageURLs)
-		if useOriginalImage {
+		if useOriginalImage && !textComplete {
 			title = ""
 			options = nil
-		} else if item.SourceType == wrongBookSourceAI {
+		} else if !useOriginalImage && item.SourceType == wrongBookSourceAI {
 			imageURLs = nil
 		}
 		for _, imageURL := range imageURLs {
@@ -583,7 +584,8 @@ func aiQuestionUsesOriginalImage(question dto.AIQuestionDraftVO, imageCount int)
 	if imageCount == 0 {
 		return false
 	}
-	if !aiQuestionOCRLooksComplete(question.Title, question.Type, question.Options) {
+	if !aiQuestionOCRTextLooksComplete(question.Title, question.Type, question.Options) ||
+		aiQuestionRequiresImage(question.Title) {
 		return true
 	}
 	return question.UseOriginalImage != nil && *question.UseOriginalImage
@@ -597,13 +599,14 @@ func wrongBookItemUsesOriginalImage(
 	if item.SourceType != wrongBookSourceAI || len(imageURLs) == 0 {
 		return false
 	}
-	if !aiQuestionOCRLooksComplete(item.QuestionTitle, item.QuestionType, options) {
+	if !aiQuestionOCRTextLooksComplete(item.QuestionTitle, item.QuestionType, options) ||
+		aiQuestionRequiresImage(item.QuestionTitle) {
 		return true
 	}
 	return item.UseOriginalImage != nil && *item.UseOriginalImage
 }
 
-func aiQuestionOCRLooksComplete(title, questionType string, options []string) bool {
+func aiQuestionOCRTextLooksComplete(title, questionType string, options []string) bool {
 	title = strings.TrimSpace(title)
 	plainTitle := stripPaperText(title)
 	if len([]rune(plainTitle)) < 6 {
@@ -617,14 +620,6 @@ func aiQuestionOCRLooksComplete(title, questionType string, options []string) bo
 			return false
 		}
 	}
-	for _, imageReference := range []string{
-		"根据下图", "根据图中", "观察下图", "如图所示", "见下图", "题图", "拓扑图", "电路图", "流程图", "状态图", "示意图",
-	} {
-		if strings.Contains(plainTitle, imageReference) {
-			return false
-		}
-	}
-
 	typeName := normalizeQuestionType(questionType)
 	if (typeName == "single" || typeName == "multi") && len(cleanOptionList(options)) < 2 {
 		return false
@@ -633,6 +628,18 @@ func aiQuestionOCRLooksComplete(title, questionType string, options []string) bo
 		return false
 	}
 	return true
+}
+
+func aiQuestionRequiresImage(title string) bool {
+	plainTitle := stripPaperText(strings.TrimSpace(title))
+	for _, imageReference := range []string{
+		"根据下图", "根据图中", "观察下图", "如图所示", "见下图", "题图", "拓扑图", "电路图", "流程图", "状态图", "示意图",
+	} {
+		if strings.Contains(plainTitle, imageReference) {
+			return true
+		}
+	}
+	return false
 }
 
 func paperMathSyntaxBalanced(value string) bool {
@@ -849,9 +856,9 @@ func (s *WrongBookService) AIAdd(
 		return nil, err
 	}
 
-	imageURLs := make([]string, 0, len(files))
-	for _, file := range files {
-		uploaded, err := DefaultStorageService.UploadImage(userID, file)
+	imageURLs := make([]string, 0, len(imageParts))
+	for _, part := range imageParts {
+		uploaded, err := DefaultStorageService.UploadImageData(userID, part.Name, part.MIME, part.Data)
 		if err != nil {
 			return nil, fmt.Errorf("题图保存失败: %w", err)
 		}
@@ -861,6 +868,17 @@ func (s *WrongBookService) AIAdd(
 	userContent := message
 	if userContent == "" {
 		userContent = fmt.Sprintf("上传了 %d 张题图，请帮我记录错题。", len(imageURLs))
+	}
+	preparedImageURLs := make(map[string][]string, len(questions))
+	imageWarnings := make([]string, 0)
+	for _, question := range questions {
+		var urls []string
+		if aiQuestionUsesOriginalImage(question, len(imageParts)) {
+			var questionWarnings []string
+			urls, questionWarnings = s.prepareAIQuestionImageURLs(userID, question, imageParts, imageURLs)
+			imageWarnings = append(imageWarnings, questionWarnings...)
+		}
+		preparedImageURLs[wrongBookAIQuestionKey(question)] = urls
 	}
 
 	affected := make([]model.WrongBookItem, 0, len(questions))
@@ -872,6 +890,7 @@ func (s *WrongBookService) AIAdd(
 		}
 		plan := planWrongBookAIImport(questions, existingItems)
 		replyWarnings := append([]string(nil), warnings...)
+		replyWarnings = append(replyWarnings, imageWarnings...)
 		if plan.MergedCount > 0 {
 			replyWarnings = append(replyWarnings, fmt.Sprintf("已合并 %d 条重复识别结果", plan.MergedCount))
 		}
@@ -890,7 +909,12 @@ func (s *WrongBookService) AIAdd(
 			affected = append(affected, plan.RefreshItems[index])
 		}
 		for _, question := range plan.NewQuestions {
-			useOriginalImage := aiQuestionUsesOriginalImage(question, len(imageURLs))
+			useOriginalImage, questionImageURLs := wrongBookStoredQuestionImages(
+				question,
+				len(imageParts),
+				preparedImageURLs,
+				imageURLs,
+			)
 			item := model.WrongBookItem{
 				WrongBookID:      bookID,
 				UserID:           userID,
@@ -901,7 +925,7 @@ func (s *WrongBookService) AIAdd(
 				OptionsJSON:      marshalStringSlice(cleanOptionList(question.Options)),
 				Answer:           strings.TrimSpace(question.Answer),
 				Analysis:         strings.TrimSpace(question.Analysis),
-				ImageURLsJSON:    imageJSON,
+				ImageURLsJSON:    marshalStringSlice(questionImageURLs),
 				UseOriginalImage: &useOriginalImage,
 				NextReviewAt:     firstWrongBookReviewAt(*book, now),
 			}
@@ -974,11 +998,7 @@ func planWrongBookAIImport(
 		question.Title = strings.TrimSpace(question.Title)
 		question.Type = normalizeQuestionType(question.Type)
 		question.Options = cleanOptionList(question.Options)
-		key := wrongBookPaperQuestionKey(dto.BankQuestionVO{
-			Title:   question.Title,
-			Type:    question.Type,
-			Options: question.Options,
-		})
+		key := wrongBookAIQuestionKey(question)
 		if _, duplicatedInBatch := seen[key]; duplicatedInBatch {
 			plan.MergedCount++
 			continue
@@ -991,6 +1011,31 @@ func planWrongBookAIImport(
 		plan.NewQuestions = append(plan.NewQuestions, question)
 	}
 	return plan
+}
+
+func wrongBookAIQuestionKey(question dto.AIQuestionDraftVO) string {
+	return wrongBookPaperQuestionKey(dto.BankQuestionVO{
+		Title:   strings.TrimSpace(question.Title),
+		Type:    normalizeQuestionType(question.Type),
+		Options: cleanOptionList(question.Options),
+	})
+}
+
+func wrongBookStoredQuestionImages(
+	question dto.AIQuestionDraftVO,
+	imageCount int,
+	preparedImageURLs map[string][]string,
+	originalImageURLs []string,
+) (bool, []string) {
+	useOriginalImage := aiQuestionUsesOriginalImage(question, imageCount)
+	if !useOriginalImage {
+		return false, nil
+	}
+	imageURLs := preparedImageURLs[wrongBookAIQuestionKey(question)]
+	if len(imageURLs) == 0 {
+		imageURLs = originalImageURLs
+	}
+	return true, append([]string(nil), imageURLs...)
 }
 
 func wrongBookItemContentKey(item model.WrongBookItem) string {

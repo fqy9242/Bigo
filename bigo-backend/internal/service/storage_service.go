@@ -66,6 +66,28 @@ func (s *StorageService) UploadImage(userID int64, header *multipart.FileHeader)
 	}
 
 	contentType := resolveImageContentType(header, data)
+	return s.UploadImageData(userID, header.Filename, contentType, data)
+}
+
+func (s *StorageService) UploadImageData(
+	userID int64,
+	filename string,
+	contentType string,
+	data []byte,
+) (*dto.UploadImageVO, error) {
+	if err := s.validateOSSConfig(); err != nil {
+		return nil, err
+	}
+	if len(data) == 0 {
+		return nil, errors.New("上传图片为空")
+	}
+	if len(data) > maxUploadImageSize {
+		return nil, errors.New("图片不能超过 10MB")
+	}
+	contentType = strings.TrimSpace(contentType)
+	if !strings.HasPrefix(contentType, "image/") {
+		contentType = http.DetectContentType(data)
+	}
 	ext, err := imageExtension(contentType)
 	if err != nil {
 		return nil, err
@@ -79,7 +101,7 @@ func (s *StorageService) UploadImage(userID int64, header *multipart.FileHeader)
 	return &dto.UploadImageVO{
 		URL:      s.objectURL(objectKey),
 		Key:      objectKey,
-		Filename: header.Filename,
+		Filename: filename,
 	}, nil
 }
 

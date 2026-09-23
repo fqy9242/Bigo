@@ -2436,6 +2436,7 @@ func readAIImportFiles(headers []*multipart.FileHeader, kind string) ([]aiImport
 				Kind:    kind,
 				MIME:    contentType,
 				DataURL: fmt.Sprintf("data:%s;base64,%s", contentType, base64.StdEncoding.EncodeToString(data)),
+				Data:    data,
 			})
 			continue
 		}
