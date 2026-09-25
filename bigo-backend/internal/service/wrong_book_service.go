@@ -556,9 +556,8 @@ func wrongBookPaperQuestions(items []model.WrongBookItem) []dto.BankQuestionVO {
 		title := strings.TrimSpace(item.QuestionTitle)
 		imageURLs := parseStringSlice(item.ImageURLsJSON)
 		options := cleanOptionList(parseStringSlice(item.OptionsJSON))
-		textComplete := aiQuestionOCRTextLooksComplete(item.QuestionTitle, item.QuestionType, options)
 		useOriginalImage := wrongBookItemUsesOriginalImage(item, options, imageURLs)
-		if useOriginalImage && !textComplete {
+		if useOriginalImage {
 			title = ""
 			options = nil
 		} else if !useOriginalImage && item.SourceType == wrongBookSourceAI {

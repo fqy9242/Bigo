@@ -137,7 +137,11 @@
                 <ElButton link type="danger" @click="removeItem(item)">移除</ElButton>
               </div>
             </div>
-            <div class="item-title markdown-body" v-html="renderQuestionMarkdown(item.title)" />
+            <div
+              v-if="!item.useOriginalImage"
+              class="item-title markdown-body"
+              v-html="renderQuestionMarkdown(item.title)"
+            />
             <div v-if="item.imageUrls.length" class="item-images">
               <ElImage
                 v-for="url in item.imageUrls"
@@ -147,7 +151,7 @@
                 fit="cover"
               />
             </div>
-            <ol v-if="item.options.length" class="item-options">
+            <ol v-if="!item.useOriginalImage && item.options.length" class="item-options">
               <li v-for="option in item.options" :key="option">
                 <div class="markdown-body" v-html="renderQuestionMarkdown(option)" />
               </li>
@@ -345,10 +349,13 @@
 
         <div v-if="editingItem?.hasOriginalImages" class="setting-row original-image-setting">
           <div>
-            <strong>保留原题图</strong>
-            <small>题目必须依赖图形时开启；文字和公式已修正完整时可关闭，打印会更清晰。</small>
+            <strong>题目显示方式</strong>
+            <small>原题图和识别文本只会显示一种，避免导出试卷重复。</small>
           </div>
-          <ElSwitch v-model="itemEditForm.useOriginalImage" />
+          <ElRadioGroup v-model="itemEditForm.useOriginalImage" size="small">
+            <ElRadioButton :value="false">识别文本</ElRadioButton>
+            <ElRadioButton :value="true">原题图</ElRadioButton>
+          </ElRadioGroup>
         </div>
       </ElForm>
       <template #footer>

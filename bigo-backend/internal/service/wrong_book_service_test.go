@@ -340,7 +340,7 @@ func TestWrongBookPaperQuestionsUseOriginalImageWhenOCRIsIncomplete(t *testing.T
 	}
 }
 
-func TestWrongBookPaperQuestionsRespectAIImageFallbackDecision(t *testing.T) {
+func TestWrongBookPaperQuestionsUseOnlyOriginalImageWhenExplicitlySelected(t *testing.T) {
 	useOriginalImage := true
 	questions := wrongBookPaperQuestions([]model.WrongBookItem{{
 		ID:               9,
@@ -351,14 +351,18 @@ func TestWrongBookPaperQuestionsRespectAIImageFallbackDecision(t *testing.T) {
 		UseOriginalImage: &useOriginalImage,
 	}})
 
-	if len(questions) != 1 ||
-		!strings.Contains(questions[0].Title, "设函数") ||
-		!strings.Contains(questions[0].Title, "full-question.png") {
-		t.Fatalf("expected complete OCR and required image to be exported together, got %#v", questions)
+	if len(questions) != 1 {
+		t.Fatalf("expected one question, got %d", len(questions))
+	}
+	if questions[0].Title != "![](https://example.com/full-question.png)" {
+		t.Fatalf("expected the selected original image without duplicate OCR text, got %q", questions[0].Title)
+	}
+	if len(questions[0].Options) != 0 {
+		t.Fatalf("expected OCR options to be omitted with the original image, got %#v", questions[0].Options)
 	}
 }
 
-func TestWrongBookPaperQuestionsKeepsCompleteOCRWithRequiredImage(t *testing.T) {
+func TestWrongBookPaperQuestionsUseOnlyOriginalImageWhenQuestionRequiresIt(t *testing.T) {
 	useOriginalImage := true
 	questions := wrongBookPaperQuestions([]model.WrongBookItem{{
 		ID:               10,
@@ -372,11 +376,11 @@ func TestWrongBookPaperQuestionsKeepsCompleteOCRWithRequiredImage(t *testing.T) 
 	if len(questions) != 1 {
 		t.Fatalf("expected one question, got %d", len(questions))
 	}
-	if !strings.Contains(questions[0].Title, "求图中数据结构的遍历顺序") {
-		t.Fatalf("expected complete OCR text to remain in hybrid output, got %q", questions[0].Title)
+	if questions[0].Title != "![](https://example.com/question-crop.jpg)" {
+		t.Fatalf("expected the required original image without duplicate OCR text, got %q", questions[0].Title)
 	}
-	if !strings.Contains(questions[0].Title, "question-crop.jpg") {
-		t.Fatalf("expected required question crop to remain, got %q", questions[0].Title)
+	if len(questions[0].Options) != 0 {
+		t.Fatalf("expected OCR options to be omitted with the original image, got %#v", questions[0].Options)
 	}
 }
 
