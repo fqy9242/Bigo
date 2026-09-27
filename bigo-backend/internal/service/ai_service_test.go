@@ -26,6 +26,31 @@ func (fn roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 	return fn(req)
 }
 
+func TestChatSessionMatchesEntryContext(t *testing.T) {
+	bankID := int64(12)
+	otherBankID := int64(13)
+	tests := []struct {
+		name    string
+		session model.AiChatSession
+		context *int64
+		want    bool
+	}{
+		{name: "daily session from outside", session: model.AiChatSession{ScopeType: aiChatScopeDaily}, want: true},
+		{name: "bank session hidden outside", session: model.AiChatSession{ScopeType: aiChatScopeBank, ContextBankID: &bankID}, want: false},
+		{name: "same bank session inside", session: model.AiChatSession{ScopeType: aiChatScopeBank, ContextBankID: &bankID}, context: &bankID, want: true},
+		{name: "other bank session hidden inside", session: model.AiChatSession{ScopeType: aiChatScopeBank, ContextBankID: &otherBankID}, context: &bankID, want: false},
+		{name: "daily session hidden inside", session: model.AiChatSession{ScopeType: aiChatScopeDaily}, context: &bankID, want: false},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := chatSessionMatchesContext(test.session, test.context); got != test.want {
+				t.Fatalf("got %v, want %v", got, test.want)
+			}
+		})
+	}
+}
+
 type flakyPaperGradeModel struct {
 	calls       int
 	imageURLs   [][]string

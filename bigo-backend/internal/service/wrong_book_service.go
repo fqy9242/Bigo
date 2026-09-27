@@ -612,11 +612,8 @@ func aiQuestionUsesOriginalImage(question dto.AIQuestionDraftVO, imageCount int)
 	if imageCount == 0 {
 		return false
 	}
-	if !aiQuestionOCRTextLooksComplete(question.Title, question.Type, question.Options) ||
-		aiQuestionRequiresImage(question.Title) {
-		return true
-	}
-	return question.UseOriginalImage != nil && *question.UseOriginalImage
+	return !aiQuestionOCRTextLooksComplete(question.Title, question.Type, question.Options) ||
+		aiQuestionRequiresImage(question.Title)
 }
 
 func wrongBookItemUsesOriginalImage(
@@ -627,11 +624,11 @@ func wrongBookItemUsesOriginalImage(
 	if item.SourceType != wrongBookSourceAI || len(imageURLs) == 0 {
 		return false
 	}
-	if !aiQuestionOCRTextLooksComplete(item.QuestionTitle, item.QuestionType, options) ||
-		aiQuestionRequiresImage(item.QuestionTitle) {
-		return true
+	if item.ImageChoiceManual {
+		return item.UseOriginalImage != nil && *item.UseOriginalImage
 	}
-	return item.UseOriginalImage != nil && *item.UseOriginalImage
+	return !aiQuestionOCRTextLooksComplete(item.QuestionTitle, item.QuestionType, options) ||
+		aiQuestionRequiresImage(item.QuestionTitle)
 }
 
 func aiQuestionOCRTextLooksComplete(title, questionType string, options []string) bool {
@@ -659,9 +656,12 @@ func aiQuestionOCRTextLooksComplete(title, questionType string, options []string
 }
 
 func aiQuestionRequiresImage(title string) bool {
+	if paperMarkdownImagePattern.MatchString(title) {
+		return true
+	}
 	plainTitle := stripPaperText(strings.TrimSpace(title))
 	for _, imageReference := range []string{
-		"根据下图", "根据图中", "观察下图", "如图所示", "见下图", "题图", "拓扑图", "电路图", "流程图", "状态图", "示意图",
+		"根据下图", "根据图中", "观察下图", "如图所示", "图中所示", "见下图", "题图", "拓扑图", "电路图", "逻辑图", "流程图", "状态图", "时序图", "波形图", "结构图", "示意图",
 	} {
 		if strings.Contains(plainTitle, imageReference) {
 			return true
@@ -729,13 +729,14 @@ func (s *WrongBookService) UpdateItem(
 		return nil, err
 	}
 	if err := repository.DB.Model(&item).Updates(map[string]interface{}{
-		"question_title":     item.QuestionTitle,
-		"question_type":      item.QuestionType,
-		"question_chapter":   item.QuestionChapter,
-		"options_json":       item.OptionsJSON,
-		"answer":             item.Answer,
-		"analysis":           item.Analysis,
-		"use_original_image": item.UseOriginalImage,
+		"question_title":      item.QuestionTitle,
+		"question_type":       item.QuestionType,
+		"question_chapter":    item.QuestionChapter,
+		"options_json":        item.OptionsJSON,
+		"answer":              item.Answer,
+		"analysis":            item.Analysis,
+		"use_original_image":  item.UseOriginalImage,
+		"image_choice_manual": true,
 	}).Error; err != nil {
 		return nil, err
 	}
@@ -789,6 +790,7 @@ func applyWrongBookItemContentEdit(item *model.WrongBookItem, req dto.UpdateWron
 	item.Answer = strings.TrimSpace(req.Answer)
 	item.Analysis = strings.TrimSpace(req.Analysis)
 	item.UseOriginalImage = &useOriginalImage
+	item.ImageChoiceManual = true
 	return nil
 }
 

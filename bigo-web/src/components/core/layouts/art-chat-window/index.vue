@@ -155,7 +155,7 @@
   const loadingHistory = ref(false)
   const practiceContext = ref<AiPracticeContextPayload>()
   const currentSession = ref<Api.Bigo.AiChatSession | null>(null)
-  const recentSessions = ref<Api.Bigo.AiChatSession[]>([])
+  const sessions = ref<Api.Bigo.AiChatSession[]>([])
   const sessionSelection = ref<'current' | number>('current')
   const localMessageId = ref(1)
   const messageContainer = ref<HTMLElement | null>(null)
@@ -166,8 +166,11 @@
   const viewingCurrent = computed(() => sessionSelection.value === 'current')
   const selectedHistoricalSession = computed(() =>
     typeof sessionSelection.value === 'number'
-      ? recentSessions.value.find((session) => session.sessionId === sessionSelection.value)
+      ? sessions.value.find((session) => session.sessionId === sessionSelection.value)
       : undefined
+  )
+  const recentSessions = computed(() =>
+    sessions.value.filter((session) => session.sessionId !== currentSession.value?.sessionId)
   )
   const memoryHint = computed(() => {
     if (selectedHistoricalSession.value) return '最近 7 天会话'
@@ -253,8 +256,8 @@
   async function refreshRecentSessions(): Promise<void> {
     loadingHistory.value = true
     try {
-      const result = await fetchAiHistory(1, 50)
-      recentSessions.value = result.sessions
+      const result = await fetchAiHistory(1, 50, contextBankId.value)
+      sessions.value = result.sessions
     } finally {
       loadingHistory.value = false
     }
@@ -265,7 +268,7 @@
       void loadCurrentSession()
       return
     }
-    const session = recentSessions.value.find((item) => item.sessionId === value)
+    const session = sessions.value.find((item) => item.sessionId === value)
     if (session) {
       applySessionMessages(session)
       scrollToBottom()
@@ -330,7 +333,7 @@
           message: payload.message,
           imageUrl: payload.imageUrl,
           sessionId: typeof requestSelection === 'number' ? requestSelection : undefined,
-          contextBankId: viewingCurrent.value ? contextBankId.value : undefined,
+          contextBankId: contextBankId.value,
           context: viewingCurrent.value ? buildPracticeContext() : undefined
         },
         {
@@ -397,7 +400,9 @@
     practiceContext.value = payload?.questionId ? payload : undefined
     if (previousBankId !== contextBankId.value) {
       sessionSelection.value = 'current'
-      if (isDrawerVisible.value) void loadCurrentSession()
+      if (isDrawerVisible.value) {
+        void Promise.all([loadCurrentSession(), refreshRecentSessions()])
+      }
     }
   }
 

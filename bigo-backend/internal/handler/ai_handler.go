@@ -96,14 +96,10 @@ func (h *AiHandler) ChatStream(c *gin.Context) {
 
 func (h *AiHandler) CurrentSession(c *gin.Context) {
 	userID := c.GetInt64("userID")
-	var contextBankID *int64
-	if rawBankID := c.Query("contextBankId"); rawBankID != "" {
-		bankID, err := strconv.ParseInt(rawBankID, 10, 64)
-		if err != nil || bankID <= 0 {
-			response.Error(c, 400, "题库参数错误")
-			return
-		}
-		contextBankID = &bankID
+	contextBankID, err := parseChatContextBankID(c)
+	if err != nil {
+		response.Error(c, 400, err.Error())
+		return
 	}
 
 	res, err := h.aiService.CurrentSession(userID, contextBankID)
@@ -118,11 +114,28 @@ func (h *AiHandler) History(c *gin.Context) {
 	userID := c.GetInt64("userID")
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "10"))
+	contextBankID, err := parseChatContextBankID(c)
+	if err != nil {
+		response.Error(c, 400, err.Error())
+		return
+	}
 
-	res, err := h.aiService.History(userID, page, limit)
+	res, err := h.aiService.History(userID, page, limit, contextBankID)
 	if err != nil {
 		response.Error(c, 500, err.Error())
 		return
 	}
 	response.Success(c, res)
+}
+
+func parseChatContextBankID(c *gin.Context) (*int64, error) {
+	rawBankID := c.Query("contextBankId")
+	if rawBankID == "" {
+		return nil, nil
+	}
+	bankID, err := strconv.ParseInt(rawBankID, 10, 64)
+	if err != nil || bankID <= 0 {
+		return nil, fmt.Errorf("题库参数错误")
+	}
+	return &bankID, nil
 }

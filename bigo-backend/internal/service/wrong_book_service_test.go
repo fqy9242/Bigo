@@ -340,7 +340,7 @@ func TestWrongBookPaperQuestionsUseOriginalImageWhenOCRIsIncomplete(t *testing.T
 	}
 }
 
-func TestWrongBookPaperQuestionsUseOnlyOriginalImageWhenExplicitlySelected(t *testing.T) {
+func TestWrongBookPaperQuestionsPreferCompleteOCROverAIImageFlag(t *testing.T) {
 	useOriginalImage := true
 	questions := wrongBookPaperQuestions([]model.WrongBookItem{{
 		ID:               9,
@@ -354,11 +354,31 @@ func TestWrongBookPaperQuestionsUseOnlyOriginalImageWhenExplicitlySelected(t *te
 	if len(questions) != 1 {
 		t.Fatalf("expected one question, got %d", len(questions))
 	}
-	if questions[0].Title != "![](https://example.com/full-question.png)" {
-		t.Fatalf("expected the selected original image without duplicate OCR text, got %q", questions[0].Title)
+	if questions[0].Title != `设函数 $f(x)=x^2$，求 $f'(x)$。` {
+		t.Fatalf("expected complete OCR text to take priority over the image flag, got %q", questions[0].Title)
 	}
 	if len(questions[0].Options) != 0 {
-		t.Fatalf("expected OCR options to be omitted with the original image, got %#v", questions[0].Options)
+		t.Fatalf("expected no options for the open question, got %#v", questions[0].Options)
+	}
+}
+
+func TestWrongBookPaperQuestionsRespectManualImageChoice(t *testing.T) {
+	useOriginalImage := true
+	questions := wrongBookPaperQuestions([]model.WrongBookItem{{
+		ID:                11,
+		SourceType:        wrongBookSourceAI,
+		QuestionTitle:     `设函数 $f(x)=x^2$，求 $f'(x)$。`,
+		QuestionType:      "open",
+		ImageURLsJSON:     `["https://example.com/full-question.png"]`,
+		UseOriginalImage:  &useOriginalImage,
+		ImageChoiceManual: true,
+	}})
+
+	if len(questions) != 1 {
+		t.Fatalf("expected one question, got %d", len(questions))
+	}
+	if questions[0].Title != "![](https://example.com/full-question.png)" {
+		t.Fatalf("expected an explicit manual image choice to be preserved, got %q", questions[0].Title)
 	}
 }
 
@@ -385,11 +405,13 @@ func TestWrongBookPaperQuestionsUseOnlyOriginalImageWhenQuestionRequiresIt(t *te
 }
 
 func TestWrongBookStoredQuestionImagesOmitsOriginalWhenOCRIsComplete(t *testing.T) {
+	aiRequestedImage := true
 	useOriginalImage, imageURLs := wrongBookStoredQuestionImages(
 		dto.AIQuestionDraftVO{
-			Title:   `设函数 $f(x)=x^2$，求 $f'(x)$。`,
-			Type:    "open",
-			Options: []string{},
+			Title:            `设函数 $f(x)=x^2$，求 $f'(x)$。`,
+			Type:             "open",
+			Options:          []string{},
+			UseOriginalImage: &aiRequestedImage,
 		},
 		1,
 		nil,

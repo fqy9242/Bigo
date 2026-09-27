@@ -1762,6 +1762,14 @@
     window.addEventListener('keydown', handlePracticeKeydown)
   })
 
+  onActivated(() => {
+    syncAiPracticeContext()
+  })
+
+  onDeactivated(() => {
+    mittBus.emit('setAiPracticeContext', undefined)
+  })
+
   onUnmounted(() => {
     window.removeEventListener('keydown', handlePracticeKeydown)
     saveCurrentQuestionState()

@@ -469,6 +469,9 @@ func (s *AiService) resolveChatTarget(
 		if *req.SessionID <= 0 {
 			return aiChatScope{}, nil, errors.New("会话参数错误")
 		}
+		if _, err := s.resolveChatScope(userID, req.ContextBankID, now); err != nil {
+			return aiChatScope{}, nil, err
+		}
 		var session model.AiChatSession
 		if err := repository.DB.Where(
 			"id = ? AND user_id = ?",
@@ -479,6 +482,9 @@ func (s *AiService) resolveChatTarget(
 				return aiChatScope{}, nil, errors.New("会话不存在或已失效")
 			}
 			return aiChatScope{}, nil, err
+		}
+		if !chatSessionMatchesContext(session, req.ContextBankID) {
+			return aiChatScope{}, nil, errors.New("该会话不属于当前 AI 助教入口")
 		}
 		scope := aiChatScope{
 			ScopeType:     session.ScopeType,
@@ -498,6 +504,13 @@ func (s *AiService) resolveChatTarget(
 		return aiChatScope{}, nil, err
 	}
 	return scope, session, nil
+}
+
+func chatSessionMatchesContext(session model.AiChatSession, contextBankID *int64) bool {
+	if contextBankID == nil {
+		return session.ContextBankID == nil && session.ScopeType != aiChatScopeBank
+	}
+	return session.ContextBankID != nil && *session.ContextBankID == *contextBankID && session.ScopeType != aiChatScopeDaily
 }
 
 func buildBankChatScope(bankID int64, bankName string) aiChatScope {
@@ -844,7 +857,7 @@ func (s *AiService) generateMissingAnswerBatchDirect(
 	return parsed.Answers, nil
 }
 
-func (s *AiService) History(userID int64, page, limit int) (*dto.AiChatHistoryVO, error) {
+func (s *AiService) History(userID int64, page, limit int, contextBankID *int64) (*dto.AiChatHistoryVO, error) {
 	if page <= 0 {
 		page = 1
 	}
@@ -856,14 +869,22 @@ func (s *AiService) History(userID int64, page, limit int) (*dto.AiChatHistoryVO
 	var sessions []model.AiChatSession
 	var total int64
 	since := time.Now().Add(-7 * 24 * time.Hour)
+	if _, err := s.resolveChatScope(userID, contextBankID, time.Now()); err != nil {
+		return nil, err
+	}
 
-	if err := repository.DB.Model(&model.AiChatSession{}).
-		Where("user_id = ? AND updated_at >= ?", userID, since).
+	if err := filterChatHistoryByContext(
+		repository.DB.Model(&model.AiChatSession{}).
+			Where("user_id = ? AND updated_at >= ?", userID, since),
+		contextBankID,
+	).
 		Count(&total).Error; err != nil {
 		return nil, err
 	}
-	if err := repository.DB.
-		Where("user_id = ? AND updated_at >= ?", userID, since).
+	if err := filterChatHistoryByContext(
+		repository.DB.Where("user_id = ? AND updated_at >= ?", userID, since),
+		contextBankID,
+	).
 		Order("updated_at desc").
 		Offset(offset).
 		Limit(limit).
@@ -884,6 +905,13 @@ func (s *AiService) History(userID int64, page, limit int) (*dto.AiChatHistoryVO
 		Sessions: sessionVOs,
 		Total:    total,
 	}, nil
+}
+
+func filterChatHistoryByContext(query *gorm.DB, contextBankID *int64) *gorm.DB {
+	if contextBankID == nil {
+		return query.Where("context_bank_id IS NULL")
+	}
+	return query.Where("context_bank_id = ?", *contextBankID)
 }
 
 func (s *AiService) CurrentSession(userID int64, contextBankID *int64) (*dto.AiChatSessionVO, error) {
@@ -1208,7 +1236,8 @@ func (s *AiService) ParseWrongBookQuestions(
 		schema.ChatMessageTypeSystem,
 		`你是 Bigo 的错题录入助手。请只根据用户本次发送的文字和题图提取需要收录的题目；历史对话仅用于理解用户的补充说明，不得重复提取历史题目。
 必须返回 JSON 对象：{"questions":[{"title":"题干 Markdown","type":"single|multi|judge|blank|open","chapter":"章节，可空","options":["A. ..."],"answer":"答案，可空","analysis":"解析，可空","subQuestions":[],"useOriginalImage":false,"imageRegions":[{"imageIndex":0,"x":0,"y":0,"width":1000,"height":1000}]}],"warnings":[]}。questions 数组中的每一项必须是 JSON 对象，禁止返回字符串。
-只有当题干、公式、表格和全部选项都能被完整准确地还原为 Markdown/LaTeX，且原图不是解题必要信息时，useOriginalImage 才能为 false；任何文字不清、公式结构不确定、选项缺失，或题目依赖图表、拓扑图、电路图、流程图时都必须为 true。LaTeX 必须使用 $...$、$$...$$、\\(...\\) 或 \\[...\\] 定界。
+OCR 文本是最高优先级：必须先尽最大可能把题干、公式、表格和全部选项完整转写为 Markdown/LaTeX，useOriginalImage 默认且优先为 false。复杂公式能够用 LaTeX 表达时不得因为排版复杂而改用图片；表格能够用 Markdown/HTML 表格表达时也不得改用图片。LaTeX 必须使用 $...$、$$...$$、\\(...\\) 或 \\[...\\] 定界。
+只有两种情况允许 useOriginalImage=true：一是关键文字或公式确实模糊到无法可靠辨认，导致题目不完整；二是题目本身依赖无法用文本完整表达的图形信息，例如拓扑图、电路图、流程图、波形图或示意图。轻微不确定应继续转写并写入 warnings，不能直接整题退化为图片。
 useOriginalImage=true 时必须返回 imageRegions，只框选该题所需的题干、选项和图形区域，不得把同页其他题目包含进去。imageIndex 是本次上传题图从 0 开始的编号；x、y、width、height 是相对图片宽高的 0-1000 整数坐标，并应保留少量边距。若一道题跨图，可返回多个区域；整张图只有这一道题时才允许使用 0,0,1000,1000。
 图片中有多道题时全部提取；看不清的内容应在 warnings 说明，不得臆造。即使用户只描述了一道错题，也要整理为一条 question。不要输出 JSON 之外的文字。`,
 	)}

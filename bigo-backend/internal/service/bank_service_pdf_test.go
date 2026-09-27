@@ -6,6 +6,7 @@ import (
 	"errors"
 	"image"
 	"image/color"
+	"image/jpeg"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -301,6 +302,77 @@ func TestBuildPaperPDFConverts16BitPNG(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestNormalizePaperImageAppliesJPEGEXIFOrientation(t *testing.T) {
+	source := image.NewNRGBA(image.Rect(0, 0, 40, 20))
+	source.SetNRGBA(0, 0, color.NRGBA{R: 255, A: 255})
+	var encoded bytes.Buffer
+	if err := jpeg.Encode(&encoded, source, &jpeg.Options{Quality: 95}); err != nil {
+		t.Fatal(err)
+	}
+	data := jpegWithEXIFOrientation(encoded.Bytes(), 6)
+
+	_, width, height, err := normalizePaperImage(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if width != 20 || height != 40 {
+		t.Fatalf("expected EXIF-oriented dimensions 20x40, got %dx%d", width, height)
+	}
+}
+
+func TestNormalizePaperImageRotatesExtremelyTallQuestionCrop(t *testing.T) {
+	source := image.NewGray(image.Rect(0, 0, 40, 240))
+	for index := range source.Pix {
+		source.Pix[index] = 255
+	}
+	var encoded bytes.Buffer
+	if err := png.Encode(&encoded, source); err != nil {
+		t.Fatal(err)
+	}
+
+	_, width, height, err := normalizePaperImage(encoded.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if width != 240 || height != 40 {
+		t.Fatalf("expected suspicious sideways crop to rotate to 240x40, got %dx%d", width, height)
+	}
+}
+
+func TestNormalizePaperImageKeepsOrdinaryPortraitImage(t *testing.T) {
+	source := image.NewGray(image.Rect(0, 0, 120, 180))
+	var encoded bytes.Buffer
+	if err := png.Encode(&encoded, source); err != nil {
+		t.Fatal(err)
+	}
+
+	_, width, height, err := normalizePaperImage(encoded.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if width != 120 || height != 180 {
+		t.Fatalf("expected ordinary portrait image to keep 120x180, got %dx%d", width, height)
+	}
+}
+
+func jpegWithEXIFOrientation(data []byte, orientation byte) []byte {
+	tiff := []byte{
+		'I', 'I', 0x2a, 0x00, 0x08, 0x00, 0x00, 0x00,
+		0x01, 0x00,
+		0x12, 0x01, 0x03, 0x00, 0x01, 0x00, 0x00, 0x00,
+		orientation, 0x00, 0x00, 0x00,
+		0x00, 0x00, 0x00, 0x00,
+	}
+	segment := append([]byte("Exif\x00\x00"), tiff...)
+	length := len(segment) + 2
+	app1 := append([]byte{0xff, 0xe1, byte(length >> 8), byte(length)}, segment...)
+	result := make([]byte, 0, len(data)+len(app1))
+	result = append(result, data[:2]...)
+	result = append(result, app1...)
+	result = append(result, data[2:]...)
+	return result
 }
 
 func TestBuildPaperPDFEmbedsMarkdownImages(t *testing.T) {

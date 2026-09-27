@@ -716,12 +716,13 @@ export async function streamAiChat(
   return result
 }
 
-export function fetchAiHistory(page: number = 1, limit: number = 20) {
+export function fetchAiHistory(page: number = 1, limit: number = 20, contextBankId?: number) {
   return request.get<Api.Bigo.AiHistory>({
     url: '/ai/chat/history',
     params: {
       page,
-      limit
+      limit,
+      contextBankId
     }
   })
 }
