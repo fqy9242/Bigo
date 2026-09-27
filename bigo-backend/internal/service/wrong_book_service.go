@@ -28,6 +28,14 @@ const (
 
 var defaultWrongBookReminderDays = []int{1, 7, 14, 30}
 
+var wrongBookQuestionTypeAliases = map[string][]string{
+	"single": {"single", "single_choice", "single-choice", "radio", "choice", "单选", "单选题"},
+	"multi":  {"multi", "multiple", "multiple_choice", "multiple-choice", "checkbox", "多选", "多选题"},
+	"judge":  {"judge", "boolean", "true_false", "judgement", "判断", "判断题"},
+	"blank":  {"blank", "fill", "fill_blank", "fill-in-the-blank", "填空", "填空题"},
+	"open":   {"open", "qa", "essay", "short_answer", "short-answer", "问答", "问答题", "开放题", "简答", "简答题"},
+}
+
 type WrongBookService struct{}
 
 var DefaultWrongBookService = &WrongBookService{}
@@ -236,7 +244,11 @@ func (s *WrongBookService) AddQuestion(userID, bookID int64, req dto.AddWrongBoo
 	return s.buildItemVO(*item, time.Now())
 }
 
-func (s *WrongBookService) ListItems(userID, bookID int64, reviewScope string, includeMastered bool) ([]dto.WrongBookItemVO, error) {
+func (s *WrongBookService) ListItems(
+	userID, bookID int64,
+	reviewScope, questionType string,
+	includeMastered bool,
+) ([]dto.WrongBookItemVO, error) {
 	book, err := s.ensureBookOwner(userID, bookID)
 	if err != nil {
 		return nil, err
@@ -249,6 +261,10 @@ func (s *WrongBookService) ListItems(userID, bookID int64, reviewScope string, i
 
 	now := time.Now()
 	query := wrongBookItemsForOwnedBook(repository.DB, *book)
+	query, err = filterWrongBookItemsByQuestionType(query, questionType)
+	if err != nil {
+		return nil, err
+	}
 	reviewStart, reviewEnd, err := wrongBookReviewDateRange(reviewScope, now)
 	if err != nil {
 		return nil, err
@@ -275,6 +291,45 @@ func (s *WrongBookService) ListItems(userID, bookID int64, reviewScope string, i
 		result = append(result, *vo)
 	}
 	return result, nil
+}
+
+func NormalizeWrongBookQuestionTypeFilter(value string) (string, error) {
+	questionType := strings.ToLower(strings.TrimSpace(value))
+	if questionType == "" || questionType == "all" {
+		return "all", nil
+	}
+	for canonical, aliases := range wrongBookQuestionTypeAliases {
+		for _, alias := range aliases {
+			if questionType == alias {
+				return canonical, nil
+			}
+		}
+	}
+	return "", errors.New("题型筛选参数错误")
+}
+
+func filterWrongBookItemsByQuestionType(query *gorm.DB, value string) (*gorm.DB, error) {
+	questionType, err := NormalizeWrongBookQuestionTypeFilter(value)
+	if err != nil {
+		return nil, err
+	}
+	if questionType == "all" {
+		return query, nil
+	}
+
+	column := "LOWER(TRIM(COALESCE(question_type, '')))"
+	if questionType != "single" {
+		return query.Where(column+" IN ?", wrongBookQuestionTypeAliases[questionType]), nil
+	}
+
+	// The rest of the system treats empty, unknown and legacy values as single
+	// choice. Keep the filter consistent with normalizeQuestionType instead of
+	// silently hiding those historical questions.
+	nonSingleAliases := make([]string, 0)
+	for _, candidate := range []string{"multi", "judge", "blank", "open"} {
+		nonSingleAliases = append(nonSingleAliases, wrongBookQuestionTypeAliases[candidate]...)
+	}
+	return query.Where(column+" NOT IN ?", nonSingleAliases), nil
 }
 
 func wrongBookReviewDateRange(scope string, now time.Time) (*time.Time, *time.Time, error) {
@@ -1490,7 +1545,7 @@ func (s *WrongBookService) buildItemVO(item model.WrongBookItem, now time.Time) 
 		BankName:          bankName,
 		SourceType:        item.SourceType,
 		Title:             item.QuestionTitle,
-		Type:              item.QuestionType,
+		Type:              normalizeQuestionType(item.QuestionType),
 		Chapter:           item.QuestionChapter,
 		Options:           options,
 		Answer:            item.Answer,

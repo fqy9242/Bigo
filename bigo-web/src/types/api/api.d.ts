@@ -63,6 +63,7 @@ declare namespace Api {
 
   namespace Bigo {
     type QuestionType = 'single' | 'multi' | 'judge' | 'blank' | 'open' | string
+    type WrongBookQuestionType = 'single' | 'multi' | 'judge' | 'blank' | 'open'
 
     interface BankItem {
       id: number

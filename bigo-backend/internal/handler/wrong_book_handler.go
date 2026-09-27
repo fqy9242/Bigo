@@ -262,8 +262,13 @@ func (h *WrongBookHandler) ListItems(c *gin.Context) {
 		response.Error(c, 400, "复习日期筛选参数错误")
 		return
 	}
+	questionType, err := service.NormalizeWrongBookQuestionTypeFilter(c.Query("questionType"))
+	if err != nil {
+		response.Error(c, 400, err.Error())
+		return
+	}
 	includeMastered, _ := strconv.ParseBool(c.DefaultQuery("includeMastered", "false"))
-	result, err := h.service.ListItems(c.GetInt64("userID"), bookID, reviewScope, includeMastered)
+	result, err := h.service.ListItems(c.GetInt64("userID"), bookID, reviewScope, questionType, includeMastered)
 	if err != nil {
 		response.Error(c, 500, err.Error())
 		return

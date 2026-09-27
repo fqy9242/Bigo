@@ -100,6 +100,17 @@
               <ElOption label="明天复习" value="tomorrow" />
             </ElSelect>
           </label>
+          <label class="question-type-filter">
+            <span>题型</span>
+            <ElSelect v-model="questionTypeFilter" size="small">
+              <ElOption label="全部题型" value="all" />
+              <ElOption label="单选题" value="single" />
+              <ElOption label="多选题" value="multi" />
+              <ElOption label="判断题" value="judge" />
+              <ElOption label="填空题" value="blank" />
+              <ElOption label="简答题" value="open" />
+            </ElSelect>
+          </label>
           <label
             ><ElSwitch v-model="includeMastered" :disabled="reviewScope !== 'all'" /><span
               >显示已掌握</span
@@ -116,6 +127,9 @@
             <div class="item-topline">
               <div class="tag-row">
                 <ElTag size="small" effect="plain">{{ sourceLabel(item.sourceType) }}</ElTag>
+                <ElTag size="small" type="info" effect="plain">{{
+                  questionTypeLabel(item.type)
+                }}</ElTag>
                 <ElTag v-if="item.bankName" size="small" type="info" effect="plain">{{
                   item.bankName
                 }}</ElTag>
@@ -183,16 +197,7 @@
               </div>
             </footer>
           </article>
-          <ElEmpty
-            v-if="!itemsLoading && !items.length"
-            :description="
-              reviewScope === 'tomorrow'
-                ? '明天没有需要复习的错题'
-                : reviewScope === 'today'
-                  ? '今天没有到期错题'
-                  : '这个错题本暂时没有题目'
-            "
-          />
+          <ElEmpty v-if="!itemsLoading && !items.length" :description="emptyItemsDescription" />
         </div>
       </main>
     </div>
@@ -471,6 +476,7 @@
   const itemsLoading = ref(false)
   const includeMastered = ref(false)
   const reviewScope = ref<'all' | 'today' | 'tomorrow'>('all')
+  const questionTypeFilter = ref<'all' | Api.Bigo.WrongBookQuestionType>('all')
   const aiRecorderVisible = ref(false)
   const moveDialogVisible = ref(false)
   const itemEditDialogVisible = ref(false)
@@ -527,6 +533,15 @@
   const itemEditNeedsOptions = computed(() =>
     ['single', 'multi', 'judge'].includes(itemEditForm.type)
   )
+  const emptyItemsDescription = computed(() => {
+    const typeLabel =
+      questionTypeFilter.value === 'all' ? '错题' : questionTypeLabel(questionTypeFilter.value)
+    if (reviewScope.value === 'tomorrow') return `明天没有需要复习的${typeLabel}`
+    if (reviewScope.value === 'today') return `今天没有到期的${typeLabel}`
+    return questionTypeFilter.value === 'all'
+      ? '这个错题本暂时没有题目'
+      : `这个错题本暂时没有${typeLabel}`
+  })
 
   async function loadBooks(preserveSelection = true): Promise<void> {
     booksLoading.value = true
@@ -551,7 +566,12 @@
     }
     itemsLoading.value = true
     try {
-      const nextItems = await fetchWrongBookItems(bookId, includeMastered.value, reviewScope.value)
+      const nextItems = await fetchWrongBookItems(
+        bookId,
+        includeMastered.value,
+        reviewScope.value,
+        questionTypeFilter.value === 'all' ? undefined : questionTypeFilter.value
+      )
       if (itemsRequestGuard.isLatest(requestId) && selectedBookId.value === bookId) {
         items.value = nextItems.map(normalizeWrongBookItem)
       }
@@ -837,6 +857,18 @@
   function sourceLabel(source: Api.Bigo.WrongBookItem['sourceType']): string {
     return { automatic: '答错收录', manual: '手动收录', ai: 'AI 录入' }[source]
   }
+  function questionTypeLabel(type: string): string {
+    return (
+      {
+        all: '全部题型',
+        single: '单选题',
+        multi: '多选题',
+        judge: '判断题',
+        blank: '填空题',
+        open: '简答题'
+      }[type] || '其他题型'
+    )
+  }
   function reviewStatus(item: Api.Bigo.WrongBookItem): string {
     if (item.mastered) return '已完成全部复习阶段'
     if (item.reminderDue) return `第 ${item.reviewStage + 1} 阶段已到期`
@@ -847,7 +879,7 @@
     await loadBooks()
     if (selectedBookId.value === bookId) await loadItems()
   }
-  watch([selectedBookId, includeMastered, reviewScope], () => void loadItems())
+  watch([selectedBookId, includeMastered, reviewScope, questionTypeFilter], () => void loadItems())
   onMounted(() => void loadBooks())
 </script>
 
@@ -1051,7 +1083,7 @@
   }
   .stats-row {
     display: grid;
-    grid-template-columns: repeat(3, minmax(90px, 1fr)) repeat(2, auto);
+    grid-template-columns: repeat(3, minmax(90px, 1fr)) repeat(3, auto);
     gap: 10px;
     padding: 12px;
     margin-bottom: 16px;
@@ -1080,7 +1112,8 @@
       font-size: 12px;
       color: #64748b;
     }
-    .review-filter :deep(.el-select) {
+    .review-filter :deep(.el-select),
+    .question-type-filter :deep(.el-select) {
       width: 126px;
     }
   }
@@ -1198,6 +1231,16 @@
       grid-template-columns: repeat(3, 1fr);
       label {
         grid-column: 1 / -1;
+      }
+      .review-filter,
+      .question-type-filter {
+        width: 100%;
+        min-width: 0;
+      }
+      .review-filter :deep(.el-select),
+      .question-type-filter :deep(.el-select) {
+        flex: 1;
+        width: auto;
       }
     }
   }

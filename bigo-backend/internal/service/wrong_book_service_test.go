@@ -48,6 +48,46 @@ func TestWrongBookReviewDateRangeUsesNaturalDays(t *testing.T) {
 	}
 }
 
+func TestNormalizeWrongBookQuestionTypeFilter(t *testing.T) {
+	tests := []struct {
+		input string
+		want  string
+	}{
+		{input: "", want: "all"},
+		{input: " ALL ", want: "all"},
+		{input: "single", want: "single"},
+		{input: "单选题", want: "single"},
+		{input: "multiple-choice", want: "multi"},
+		{input: "判断题", want: "judge"},
+		{input: "fill_blank", want: "blank"},
+		{input: "简答题", want: "open"},
+	}
+	for _, test := range tests {
+		t.Run(test.input, func(t *testing.T) {
+			got, err := NormalizeWrongBookQuestionTypeFilter(test.input)
+			if err != nil || got != test.want {
+				t.Fatalf("expected %q, got %q err=%v", test.want, got, err)
+			}
+		})
+	}
+
+	if _, err := NormalizeWrongBookQuestionTypeFilter("calculation"); err == nil {
+		t.Fatal("expected unsupported question type to fail")
+	}
+}
+
+func TestBuildWrongBookItemVONormalizesLegacyQuestionType(t *testing.T) {
+	item, err := (&WrongBookService{}).buildItemVO(model.WrongBookItem{
+		QuestionType: "填空题",
+	}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if item.Type != "blank" {
+		t.Fatalf("expected legacy question type to normalize to blank, got %q", item.Type)
+	}
+}
+
 func TestApplyWrongBookReviewResultAdvancesAndMasters(t *testing.T) {
 	book := model.WrongBook{
 		ReminderEnabled:  true,

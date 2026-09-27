@@ -753,11 +753,12 @@ export function fetchDeleteWrongBook(bookId: number) {
 export function fetchWrongBookItems(
   bookId: number,
   includeMastered: boolean = false,
-  reviewScope: 'all' | 'today' | 'tomorrow' = 'all'
+  reviewScope: 'all' | 'today' | 'tomorrow' = 'all',
+  questionType?: Api.Bigo.WrongBookQuestionType
 ) {
   return request.get<Api.Bigo.WrongBookItem[]>({
     url: `/wrong-books/${bookId}/items`,
-    params: { includeMastered, reviewScope }
+    params: { includeMastered, reviewScope, questionType }
   })
 }
 
