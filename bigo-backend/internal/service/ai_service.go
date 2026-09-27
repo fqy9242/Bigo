@@ -29,6 +29,8 @@ type AiService struct {
 	mu                   sync.RWMutex
 	chatLLM              llms.Model
 	chatModel            string
+	imageChatLLM         llms.Model
+	imageChatModel       string
 	multimodalLLM        llms.Model
 	multimodalModel      string
 	multimodalConfig     config.AIProviderConfig
@@ -40,6 +42,8 @@ var DefaultAiService = &AiService{}
 type aiServiceRuntime struct {
 	chatLLM              llms.Model
 	chatModel            string
+	imageChatLLM         llms.Model
+	imageChatModel       string
 	multimodalLLM        llms.Model
 	multimodalModel      string
 	multimodalConfig     config.AIProviderConfig
@@ -174,6 +178,11 @@ func buildAiServiceRuntime(cfg config.AIConfig) (aiServiceRuntime, error) {
 		return aiServiceRuntime{}, fmt.Errorf("init chat AI model: %w", err)
 	}
 
+	imageChatLLM, imageChatModel, err := newOpenAIModel(cfg.Multimodal, false)
+	if err != nil {
+		return aiServiceRuntime{}, fmt.Errorf("init image chat AI model: %w", err)
+	}
+
 	multimodalLLM, multimodalModel, err := newOpenAIModel(cfg.Multimodal, true)
 	if err != nil {
 		return aiServiceRuntime{}, fmt.Errorf("init multimodal AI model: %w", err)
@@ -182,6 +191,8 @@ func buildAiServiceRuntime(cfg config.AIConfig) (aiServiceRuntime, error) {
 	return aiServiceRuntime{
 		chatLLM:              chatLLM,
 		chatModel:            chatModel,
+		imageChatLLM:         imageChatLLM,
+		imageChatModel:       imageChatModel,
 		multimodalLLM:        multimodalLLM,
 		multimodalModel:      multimodalModel,
 		multimodalConfig:     cfg.Multimodal,
@@ -194,6 +205,8 @@ func (s *AiService) applyRuntime(runtime aiServiceRuntime) {
 	defer s.mu.Unlock()
 	s.chatLLM = runtime.chatLLM
 	s.chatModel = runtime.chatModel
+	s.imageChatLLM = runtime.imageChatLLM
+	s.imageChatModel = runtime.imageChatModel
 	s.multimodalLLM = runtime.multimodalLLM
 	s.multimodalModel = runtime.multimodalModel
 	s.multimodalConfig = runtime.multimodalConfig
@@ -207,6 +220,15 @@ func (s *AiService) chatRuntime() (llms.Model, string) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.chatLLM, s.chatModel
+}
+
+func (s *AiService) imageChatRuntime() (llms.Model, string) {
+	if s == nil {
+		return nil, ""
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.imageChatLLM, s.imageChatModel
 }
 
 func (s *AiService) multimodalRuntime() (llms.Model, string, config.AIProviderConfig, *http.Client) {
@@ -307,20 +329,41 @@ func (t *aiRequestTransport) RoundTrip(req *http.Request) (*http.Response, error
 }
 
 func (s *AiService) Chat(ctx context.Context, userID int64, req dto.AiChatRequest) (*dto.AiChatResponse, error) {
+	return s.chat(ctx, userID, req, nil)
+}
+
+func (s *AiService) ChatStream(
+	ctx context.Context,
+	userID int64,
+	req dto.AiChatRequest,
+	onDelta func(context.Context, string) error,
+) (*dto.AiChatResponse, error) {
+	if onDelta == nil {
+		return nil, errors.New("流式回调不能为空")
+	}
+	return s.chat(ctx, userID, req, onDelta)
+}
+
+func (s *AiService) chat(
+	ctx context.Context,
+	userID int64,
+	req dto.AiChatRequest,
+	onDelta func(context.Context, string) error,
+) (*dto.AiChatResponse, error) {
 	chatLLM, chatModel := s.chatRuntime()
 	if chatLLM == nil {
 		return nil, errors.New("AI 服务未初始化")
 	}
 	message := strings.TrimSpace(req.Message)
+	imageURL := strings.TrimSpace(req.ImageURL)
+	if message == "" && imageURL == "" {
+		return nil, errors.New("请输入问题或上传图片")
+	}
 	if message == "" {
-		return nil, errors.New("请输入问题")
+		message = "请分析这张图片，并清楚回答其中的问题。"
 	}
 
-	scope, err := s.resolveChatScope(userID, req.ContextBankID, time.Now())
-	if err != nil {
-		return nil, err
-	}
-	session, err := findOrCreateScopedChatSession(userID, scope)
+	scope, session, err := s.resolveChatTarget(userID, req, time.Now())
 	if err != nil {
 		return nil, err
 	}
@@ -329,15 +372,43 @@ func (s *AiService) Chat(ctx context.Context, userID int64, req dto.AiChatReques
 	if err != nil {
 		return nil, err
 	}
-	messages := buildChatMemoryMessages(scope, history, req.Context, message)
-	result, err := chatLLM.GenerateContent(ctx, messages, llms.WithModel(chatModel))
+	useImageModel := imageURL != "" || chatHistoryHasImages(history)
+	if useImageModel {
+		imageChatLLM, imageChatModel := s.imageChatRuntime()
+		if imageChatLLM == nil {
+			return nil, errors.New("图片聊天 AI 服务未初始化")
+		}
+		chatLLM, chatModel = imageChatLLM, imageChatModel
+	}
+	messages := buildChatMemoryMessages(scope, history, req.Context, message, useImageModel, imageURL)
+	callOptions := []llms.CallOption{llms.WithModel(chatModel)}
+	var streamed strings.Builder
+	if onDelta != nil {
+		callOptions = append(callOptions, llms.WithStreamingFunc(func(streamCtx context.Context, chunk []byte) error {
+			delta := string(chunk)
+			if delta == "" {
+				return nil
+			}
+			streamed.WriteString(delta)
+			return onDelta(streamCtx, delta)
+		}))
+	}
+	result, err := chatLLM.GenerateContent(ctx, messages, callOptions...)
 	if err != nil {
 		return nil, err
 	}
 	if result == nil || len(result.Choices) == 0 || result.Choices[0] == nil {
-		return nil, errors.New("AI 未返回有效内容")
+		if streamed.Len() == 0 {
+			return nil, errors.New("AI 未返回有效内容")
+		}
 	}
-	completion := strings.TrimSpace(result.Choices[0].Content)
+	completion := strings.TrimSpace(streamed.String())
+	if result != nil && len(result.Choices) > 0 && result.Choices[0] != nil {
+		completion = strings.TrimSpace(result.Choices[0].Content)
+	}
+	if completion == "" {
+		completion = strings.TrimSpace(streamed.String())
+	}
 	if completion == "" {
 		return nil, errors.New("AI 未返回有效内容")
 	}
@@ -347,6 +418,7 @@ func (s *AiService) Chat(ctx context.Context, userID int64, req dto.AiChatReques
 			SessionID: session.ID,
 			RoleType:  model.RoleUser,
 			Content:   message,
+			ImageURL:  imageURL,
 		}
 		if err := tx.Create(&userMessage).Error; err != nil {
 			return err
@@ -386,6 +458,46 @@ func (s *AiService) resolveChatScope(userID int64, contextBankID *int64, now tim
 		return buildBankChatScope(bank.ID, bank.Name), nil
 	}
 	return buildDailyChatScope(now), nil
+}
+
+func (s *AiService) resolveChatTarget(
+	userID int64,
+	req dto.AiChatRequest,
+	now time.Time,
+) (aiChatScope, *model.AiChatSession, error) {
+	if req.SessionID != nil {
+		if *req.SessionID <= 0 {
+			return aiChatScope{}, nil, errors.New("会话参数错误")
+		}
+		var session model.AiChatSession
+		if err := repository.DB.Where(
+			"id = ? AND user_id = ?",
+			*req.SessionID,
+			userID,
+		).First(&session).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return aiChatScope{}, nil, errors.New("会话不存在或已失效")
+			}
+			return aiChatScope{}, nil, err
+		}
+		scope := aiChatScope{
+			ScopeType:     session.ScopeType,
+			ScopeKey:      chatScopeKey(session.ScopeKey),
+			Title:         session.Title,
+			ContextBankID: session.ContextBankID,
+		}
+		return scope, &session, nil
+	}
+
+	scope, err := s.resolveChatScope(userID, req.ContextBankID, now)
+	if err != nil {
+		return aiChatScope{}, nil, err
+	}
+	session, err := findOrCreateScopedChatSession(userID, scope)
+	if err != nil {
+		return aiChatScope{}, nil, err
+	}
+	return scope, session, nil
 }
 
 func buildBankChatScope(bankID int64, bankName string) aiChatScope {
@@ -460,6 +572,8 @@ func buildChatMemoryMessages(
 	history []model.AiChatMessage,
 	currentContext string,
 	currentMessage string,
+	includeImages bool,
+	currentImageURL string,
 ) []llms.MessageContent {
 	scopeDescription := "今天站内的独立会话"
 	if scope.ScopeType == aiChatScopeBank {
@@ -474,15 +588,42 @@ func buildChatMemoryMessages(
 		if !ok {
 			continue
 		}
-		messages = append(messages, llms.TextParts(role, truncateChatMemoryText(item.Content)))
+		content := truncateChatMemoryText(item.Content)
+		if includeImages && isSupportedAIImageURL(item.ImageURL) {
+			messages = append(messages, llms.MessageContent{
+				Role:  role,
+				Parts: []llms.ContentPart{llms.TextContent{Text: content}, llms.ImageURLPart(item.ImageURL)},
+			})
+			continue
+		}
+		messages = append(messages, llms.TextParts(role, content))
 	}
 
 	userPrompt := strings.TrimSpace(currentMessage)
 	if contextText := strings.TrimSpace(currentContext); contextText != "" {
 		userPrompt = "【当前题目上下文】\n" + truncateChatMemoryText(contextText) + "\n\n【用户问题】\n" + userPrompt
 	}
-	messages = append(messages, llms.TextParts(schema.ChatMessageTypeHuman, userPrompt))
+	if userPrompt == "" {
+		userPrompt = "请分析这张图片，并清楚回答其中的问题。"
+	}
+	currentParts := []llms.ContentPart{llms.TextContent{Text: truncateChatMemoryText(userPrompt)}}
+	if includeImages && isSupportedAIImageURL(currentImageURL) {
+		currentParts = append(currentParts, llms.ImageURLPart(strings.TrimSpace(currentImageURL)))
+	}
+	messages = append(messages, llms.MessageContent{
+		Role:  schema.ChatMessageTypeHuman,
+		Parts: currentParts,
+	})
 	return messages
+}
+
+func chatHistoryHasImages(history []model.AiChatMessage) bool {
+	for _, item := range history {
+		if isSupportedAIImageURL(item.ImageURL) {
+			return true
+		}
+	}
+	return false
 }
 
 func chatMessageRole(role model.ChatRoleEnum) (schema.ChatMessageType, bool) {
@@ -714,11 +855,19 @@ func (s *AiService) History(userID int64, page, limit int) (*dto.AiChatHistoryVO
 
 	var sessions []model.AiChatSession
 	var total int64
+	since := time.Now().Add(-7 * 24 * time.Hour)
 
-	if err := repository.DB.Model(&model.AiChatSession{}).Where("user_id = ?", userID).Count(&total).Error; err != nil {
+	if err := repository.DB.Model(&model.AiChatSession{}).
+		Where("user_id = ? AND updated_at >= ?", userID, since).
+		Count(&total).Error; err != nil {
 		return nil, err
 	}
-	if err := repository.DB.Where("user_id = ?", userID).Order("updated_at desc").Offset(offset).Limit(limit).Find(&sessions).Error; err != nil {
+	if err := repository.DB.
+		Where("user_id = ? AND updated_at >= ?", userID, since).
+		Order("updated_at desc").
+		Offset(offset).
+		Limit(limit).
+		Find(&sessions).Error; err != nil {
 		return nil, err
 	}
 
@@ -773,6 +922,7 @@ func buildChatSessionVO(session model.AiChatSession) (*dto.AiChatSessionVO, erro
 			ID:        message.ID,
 			Role:      clientChatRole(message.RoleType),
 			Content:   message.Content,
+			ImageURL:  message.ImageURL,
 			CreatedAt: message.CreatedAt.Format("2006-01-02 15:04:05"),
 		})
 	}

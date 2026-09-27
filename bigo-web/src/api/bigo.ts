@@ -620,6 +620,102 @@ export function fetchAiChat(payload: Api.Bigo.AiChatRequest) {
   })
 }
 
+export async function streamAiChat(
+  payload: Api.Bigo.AiChatRequest,
+  options: {
+    onDelta?: (delta: string) => void
+    signal?: AbortSignal
+  } = {}
+): Promise<Api.Bigo.AiChatResponse> {
+  const userStore = useUserStore()
+  const accessToken = userStore.accessToken
+  const normalizedToken = accessToken?.startsWith('Bearer ')
+    ? accessToken
+    : accessToken
+      ? `Bearer ${accessToken}`
+      : ''
+  const response = await fetch(`${import.meta.env.VITE_API_URL}/ai/chat/stream`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+      ...(normalizedToken ? { Authorization: normalizedToken } : {}),
+      ...(userStore.info?.userId ? { 'X-USER-ID': String(userStore.info.userId) } : {})
+    },
+    body: JSON.stringify(payload),
+    signal: options.signal
+  })
+
+  if (!response.ok) {
+    let message = 'AI 请求失败，请稍后重试'
+    try {
+      const result = await response.json()
+      message = result?.message || result?.msg || message
+    } catch {
+      const text = await response.text()
+      message = text || message
+    }
+    throw new Error(message)
+  }
+  if (!response.body) {
+    throw new Error('当前浏览器不支持流式响应')
+  }
+
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let result: Api.Bigo.AiChatResponse | undefined
+  let streamError = ''
+
+  const processEvent = (rawEvent: string): void => {
+    let eventName = 'message'
+    const dataLines: string[] = []
+    rawEvent.split(/\r?\n/).forEach((line) => {
+      if (line.startsWith('event:')) {
+        eventName = line.slice(6).trim()
+      } else if (line.startsWith('data:')) {
+        dataLines.push(line.slice(5).trimStart())
+      }
+    })
+    if (!dataLines.length) return
+
+    const rawData = dataLines.join('\n')
+    let data: any = rawData
+    try {
+      data = JSON.parse(rawData)
+    } catch {
+      // The event data is still useful as plain text.
+    }
+
+    if (eventName === 'delta') {
+      const delta = typeof data === 'string' ? data : String(data?.delta || '')
+      if (delta) options.onDelta?.(delta)
+    } else if (eventName === 'done') {
+      result = data
+    } else if (eventName === 'error') {
+      streamError = typeof data === 'string' ? data : String(data?.message || 'AI 请求失败')
+    }
+  }
+
+  while (true) {
+    const { done, value } = await reader.read()
+    buffer += decoder.decode(value || new Uint8Array(), { stream: !done })
+    buffer = buffer.replace(/\r\n/g, '\n')
+    let boundary = buffer.indexOf('\n\n')
+    while (boundary >= 0) {
+      processEvent(buffer.slice(0, boundary))
+      buffer = buffer.slice(boundary + 2)
+      boundary = buffer.indexOf('\n\n')
+    }
+    if (done) break
+  }
+  if (buffer.trim()) processEvent(buffer)
+
+  if (streamError) throw new Error(streamError)
+  if (!result) throw new Error('AI 响应已中断，请稍后重试')
+  return result
+}
+
 export function fetchAiHistory(page: number = 1, limit: number = 20) {
   return request.get<Api.Bigo.AiHistory>({
     url: '/ai/chat/history',

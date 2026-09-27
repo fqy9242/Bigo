@@ -1,6 +1,10 @@
 package handler
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
@@ -24,6 +28,7 @@ func (h *AiHandler) RegisterRoutes(r *gin.RouterGroup) {
 	aiGroup := r.Group("/ai")
 	{
 		aiGroup.POST("/chat", h.Chat)
+		aiGroup.POST("/chat/stream", h.ChatStream)
 		aiGroup.GET("/chat/current", h.CurrentSession)
 		aiGroup.GET("/chat/history", h.History)
 	}
@@ -43,6 +48,50 @@ func (h *AiHandler) Chat(c *gin.Context) {
 		return
 	}
 	response.Success(c, res)
+}
+
+func (h *AiHandler) ChatStream(c *gin.Context) {
+	var req dto.AiChatRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Error(c, 400, "参数错误")
+		return
+	}
+
+	flusher, ok := c.Writer.(http.Flusher)
+	if !ok {
+		response.Error(c, 500, "当前服务不支持流式响应")
+		return
+	}
+
+	c.Header("Content-Type", "text/event-stream")
+	c.Header("Cache-Control", "no-cache")
+	c.Header("Connection", "keep-alive")
+	c.Header("X-Accel-Buffering", "no")
+
+	writeEvent := func(event string, payload interface{}) error {
+		data, err := json.Marshal(payload)
+		if err != nil {
+			return err
+		}
+		if _, err := fmt.Fprintf(c.Writer, "event: %s\ndata: %s\n\n", event, data); err != nil {
+			return err
+		}
+		flusher.Flush()
+		return nil
+	}
+
+	userID := c.GetInt64("userID")
+	res, err := h.aiService.ChatStream(c.Request.Context(), userID, req, func(_ context.Context, delta string) error {
+		if delta == "" {
+			return nil
+		}
+		return writeEvent("delta", map[string]string{"delta": delta})
+	})
+	if err != nil {
+		_ = writeEvent("error", map[string]string{"message": err.Error()})
+		return
+	}
+	_ = writeEvent("done", res)
 }
 
 func (h *AiHandler) CurrentSession(c *gin.Context) {

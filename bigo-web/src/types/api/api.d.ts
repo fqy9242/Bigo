@@ -658,6 +658,7 @@ declare namespace Api {
       id: number
       role: string
       content: string
+      imageUrl?: string
       createdAt: string
     }
 

@@ -3,7 +3,8 @@ package dto
 type AiChatRequest struct {
 	SessionID     *int64 `json:"sessionId"`
 	ContextBankID *int64 `json:"contextBankId"`
-	Message       string `json:"message" binding:"required"`
+	Message       string `json:"message"`
+	ImageURL      string `json:"imageUrl"`
 	Context       string `json:"context"`
 }
 
@@ -19,6 +20,7 @@ type AiChatMessageVO struct {
 	ID        int64  `json:"id"`
 	Role      string `json:"role"`
 	Content   string `json:"content"`
+	ImageURL  string `json:"imageUrl"`
 	CreatedAt string `json:"createdAt"`
 }
 

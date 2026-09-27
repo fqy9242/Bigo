@@ -361,6 +361,8 @@ func TestBuildChatMemoryMessagesKeepsHistoryAndSeparatesCurrentContext(t *testin
 		history,
 		"题目：TCP 为什么需要三次握手？",
 		"再简单解释一下",
+		false,
+		"",
 	)
 
 	if len(messages) != 4 {
@@ -379,6 +381,94 @@ func TestBuildChatMemoryMessagesKeepsHistoryAndSeparatesCurrentContext(t *testin
 	previousPart := messages[1].Parts[0].(llms.TextContent)
 	if previousPart.Text != "前一个问题" {
 		t.Fatalf("expected persisted history to remain clean, got %q", previousPart.Text)
+	}
+}
+
+func TestBuildChatMemoryMessagesIncludesHistoryAndCurrentImages(t *testing.T) {
+	history := []model.AiChatMessage{
+		{RoleType: model.RoleUser, Content: "这是上一张图", ImageURL: "https://example.com/history.png"},
+		{RoleType: model.RoleAssistant, Content: "上一张图的分析"},
+	}
+
+	messages := buildChatMemoryMessages(
+		buildBankChatScope(1, "数据结构"),
+		history,
+		"",
+		"继续分析这张图",
+		true,
+		"https://example.com/current.jpg",
+	)
+
+	historyParts := messages[1].Parts
+	if len(historyParts) != 2 {
+		t.Fatalf("expected text and image history parts, got %d", len(historyParts))
+	}
+	if _, ok := historyParts[1].(llms.ImageURLContent); !ok {
+		t.Fatalf("expected history image part, got %T", historyParts[1])
+	}
+
+	currentParts := messages[3].Parts
+	if len(currentParts) != 2 {
+		t.Fatalf("expected text and current image parts, got %d", len(currentParts))
+	}
+	if _, ok := currentParts[1].(llms.ImageURLContent); !ok {
+		t.Fatalf("expected current image part, got %T", currentParts[1])
+	}
+}
+
+func TestBuildChatMemoryMessagesOmitsImagesForTextChat(t *testing.T) {
+	history := []model.AiChatMessage{
+		{RoleType: model.RoleUser, Content: "看图题", ImageURL: "https://example.com/history.png"},
+	}
+
+	messages := buildChatMemoryMessages(
+		buildBankChatScope(1, "数据结构"),
+		history,
+		"",
+		"换个文本问题",
+		false,
+		"https://example.com/current.jpg",
+	)
+
+	for _, message := range messages {
+		for _, part := range message.Parts {
+			if _, ok := part.(llms.ImageURLContent); ok {
+				t.Fatalf("expected text-only messages, got image part %T", part)
+			}
+		}
+	}
+}
+
+func TestBuildChatMemoryMessagesSupportsImageOnlyPrompt(t *testing.T) {
+	messages := buildChatMemoryMessages(
+		buildDailyChatScope(time.Now()),
+		nil,
+		"",
+		"",
+		true,
+		"https://example.com/question.png",
+	)
+
+	currentParts := messages[1].Parts
+	if len(currentParts) != 2 {
+		t.Fatalf("expected default text and image parts, got %d", len(currentParts))
+	}
+	textPart, ok := currentParts[0].(llms.TextContent)
+	if !ok || !strings.Contains(textPart.Text, "分析这张图片") {
+		t.Fatalf("expected default image prompt, got %#v", currentParts[0])
+	}
+}
+
+func TestChatHistoryHasImages(t *testing.T) {
+	if !chatHistoryHasImages([]model.AiChatMessage{
+		{Content: "图片问题", ImageURL: "https://example.com/question.png"},
+	}) {
+		t.Fatal("expected supported history image to enable image chat")
+	}
+	if chatHistoryHasImages([]model.AiChatMessage{
+		{Content: "文本问题", ImageURL: "javascript:alert(1)"},
+	}) {
+		t.Fatal("expected unsupported image URL to be ignored")
 	}
 }
 
