@@ -615,7 +615,8 @@ export function fetchQuestionNotes(bankId: number) {
 export function fetchAiChat(payload: Api.Bigo.AiChatRequest) {
   return request.post<Api.Bigo.AiChatResponse>({
     url: '/ai/chat',
-    params: payload
+    params: payload,
+    timeout: 300000
   })
 }
 
