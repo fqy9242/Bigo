@@ -1272,13 +1272,57 @@ useOriginalImage=true 时必须返回 imageRegions，只框选该题所需的题
 	}
 	payload, err := parseAIQuestionPayload(response.Choices[0].Content)
 	if err != nil {
-		return nil, fmt.Errorf("AI 错题格式错误: %w", err)
+		payload, err = retryWrongBookQuestionPayload(
+			ctx,
+			multimodalLLM,
+			multimodalModel,
+			messages,
+			response.Choices[0].Content,
+		)
+		if err != nil {
+			return nil, fmt.Errorf("AI 错题格式错误，自动修复后仍无法解析: %w", err)
+		}
 	}
 	questions := normalizeAIQuestionDrafts(payload.Questions)
 	if len(questions) == 0 {
 		return nil, errors.New("没有识别到可以收录的题目，请补充题干或上传更清晰的题图")
 	}
 	return questions, nil
+}
+
+func retryWrongBookQuestionPayload(
+	ctx context.Context,
+	model llms.Model,
+	modelName string,
+	baseMessages []llms.MessageContent,
+	invalidOutput string,
+) (aiQuestionParsePayload, error) {
+	messages := append([]llms.MessageContent(nil), baseMessages...)
+	if output := strings.TrimSpace(invalidOutput); output != "" {
+		messages = append(messages, llms.TextParts(
+			schema.ChatMessageTypeAI,
+			truncateRunes(output, 12000),
+		))
+	}
+	messages = append(messages, llms.TextParts(
+		schema.ChatMessageTypeHuman,
+		"上一条结果不是合法 JSON。请保留已经识别出的题目内容，只修正 JSON 结构并重新完整输出。所有对象字段名和字符串必须使用双引号，禁止尾随逗号、注释、Markdown 代码块或额外说明。顶层必须是包含 questions 和 warnings 的 JSON 对象。",
+	))
+
+	response, err := model.GenerateContent(
+		ctx,
+		messages,
+		llms.WithModel(modelName),
+		llms.WithTemperature(0),
+		llms.WithMaxTokens(6000),
+	)
+	if err != nil {
+		return aiQuestionParsePayload{}, err
+	}
+	if response == nil || len(response.Choices) == 0 || response.Choices[0] == nil {
+		return aiQuestionParsePayload{}, errors.New("AI 自动修复未返回结果")
+	}
+	return parseAIQuestionPayload(response.Choices[0].Content)
 }
 
 func (s *AiService) parseQuestionImportBatches(
@@ -1904,14 +1948,32 @@ func buildImportContentParts(label string, files []aiImportFilePart) []llms.Cont
 }
 
 func parseAIQuestionPayload(raw string) (aiQuestionParsePayload, error) {
-	var payload aiQuestionParsePayload
 	jsonText, ok := extractJSONObject(raw)
 	if !ok {
+		var payload aiQuestionParsePayload
 		if strings.TrimSpace(raw) == "" {
 			return payload, errors.New("返回内容为空")
 		}
 		return payload, errors.New("未找到完整 JSON 对象，模型输出可能被截断")
 	}
+	payload, err := decodeAIQuestionPayloadJSON(jsonText)
+	if err == nil {
+		return payload, nil
+	}
+
+	repaired, changed := repairCommonAIJSON(jsonText)
+	if !changed {
+		return aiQuestionParsePayload{}, err
+	}
+	repairedPayload, repairedErr := decodeAIQuestionPayloadJSON(repaired)
+	if repairedErr != nil {
+		return aiQuestionParsePayload{}, fmt.Errorf("%v；常见格式修复后仍失败: %w", err, repairedErr)
+	}
+	return repairedPayload, nil
+}
+
+func decodeAIQuestionPayloadJSON(jsonText string) (aiQuestionParsePayload, error) {
+	var payload aiQuestionParsePayload
 	var envelope struct {
 		Questions json.RawMessage `json:"questions"`
 		Warnings  []string        `json:"warnings"`
@@ -1926,6 +1988,132 @@ func parseAIQuestionPayload(raw string) (aiQuestionParsePayload, error) {
 	payload.Questions = questions
 	payload.Warnings = envelope.Warnings
 	return payload, nil
+}
+
+func repairCommonAIJSON(value string) (string, bool) {
+	quoted, quotedKeys := quoteUnquotedJSONKeys(value)
+	cleaned, removedCommas := removeTrailingJSONCommas(quoted)
+	return cleaned, quotedKeys || removedCommas
+}
+
+func quoteUnquotedJSONKeys(value string) (string, bool) {
+	var builder strings.Builder
+	builder.Grow(len(value) + 32)
+	changed := false
+	inString := false
+	escaped := false
+
+	for index := 0; index < len(value); {
+		char := value[index]
+		if inString {
+			builder.WriteByte(char)
+			index++
+			if escaped {
+				escaped = false
+				continue
+			}
+			if char == '\\' {
+				escaped = true
+			} else if char == '"' {
+				inString = false
+			}
+			continue
+		}
+		if char == '"' {
+			inString = true
+			builder.WriteByte(char)
+			index++
+			continue
+		}
+		if char != '{' && char != ',' {
+			builder.WriteByte(char)
+			index++
+			continue
+		}
+
+		builder.WriteByte(char)
+		index++
+		for index < len(value) && isJSONWhitespace(value[index]) {
+			builder.WriteByte(value[index])
+			index++
+		}
+		keyStart := index
+		if keyStart >= len(value) || !isJSONIdentifierStart(value[keyStart]) {
+			continue
+		}
+		keyEnd := keyStart + 1
+		for keyEnd < len(value) && isJSONIdentifierPart(value[keyEnd]) {
+			keyEnd++
+		}
+		colon := keyEnd
+		for colon < len(value) && isJSONWhitespace(value[colon]) {
+			colon++
+		}
+		if colon >= len(value) || value[colon] != ':' {
+			continue
+		}
+		builder.WriteByte('"')
+		builder.WriteString(value[keyStart:keyEnd])
+		builder.WriteByte('"')
+		builder.WriteString(value[keyEnd : colon+1])
+		index = colon + 1
+		changed = true
+	}
+	return builder.String(), changed
+}
+
+func removeTrailingJSONCommas(value string) (string, bool) {
+	var builder strings.Builder
+	builder.Grow(len(value))
+	changed := false
+	inString := false
+	escaped := false
+
+	for index := 0; index < len(value); index++ {
+		char := value[index]
+		if inString {
+			builder.WriteByte(char)
+			if escaped {
+				escaped = false
+				continue
+			}
+			if char == '\\' {
+				escaped = true
+			} else if char == '"' {
+				inString = false
+			}
+			continue
+		}
+		if char == '"' {
+			inString = true
+			builder.WriteByte(char)
+			continue
+		}
+		if char == ',' {
+			next := index + 1
+			for next < len(value) && isJSONWhitespace(value[next]) {
+				next++
+			}
+			if next < len(value) && (value[next] == '}' || value[next] == ']') {
+				changed = true
+				continue
+			}
+		}
+		builder.WriteByte(char)
+	}
+	return builder.String(), changed
+}
+
+func isJSONWhitespace(value byte) bool {
+	return value == ' ' || value == '\t' || value == '\r' || value == '\n'
+}
+
+func isJSONIdentifierStart(value byte) bool {
+	return value == '_' || value >= 'a' && value <= 'z' || value >= 'A' && value <= 'Z'
+}
+
+func isJSONIdentifierPart(value byte) bool {
+	return isJSONIdentifierStart(value) || value >= '0' && value <= '9'
 }
 
 func decodeAIQuestionDrafts(raw json.RawMessage, depth int) ([]dto.AIQuestionDraftVO, error) {

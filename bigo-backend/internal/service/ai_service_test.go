@@ -58,6 +58,33 @@ type flakyPaperGradeModel struct {
 	responseRaw string
 }
 
+type scriptedQuestionParseModel struct {
+	responses []string
+	calls     int
+}
+
+func (model *scriptedQuestionParseModel) GenerateContent(
+	_ context.Context,
+	_ []llms.MessageContent,
+	_ ...llms.CallOption,
+) (*llms.ContentResponse, error) {
+	model.calls++
+	if model.calls > len(model.responses) {
+		return nil, errors.New("unexpected extra AI request")
+	}
+	return &llms.ContentResponse{
+		Choices: []*llms.ContentChoice{{Content: model.responses[model.calls-1]}},
+	}, nil
+}
+
+func (model *scriptedQuestionParseModel) Call(
+	_ context.Context,
+	_ string,
+	_ ...llms.CallOption,
+) (string, error) {
+	return "", errors.New("not implemented")
+}
+
 func (model *flakyPaperGradeModel) GenerateContent(
 	_ context.Context,
 	messages []llms.MessageContent,
@@ -542,6 +569,48 @@ func TestParseAIQuestionPayloadExtractsFencedJSONObject(t *testing.T) {
 	}
 	if payload.Questions[0].Title != "题干" {
 		t.Fatalf("unexpected title: %s", payload.Questions[0].Title)
+	}
+}
+
+func TestParseAIQuestionPayloadRepairsUnquotedKeysAndTrailingCommas(t *testing.T) {
+	raw := `{questions:[{title:"集合 {x:x>0}",type:"open",useOriginalImage:true,imageRegions:[{imageIndex:0,x:10,y:20,width:900,height:500,}],}],warnings:[],}`
+
+	payload, err := parseAIQuestionPayload(raw)
+	if err != nil {
+		t.Fatalf("expected common pseudo JSON to be repaired, got: %v", err)
+	}
+	if len(payload.Questions) != 1 {
+		t.Fatalf("expected one question, got %d", len(payload.Questions))
+	}
+	question := payload.Questions[0]
+	if question.Title != "集合 {x:x>0}" {
+		t.Fatalf("expected text inside the quoted title to remain unchanged, got %q", question.Title)
+	}
+	if len(question.ImageRegions) != 1 {
+		t.Fatalf("expected one image region, got %#v", question.ImageRegions)
+	}
+	region := question.ImageRegions[0]
+	if region.ImageIndex != 0 || region.X != 10 || region.Y != 20 || region.Width != 900 || region.Height != 500 {
+		t.Fatalf("unexpected repaired image region: %#v", region)
+	}
+}
+
+func TestParseWrongBookQuestionsRetriesMalformedJSON(t *testing.T) {
+	model := &scriptedQuestionParseModel{responses: []string{
+		`{"questions":[{"title":"截断的题目"`,
+		`{"questions":[{"title":"自动重试后的完整题目","type":"open","options":[],"answer":"","analysis":"","subQuestions":[],"useOriginalImage":false,"imageRegions":[]}],"warnings":[]}`,
+	}}
+	service := &AiService{multimodalLLM: model, multimodalModel: "test-model"}
+
+	questions, err := service.ParseWrongBookQuestions(context.Background(), "请记录这道错题", nil, nil)
+	if err != nil {
+		t.Fatalf("expected malformed JSON to be retried successfully, got: %v", err)
+	}
+	if model.calls != 2 {
+		t.Fatalf("expected one automatic retry, calls=%d", model.calls)
+	}
+	if len(questions) != 1 || questions[0].Title != "自动重试后的完整题目" {
+		t.Fatalf("unexpected retried questions: %#v", questions)
 	}
 }
 
