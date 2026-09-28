@@ -930,6 +930,36 @@ export function fetchDeleteLearningDriveFile(fileId: number) {
   return request.del<boolean>({ url: `/drive/files/${fileId}` })
 }
 
+export function fetchDailyNotes(date?: string) {
+  return request.get<Api.Bigo.DailyNote[]>({
+    url: '/daily-notes',
+    params: date ? { date } : undefined
+  })
+}
+
+export function fetchCreateDailyNote(payload: Api.Bigo.SaveDailyNotePayload) {
+  return request.post<Api.Bigo.DailyNote>({
+    url: '/daily-notes',
+    params: payload,
+    showSuccessMessage: true
+  })
+}
+
+export function fetchUpdateDailyNote(noteId: number, payload: Api.Bigo.SaveDailyNotePayload) {
+  return request.put<Api.Bigo.DailyNote>({
+    url: `/daily-notes/${noteId}`,
+    params: payload,
+    showSuccessMessage: true
+  })
+}
+
+export function fetchDeleteDailyNote(noteId: number) {
+  return request.del<boolean>({
+    url: `/daily-notes/${noteId}`,
+    showSuccessMessage: true
+  })
+}
+
 export async function fetchDownloadLearningDriveFile(fileId: number): Promise<Blob> {
   const userStore = useUserStore()
   const accessToken = userStore.accessToken

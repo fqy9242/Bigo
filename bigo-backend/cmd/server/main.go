@@ -102,6 +102,9 @@ func main() {
 			driveSettingsHandler := handler.NewDriveSettingsHandler()
 			driveSettingsHandler.RegisterRoutes(protectedV1)
 
+			dailyNoteHandler := handler.NewDailyNoteHandler()
+			dailyNoteHandler.RegisterRoutes(protectedV1)
+
 			emailSettingsHandler := handler.NewEmailSettingsHandler()
 			emailSettingsHandler.RegisterRoutes(protectedV1)
 

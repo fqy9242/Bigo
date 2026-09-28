@@ -286,6 +286,21 @@ declare namespace Api {
       unlimited: boolean
     }
 
+    interface DailyNote {
+      id: number
+      noteDate: string
+      title: string
+      content: string
+      createdAt: string
+      updatedAt: string
+    }
+
+    interface SaveDailyNotePayload {
+      noteDate: string
+      title: string
+      content: string
+    }
+
     interface DriveSetting {
       maxFileSizeMb: number
       userQuotaMb: number

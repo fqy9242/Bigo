@@ -74,6 +74,17 @@ export const bigoUserRoutes: AppRouteRecord[] = [
     }
   },
   {
+    path: '/user-daily-notes',
+    name: 'UserDailyNotes',
+    component: '/bigo/user/daily-notes',
+    meta: {
+      title: '每日笔记',
+      icon: 'ri:sticky-note-line',
+      keepAlive: true,
+      roles: ['R_USER']
+    }
+  },
+  {
     path: '/user-papers',
     name: 'UserPapers',
     component: '/bigo/user/papers',
