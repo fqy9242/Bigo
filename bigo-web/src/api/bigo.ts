@@ -483,6 +483,14 @@ export function fetchPaperGradeDetail(gradeId: number) {
   })
 }
 
+export function fetchRegradePaperGrade(gradeId: number) {
+  return request.post<Api.Bigo.PaperGradeResult>({
+    url: `/paper-grades/${gradeId}/regrade`,
+    data: { confirmExternalAI: true },
+    timeout: 600000
+  })
+}
+
 export function fetchDeletePaperGrade(gradeId: number) {
   return request.del<boolean>({
     url: `/paper-grades/${gradeId}`

@@ -60,6 +60,72 @@ func TestNormalizePaperGradeItemsEnforcesObjectiveAnswersAndBounds(t *testing.T)
 	}
 }
 
+func TestNormalizePaperGradeItemsRewritesContradictoryObjectiveFeedback(t *testing.T) {
+	questions := []aiPaperQuestion{
+		{ID: 1, Index: 1, Type: "single", ReferenceAnswer: "A", MaxScore: 2},
+		{ID: 2, Index: 2, Type: "judge", ReferenceAnswer: "正确", MaxScore: 2},
+	}
+	items, _ := normalizePaperGradeItems(questions, []aiPaperGradeItem{
+		{
+			QuestionID:       1,
+			RecognizedAnswer: "C",
+			Score:            2,
+			Correct:          true,
+			Confidence:       95,
+			Feedback:         "学生选 C，与参考答案一致。",
+		},
+		{
+			QuestionID:       2,
+			RecognizedAnswer: "正确",
+			Score:            0,
+			Correct:          false,
+			Confidence:       92,
+			Feedback:         "学生作答错误。",
+		},
+	})
+
+	if items[0].Correct || items[0].AwardedScore != 0 {
+		t.Fatalf("expected mismatched objective answer to be wrong: %#v", items[0])
+	}
+	if items[0].Feedback != "识别作答：C；参考答案：A。判定错误。" {
+		t.Fatalf("expected deterministic mismatch feedback, got %q", items[0].Feedback)
+	}
+	if !items[1].Correct || items[1].AwardedScore != 2 {
+		t.Fatalf("expected matching objective answer to be correct: %#v", items[1])
+	}
+	if items[1].Feedback != "识别作答：正确；参考答案：正确。判定正确。" {
+		t.Fatalf("expected deterministic match feedback, got %q", items[1].Feedback)
+	}
+}
+
+func TestNormalizeStoredObjectivePaperFeedbackRepairsHistory(t *testing.T) {
+	items := []dto.PaperGradeQuestionVO{
+		{
+			Type:             "single",
+			RecognizedAnswer: "C",
+			CorrectAnswer:    "A",
+			Confidence:       95,
+			Feedback:         "学生选 C，与参考答案一致。",
+		},
+		{
+			Type:             "open",
+			RecognizedAnswer: "开放题作答",
+			CorrectAnswer:    "开放题参考",
+			Confidence:       90,
+			Feedback:         "开放题详细反馈应保留。",
+		},
+	}
+
+	normalizeStoredObjectivePaperFeedback(items)
+
+	if items[0].Feedback != "识别作答：C；参考答案：A。判定错误。" {
+		t.Fatalf("expected stored objective feedback to be repaired, got %q", items[0].Feedback)
+	}
+	if items[1].Feedback != "开放题详细反馈应保留。" {
+		t.Fatalf("expected open-question feedback to be preserved, got %q", items[1].Feedback)
+	}
+}
+
 func TestNormalizePaperGradeItemsUsesAIJudgmentWhenObjectiveReferenceMissing(t *testing.T) {
 	questions := []aiPaperQuestion{{
 		ID:              64,

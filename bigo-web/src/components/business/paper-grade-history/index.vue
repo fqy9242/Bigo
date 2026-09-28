@@ -55,7 +55,20 @@
               <h3>{{ detail.paperTitle || '阅卷详情' }}</h3>
               <p>{{ detail.paperCode }} · {{ detail.gradedAt }}</p>
             </div>
-            <ElButton type="danger" plain @click="deleteCurrentRecord">删除记录</ElButton>
+            <div class="detail-actions">
+              <ElButton
+                v-if="detail.images.length"
+                type="primary"
+                plain
+                :loading="regrading"
+                @click="regradeCurrentRecord"
+              >
+                使用此答卷重新阅卷
+              </ElButton>
+              <ElButton type="danger" plain :disabled="regrading" @click="deleteCurrentRecord">
+                删除记录
+              </ElButton>
+            </div>
           </header>
 
           <section class="score-summary">
@@ -167,7 +180,8 @@
     fetchDeletePaperGrade,
     fetchPaperGradeDetail,
     fetchPaperGradeHistory,
-    fetchPaperGradeImage
+    fetchPaperGradeImage,
+    fetchRegradePaperGrade
   } from '@/api/bigo'
   import { renderQuestionMarkdown } from '@/utils/bigo/markdown'
   import '@/assets/styles/core/md.scss'
@@ -182,6 +196,7 @@
   const emit = defineEmits<{
     'update:modelValue': [value: boolean]
     deleted: []
+    regraded: [result: Api.Bigo.PaperGradeResult]
   }>()
 
   const records = ref<Api.Bigo.PaperGradeRecord[]>([])
@@ -192,6 +207,7 @@
   const total = ref(0)
   const listLoading = ref(false)
   const detailLoading = ref(false)
+  const regrading = ref(false)
   const imageUrls = ref<Record<number, string>>({})
   let listRevision = 0
   let detailRevision = 0
@@ -309,6 +325,35 @@
     await loadRecords()
     emit('deleted')
     ElMessage.success('阅卷记录已删除')
+  }
+
+  async function regradeCurrentRecord(): Promise<void> {
+    const current = detail.value
+    if (!current?.images.length) {
+      return void ElMessage.warning('该记录没有保存原答卷，请上传新答卷重新阅卷')
+    }
+    try {
+      await ElMessageBox.confirm(
+        '将再次把这次保存的原答卷和试卷内容发送给当前配置的外部 AI，并生成一条新记录。',
+        '使用此答卷重新阅卷',
+        { type: 'warning', confirmButtonText: '开始重新阅卷', cancelButtonText: '取消' }
+      )
+    } catch {
+      return
+    }
+    regrading.value = true
+    try {
+      const result = await fetchRegradePaperGrade(current.gradeId)
+      page.value = 1
+      selectedGradeId.value = result.gradeId
+      await loadRecords()
+      emit('regraded', result)
+      ElMessage.success('重新阅卷完成，旧记录已保留')
+    } catch (error) {
+      ElMessage.error(error instanceof Error ? error.message : '重新阅卷失败，请稍后重试')
+    } finally {
+      regrading.value = false
+    }
   }
 
   const filterKey = computed(() =>
@@ -441,6 +486,12 @@
 
   .detail-header {
     gap: 16px;
+  }
+
+  .detail-actions {
+    display: flex;
+    gap: 8px;
+    align-items: center;
   }
 
   .detail-header h3,
@@ -598,6 +649,11 @@
 
     .detail-header {
       align-items: flex-start;
+    }
+
+    .detail-actions {
+      flex-direction: column;
+      align-items: stretch;
     }
 
     .item-title-row {

@@ -731,6 +731,7 @@
       source-type="bank"
       :bank-id="currentBankId"
       @deleted="loadExportedPapers"
+      @regraded="loadExportedPapers"
     />
   </div>
 </template>

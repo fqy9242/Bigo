@@ -8,6 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"bigo-backend-go/internal/model/dto"
 	"bigo-backend-go/internal/service"
 	"bigo-backend-go/pkg/response"
 )
@@ -26,6 +27,7 @@ func (h *PaperGradeHandler) RegisterRoutes(r *gin.RouterGroup) {
 		group.GET("", h.List)
 		group.GET("/:gradeId", h.Detail)
 		group.GET("/:gradeId/images/:imageId", h.Image)
+		group.POST("/:gradeId/regrade", h.Regrade)
 		group.DELETE("/:gradeId", h.Delete)
 	}
 }
@@ -78,6 +80,29 @@ func (h *PaperGradeHandler) Image(c *gin.Context) {
 	c.Header("Cache-Control", "private, max-age=300")
 	c.Header("X-Content-Type-Options", "nosniff")
 	c.DataFromReader(http.StatusOK, image.SizeBytes, image.ContentType, body, nil)
+}
+
+func (h *PaperGradeHandler) Regrade(c *gin.Context) {
+	gradeID, ok := positivePathID(c, "gradeId")
+	if !ok {
+		return
+	}
+	var req dto.PaperRegradeRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Error(c, http.StatusBadRequest, "重新阅卷请求格式错误")
+		return
+	}
+	result, err := h.service.Regrade(
+		c.Request.Context(),
+		c.GetInt64("userID"),
+		gradeID,
+		req.ConfirmExternalAI,
+	)
+	if err != nil {
+		response.Error(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	response.Success(c, result)
 }
 
 func (h *PaperGradeHandler) Delete(c *gin.Context) {

@@ -16,6 +16,7 @@ func TestPaperGradeHistoryRoutesRegistered(t *testing.T) {
 		http.MethodGet + " /api/v1/paper-grades":                          false,
 		http.MethodGet + " /api/v1/paper-grades/:gradeId":                 false,
 		http.MethodGet + " /api/v1/paper-grades/:gradeId/images/:imageId": false,
+		http.MethodPost + " /api/v1/paper-grades/:gradeId/regrade":        false,
 		http.MethodDelete + " /api/v1/paper-grades/:gradeId":              false,
 	}
 	for _, route := range router.Routes() {

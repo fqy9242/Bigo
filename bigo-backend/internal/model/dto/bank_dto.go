@@ -354,6 +354,10 @@ type PaperGradeDetailVO struct {
 	Images     []PaperGradeImageVO `json:"images"`
 }
 
+type PaperRegradeRequest struct {
+	ConfirmExternalAI bool `json:"confirmExternalAI"`
+}
+
 type QuestionAIExplanationVO struct {
 	QuestionID int64  `json:"questionId"`
 	Content    string `json:"content"`

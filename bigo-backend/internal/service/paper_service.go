@@ -369,7 +369,36 @@ func gradeStoredPaperImages(
 		return nil, err
 	}
 	preparedAt := time.Now()
+	return gradePreparedPaperImages(
+		ctx,
+		userID,
+		gradeBankID,
+		paper,
+		gradingRules,
+		subjectName,
+		bankName,
+		imageParts,
+		enhancedImageParts,
+		answerUploads,
+		startedAt,
+		preparedAt,
+	)
+}
 
+func gradePreparedPaperImages(
+	ctx context.Context,
+	userID int64,
+	gradeBankID int64,
+	paper model.PaperExam,
+	gradingRules []model.GradingRule,
+	subjectName string,
+	bankName string,
+	imageParts []aiImportFilePart,
+	enhancedImageParts []aiImportFilePart,
+	answerUploads []paperAnswerUpload,
+	startedAt time.Time,
+	preparedAt time.Time,
+) (*dto.PaperGradeResultVO, error) {
 	questions, scores, totalScore, hasConfiguredScores, err := decodePaperExam(paper)
 	if err != nil {
 		return nil, err
@@ -676,13 +705,18 @@ func normalizePaperGradeItems(aiQuestions []aiPaperQuestion, aiItems []aiPaperGr
 					}
 					feedback = missingObjectiveReferenceFeedback(feedback, correct)
 				}
-			} else {
+			} else if recognized && strings.TrimSpace(aiItem.RecognizedAnswer) != "" {
 				correct = objectivePaperAnswerMatches(aiItem.RecognizedAnswer, question.ReferenceAnswer)
 				if correct {
 					awarded = question.MaxScore
 				} else {
 					awarded = 0
 				}
+				feedback = objectivePaperGradeFeedback(
+					aiItem.RecognizedAnswer,
+					question.ReferenceAnswer,
+					aiItem.Confidence,
+				)
 			}
 		}
 		if question.MaxScore <= 0 {
@@ -760,6 +794,39 @@ func isObjectivePaperQuestion(questionType string) bool {
 
 func objectivePaperAnswerMatches(recognized string, reference string) bool {
 	return normalizeChoiceAnswer(recognized) != "" && normalizeChoiceAnswer(recognized) == normalizeChoiceAnswer(reference)
+}
+
+func objectivePaperGradeFeedback(recognized string, reference string, confidence int) string {
+	judgment := "判定错误。"
+	if objectivePaperAnswerMatches(recognized, reference) {
+		judgment = "判定正确。"
+	}
+	feedback := fmt.Sprintf(
+		"识别作答：%s；参考答案：%s。%s",
+		truncateRunes(stripPaperText(recognized), 200),
+		truncateRunes(stripPaperText(reference), 200),
+		judgment,
+	)
+	if confidence < 60 {
+		feedback += " 识别置信度较低，建议人工核对。"
+	}
+	return truncateRunes(feedback, 500)
+}
+
+func normalizeStoredObjectivePaperFeedback(items []dto.PaperGradeQuestionVO) {
+	for index := range items {
+		item := &items[index]
+		if !isObjectivePaperQuestion(item.Type) ||
+			strings.TrimSpace(stripPaperText(item.CorrectAnswer)) == "" ||
+			strings.TrimSpace(item.RecognizedAnswer) == "" {
+			continue
+		}
+		item.Feedback = objectivePaperGradeFeedback(
+			item.RecognizedAnswer,
+			item.CorrectAnswer,
+			item.Confidence,
+		)
+	}
 }
 
 func buildPaperGradeSummary(items []dto.PaperGradeQuestionVO, percentage float64) string {

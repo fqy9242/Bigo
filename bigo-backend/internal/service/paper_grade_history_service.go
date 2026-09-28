@@ -1,10 +1,14 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"net/http"
 	"strings"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -125,6 +129,7 @@ func (s *PaperGradeHistoryService) Detail(userID, gradeID int64) (*dto.PaperGrad
 	if err := json.Unmarshal([]byte(grade.ResultJSON), &result); err != nil {
 		return nil, errors.New("阅卷结果数据损坏")
 	}
+	normalizeStoredObjectivePaperFeedback(result.Items)
 	result.GradeID = grade.ID
 	result.PaperID = grade.PaperID
 	result.PaperCode = paper.PaperCode
@@ -180,6 +185,164 @@ func (s *PaperGradeHistoryService) OpenImage(
 		return nil, nil, err
 	}
 	return &image, body, nil
+}
+
+func (s *PaperGradeHistoryService) Regrade(
+	ctx context.Context,
+	userID, gradeID int64,
+	confirmExternalAI bool,
+) (*dto.PaperGradeResultVO, error) {
+	if !confirmExternalAI {
+		return nil, errors.New("请先确认允许将已保存的答卷图片发送到当前配置的外部 AI 服务")
+	}
+	grade, paper, err := ownedPaperGrade(userID, gradeID)
+	if err != nil {
+		return nil, err
+	}
+	var images []model.PaperGradeImage
+	if err := repository.DB.
+		Where("grade_id = ? AND user_id = ?", gradeID, userID).
+		Order("page_index ASC, id ASC").
+		Find(&images).Error; err != nil {
+		return nil, err
+	}
+	if len(images) == 0 {
+		return nil, errors.New("该阅卷记录没有保存原答卷，请重新上传答卷图片")
+	}
+
+	startedAt := time.Now()
+	imageParts, enhancedImageParts, answerUploads, err := readStoredPaperAnswerImages(images)
+	if err != nil {
+		return nil, err
+	}
+	preparedAt := time.Now()
+
+	switch paper.SourceType {
+	case paperSourceBank:
+		bank, err := DefaultBankService.ensureBankReadable(userID, paper.BankID)
+		if err != nil {
+			return nil, err
+		}
+		rules, subjectName, err := loadGradingRulesForBank(bank)
+		if err != nil {
+			return nil, err
+		}
+		return gradePreparedPaperImages(
+			ctx, userID, paper.BankID, *paper, rules, subjectName, bank.Name,
+			imageParts, enhancedImageParts, answerUploads, startedAt, preparedAt,
+		)
+	case paperSourceWrongBook:
+		book, err := DefaultWrongBookService.ensureBookOwner(userID, paper.SourceID)
+		if err != nil {
+			return nil, err
+		}
+		rules, err := loadGradingRulesForOwner(userID)
+		if err != nil {
+			return nil, err
+		}
+		result, err := gradePreparedPaperImages(
+			ctx, userID, 0, *paper, rules, book.Name, book.Name,
+			imageParts, enhancedImageParts, answerUploads, startedAt, preparedAt,
+		)
+		if err != nil {
+			return nil, err
+		}
+		changedItems := changedReliablePaperGradeItems(grade.ResultJSON, result.Items)
+		if len(changedItems) > 0 {
+			if err := DefaultWrongBookService.applyPaperGradeToReviewSchedule(*book, changedItems); err != nil {
+				return nil, err
+			}
+		}
+		return result, nil
+	default:
+		return nil, errors.New("不支持的试卷来源")
+	}
+}
+
+func readStoredPaperAnswerImages(
+	images []model.PaperGradeImage,
+) ([]aiImportFilePart, []aiImportFilePart, []paperAnswerUpload, error) {
+	return readStoredPaperAnswerImagesWithOpener(images, DefaultStorageService.OpenPrivateFile)
+}
+
+func readStoredPaperAnswerImagesWithOpener(
+	images []model.PaperGradeImage,
+	openFile func(string) (io.ReadCloser, error),
+) ([]aiImportFilePart, []aiImportFilePart, []paperAnswerUpload, error) {
+	if len(images) > 8 {
+		return nil, nil, nil, errors.New("原答卷超过 8 页，请重新上传需要阅卷的页面")
+	}
+	parts := make([]aiImportFilePart, 0, len(images))
+	enhancedParts := make([]aiImportFilePart, 0, len(images))
+	uploads := make([]paperAnswerUpload, 0, len(images))
+	for index, image := range images {
+		body, err := openFile(image.ObjectKey)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("读取原答卷第 %d 页失败: %w", image.PageIndex, err)
+		}
+		data, readErr := io.ReadAll(io.LimitReader(body, maxAIImportFileSize+1))
+		closeErr := body.Close()
+		if readErr != nil {
+			return nil, nil, nil, fmt.Errorf("读取原答卷第 %d 页失败: %w", image.PageIndex, readErr)
+		}
+		if closeErr != nil {
+			return nil, nil, nil, closeErr
+		}
+		if len(data) == 0 {
+			return nil, nil, nil, fmt.Errorf("原答卷第 %d 页为空", image.PageIndex)
+		}
+		if int64(len(data)) > maxAIImportFileSize {
+			return nil, nil, nil, fmt.Errorf("原答卷第 %d 页超过 8MB，请重新上传", image.PageIndex)
+		}
+		contentType := strings.TrimSpace(image.ContentType)
+		if !strings.HasPrefix(contentType, "image/") {
+			contentType = http.DetectContentType(data)
+		}
+		if !strings.HasPrefix(contentType, "image/") {
+			return nil, nil, nil, fmt.Errorf("原答卷第 %d 页不是支持的图片文件", image.PageIndex)
+		}
+		filename, filenameErr := normalizeLearningDriveFilename(image.OriginalName)
+		if filenameErr != nil {
+			filename = fmt.Sprintf("answer-page-%d", index+1)
+		}
+		pageIndex := image.PageIndex
+		if pageIndex < 1 {
+			pageIndex = index + 1
+		}
+		original, enhanced := buildPaperAnswerImageParts(filename, contentType, data)
+		parts = append(parts, original)
+		enhancedParts = append(enhancedParts, enhanced)
+		uploads = append(uploads, paperAnswerUpload{
+			Filename:    filename,
+			ContentType: contentType,
+			Data:        data,
+			PageIndex:   pageIndex,
+		})
+	}
+	return parts, enhancedParts, uploads, nil
+}
+
+func changedReliablePaperGradeItems(
+	previousResultJSON string,
+	nextItems []dto.PaperGradeQuestionVO,
+) []dto.PaperGradeQuestionVO {
+	var previous dto.PaperGradeResultVO
+	_ = json.Unmarshal([]byte(previousResultJSON), &previous)
+	previousByQuestionID := make(map[int64]dto.PaperGradeQuestionVO, len(previous.Items))
+	for _, item := range previous.Items {
+		previousByQuestionID[item.QuestionID] = item
+	}
+	changed := make([]dto.PaperGradeQuestionVO, 0, len(nextItems))
+	for _, item := range nextItems {
+		if !paperGradeUpdatesWrongBookReview(item) {
+			continue
+		}
+		old, exists := previousByQuestionID[item.QuestionID]
+		if !exists || !paperGradeUpdatesWrongBookReview(old) || old.Correct != item.Correct {
+			changed = append(changed, item)
+		}
+	}
+	return changed
 }
 
 func (s *PaperGradeHistoryService) DeleteForPapers(userID int64, paperIDs []int64) error {

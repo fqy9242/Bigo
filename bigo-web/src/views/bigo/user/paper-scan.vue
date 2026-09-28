@@ -48,8 +48,16 @@
             </p>
           </div>
           <div class="paper-actions">
-            <ElButton v-if="detail && !showUpload" type="primary" plain @click="openUpload">
-              重新提交答卷
+            <ElButton v-if="detail && !showUpload" plain @click="openUpload">
+              上传新答卷重新阅卷
+            </ElButton>
+            <ElButton
+              v-if="detail && !showUpload && detail.images.length"
+              type="primary"
+              :loading="regradingSaved"
+              @click="regradeSavedAnswer"
+            >
+              使用原答卷重新阅卷
             </ElButton>
             <ElButton type="danger" plain :loading="deleting" @click="deletePaper">
               删除试卷
@@ -57,7 +65,12 @@
           </div>
         </header>
 
-        <section v-if="detail" v-loading="detailLoading" class="result-panel">
+        <section
+          v-if="detail"
+          v-loading="detailLoading || regradingSaved"
+          element-loading-text="正在重新阅卷，请稍候…"
+          class="result-panel"
+        >
           <div class="score-overview">
             <div class="score-value">
               <strong>{{ formatScore(detail.earnedScore) }}</strong>
@@ -167,7 +180,7 @@
         <section v-if="!detailLoading && (showUpload || !detail)" class="upload-panel">
           <div class="section-heading upload-heading">
             <div>
-              <h3>{{ detail ? '重新提交答卷' : '上传答卷 AI 阅卷' }}</h3>
+              <h3>{{ detail ? '上传新答卷重新阅卷' : '上传答卷 AI 阅卷' }}</h3>
               <p>按页码顺序上传打印作答后的照片，系统会直接关联当前试卷。</p>
             </div>
             <ElButton v-if="detail" text @click="closeUpload">取消</ElButton>
@@ -223,6 +236,7 @@
       v-model="historyVisible"
       :paper-id="locator?.paper.id"
       @deleted="loadPaper"
+      @regraded="handleHistoryRegraded"
     />
   </div>
 </template>
@@ -237,7 +251,8 @@
     fetchPaperById,
     fetchPaperGradeDetail,
     fetchPaperGradeImage,
-    fetchPaperPdf
+    fetchPaperPdf,
+    fetchRegradePaperGrade
   } from '@/api/bigo'
   import AnswerImagePreview from '@/components/business/answer-image-preview/index.vue'
   import PaperGradeHistory from '@/components/business/paper-grade-history/index.vue'
@@ -258,6 +273,7 @@
   const fileList = ref<UploadUserFile[]>([])
   const consent = ref(false)
   const grading = ref(false)
+  const regradingSaved = ref(false)
   const gradingError = ref('')
   const historyVisible = ref(false)
   const downloading = ref(false)
@@ -434,33 +450,78 @@
       showUpload.value = false
       fileList.value = []
       consent.value = false
-      current.paper.latestGrade = {
-        gradeId: result.gradeId,
-        earnedScore: result.earnedScore,
-        totalScore: result.totalScore,
-        percentage: result.percentage,
-        gradedAt: result.gradedAt
-      }
-      current.paper.gradeCount = Number(current.paper.gradeCount || 0) + 1
-      detail.value = {
-        ...result,
-        paperTitle: current.paper.title,
-        bankId: current.bankId,
-        sourceType: current.sourceType,
-        sourceId: current.sourceId,
-        images: []
-      }
-      try {
-        await loadGradeDetail(result.gradeId)
-        ElMessage.success('AI 阅卷完成，已打开评分结果')
-      } catch {
-        ElMessage.warning('AI 阅卷已完成，详细记录暂时加载失败，可点击“重新载入”查看')
-      }
+      await acceptGradeResult(result)
     } catch (error) {
       const message = error instanceof Error ? error.message : 'AI 阅卷失败，请稍后重试'
       gradingError.value = `${message}。请勿重复提交；可重新载入页面检查是否已生成阅卷记录。`
     } finally {
       grading.value = false
+    }
+  }
+
+  async function acceptGradeResult(result: Api.Bigo.PaperGradeResult): Promise<void> {
+    const current = locator.value
+    if (!current) return
+    current.paper.latestGrade = {
+      gradeId: result.gradeId,
+      earnedScore: result.earnedScore,
+      totalScore: result.totalScore,
+      percentage: result.percentage,
+      gradedAt: result.gradedAt
+    }
+    current.paper.gradeCount = Number(current.paper.gradeCount || 0) + 1
+    detail.value = {
+      ...result,
+      paperTitle: current.paper.title,
+      bankId: current.bankId,
+      sourceType: current.sourceType,
+      sourceId: current.sourceId,
+      images: []
+    }
+    try {
+      await loadGradeDetail(result.gradeId)
+      ElMessage.success('AI 阅卷完成，已打开新的评分记录')
+    } catch {
+      ElMessage.warning('AI 阅卷已完成，详细记录暂时加载失败，可点击“重新载入”查看')
+    }
+  }
+
+  async function handleHistoryRegraded(result: Api.Bigo.PaperGradeResult): Promise<void> {
+    const current = locator.value
+    if (!current) return
+    current.paper.latestGrade = {
+      gradeId: result.gradeId,
+      earnedScore: result.earnedScore,
+      totalScore: result.totalScore,
+      percentage: result.percentage,
+      gradedAt: result.gradedAt
+    }
+    current.paper.gradeCount = Number(current.paper.gradeCount || 0) + 1
+    await loadGradeDetail(result.gradeId)
+  }
+
+  async function regradeSavedAnswer(): Promise<void> {
+    const currentDetail = detail.value
+    if (!currentDetail?.images.length) {
+      return void ElMessage.warning('这次阅卷没有保存原答卷，请上传新答卷重新阅卷')
+    }
+    try {
+      await ElMessageBox.confirm(
+        '将再次把本次保存的原答卷和试卷内容发送给当前配置的外部 AI，并生成一条新的阅卷记录。旧记录不会被覆盖。',
+        '使用原答卷重新阅卷',
+        { type: 'warning', confirmButtonText: '开始重新阅卷', cancelButtonText: '取消' }
+      )
+    } catch {
+      return
+    }
+    regradingSaved.value = true
+    try {
+      const result = await fetchRegradePaperGrade(currentDetail.gradeId)
+      await acceptGradeResult(result)
+    } catch (error) {
+      ElMessage.error(error instanceof Error ? error.message : '重新阅卷失败，请稍后重试')
+    } finally {
+      regradingSaved.value = false
     }
   }
 

@@ -119,7 +119,7 @@
       </div>
     </section>
 
-    <PaperGradeHistory v-model="historyVisible" @deleted="loadPapers" />
+    <PaperGradeHistory v-model="historyVisible" @deleted="loadPapers" @regraded="loadPapers" />
   </div>
 </template>
 
