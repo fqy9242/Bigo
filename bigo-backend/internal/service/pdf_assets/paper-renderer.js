@@ -2,6 +2,7 @@
   'use strict'
 
   const safeURLPattern = /^(https?:\/\/|data:image\/)/i
+  const fontLoadErrorMarker = 'BIGO_PDF_FONT_LOAD_FAILED'
 
   function escapeHTML(value) {
     return String(value || '')
@@ -233,7 +234,6 @@
       const index = Number(element.getAttribute('data-markdown-index'))
       element.innerHTML = renderMarkdown(values[index] || '')
     })
-    fitWideMath()
     const images = Array.from(document.images)
     return Promise.all(
       images.map((image) => {
@@ -244,11 +244,68 @@
         })
       })
     )
+      .then(() => document.fonts.ready)
+      .then(fitWideMath)
   }
 
-  Promise.resolve(document.fonts && document.fonts.ready)
+  function loadRequiredPaperFonts() {
+    if (!document.fonts) return Promise.reject(new Error('FontFaceSet is unavailable'))
+    const sample = '中文字体校验：错题复习卷'
+    return Promise.allSettled([
+      document.fonts.load('400 16px BigoPaper', sample),
+      document.fonts.load('700 16px BigoPaper', sample)
+    ])
+      .then(() => document.fonts.ready)
+      .then(() => {
+        if (!hasDistinctChineseGlyphs(400) || !hasDistinctChineseGlyphs(700)) {
+          throw new Error('Chinese paper font failed to load')
+        }
+      })
+  }
+
+  function hasDistinctChineseGlyphs(weight) {
+    const canvas = document.createElement('canvas')
+    canvas.width = 64
+    canvas.height = 64
+    const context = canvas.getContext('2d', { willReadFrequently: true })
+    if (!context) return false
+    context.font = `${weight} 34px BigoPaper, "Noto Sans SC", "Alibaba PuHuiTi", "Microsoft YaHei", sans-serif`
+    context.fillStyle = '#000'
+    context.textBaseline = 'alphabetic'
+    const signatures = new Set()
+    for (const glyph of ['永', '题', '复', '习']) {
+      context.clearRect(0, 0, canvas.width, canvas.height)
+      context.fillText(glyph, 8, 44)
+      const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data
+      let hash = 2166136261
+      let ink = 0
+      for (let index = 3; index < pixels.length; index += 4) {
+        const alpha = pixels[index]
+        if (alpha === 0) continue
+        ink++
+        hash ^= index * 31 + alpha
+        hash = Math.imul(hash, 16777619)
+      }
+      if (ink === 0) return false
+      signatures.add(`${ink}:${hash >>> 0}`)
+    }
+    return signatures.size >= 3
+  }
+
+  function markRenderFailure() {
+    document.title = fontLoadErrorMarker
+    document.body.innerHTML = `<pre>${fontLoadErrorMarker}</pre>`
+    document.documentElement.dataset.paperReady = 'error'
+  }
+
+  function markRenderSuccess() {
+    const title = document.querySelector('meta[name="bigo-paper-title"]')?.content || 'Bigo Paper'
+    document.title = title
+    document.documentElement.dataset.paperReady = 'true'
+  }
+
+  loadRequiredPaperFonts()
     .then(hydrate)
-    .then(() => {
-      document.documentElement.dataset.paperReady = 'true'
-    })
+    .then(markRenderSuccess)
+    .catch(markRenderFailure)
 })()

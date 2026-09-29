@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"embed"
 	"encoding/base64"
@@ -26,6 +27,7 @@ var paperPDFAssets embed.FS
 const (
 	paperHTMLRenderTimeout    = 45 * time.Second
 	paperChromeVersionTimeout = 3 * time.Second
+	paperFontLoadErrorMarker  = "BIGO_PDF_FONT_LOAD_FAILED"
 )
 
 type paperHTMLPDFRenderer func(
@@ -86,11 +88,11 @@ func buildPaperHTMLPDF(bankName string, chapterName string, questions []dto.Bank
 	if err != nil {
 		return nil, err
 	}
-	fontPath, err := resolvePDFFontPath()
+	fontPath, err := resolveHTMLPDFFontPath()
 	if err != nil {
 		return nil, err
 	}
-	boldFontPath := resolvePDFBoldFontPath(fontPath)
+	boldFontPath := resolveHTMLPDFBoldFontPath(fontPath)
 	questions = localizePaperQuestionImages(questions)
 
 	tempDir, err := os.MkdirTemp("", "bigo-paper-*")
@@ -154,7 +156,7 @@ func buildPaperHTMLPDF(bankName string, chapterName string, questions []dto.Bank
 		"--renderer-process-limit=1",
 		"--allow-file-access-from-files",
 		"--run-all-compositor-stages-before-draw",
-		"--virtual-time-budget=2500",
+		"--virtual-time-budget=5000",
 		"--no-pdf-header-footer",
 		"--user-data-dir="+profileDir,
 		"--print-to-pdf="+pdfPath,
@@ -178,7 +180,42 @@ func buildPaperHTMLPDF(bankName string, chapterName string, questions []dto.Bank
 	if len(data) < 5 || string(data[:5]) != "%PDF-" {
 		return nil, errors.New("HTML 试卷渲染结果不是有效 PDF")
 	}
+	if paperPDFContainsRenderFailure(data) {
+		return nil, errors.New("PDF 中文字体加载失败，请检查 BIGO_PDF_FONT/BIGO_PDF_BOLD_FONT 是否为可嵌入的中文 TrueType 字体")
+	}
 	return data, nil
+}
+
+func resolveHTMLPDFFontPath() (string, error) {
+	for _, candidate := range pdfFontCandidates() {
+		if isHTMLPDFTrueTypeFont(candidate) {
+			return candidate, nil
+		}
+	}
+	return "", errors.New("未找到兼容 Chrome PDF 的中文字体，请设置 BIGO_PDF_FONT 指向可嵌入的 TrueType TTF 字体")
+}
+
+func resolveHTMLPDFBoldFontPath(regularFontPath string) string {
+	for _, candidate := range pdfBoldFontCandidates(regularFontPath) {
+		if isHTMLPDFTrueTypeFont(candidate) {
+			return candidate
+		}
+	}
+	return regularFontPath
+}
+
+func isHTMLPDFTrueTypeFont(path string) bool {
+	if !isGofpdfTrueTypeFont(path) {
+		return false
+	}
+	// Linux Chrome 153 silently discarded preview/print-only fonts during
+	// headless PDF generation. Requiring installable embedding on Linux avoids
+	// producing a successful-looking PDF whose Chinese glyphs are all tofu.
+	return runtime.GOOS != "linux" || isInstallableTrueTypeFont(path)
+}
+
+func paperPDFContainsRenderFailure(data []byte) bool {
+	return bytes.Contains(data, []byte(paperFontLoadErrorMarker))
 }
 
 func resolvePaperChromePath() (string, error) {
@@ -390,6 +427,7 @@ func buildPaperHTMLDocument(
 <head>
 <meta charset="utf-8">
 <title>%s</title>
+<meta name="bigo-paper-title" content="%s">
 <link rel="stylesheet" href="%s">
 <style>%s</style>
 </head>
@@ -400,6 +438,7 @@ func buildPaperHTMLDocument(
 <script src="%s"></script>
 </body>
 </html>`,
+		html.EscapeString(paperFontLoadErrorMarker),
 		html.EscapeString(title),
 		html.EscapeString(katexCSSURL),
 		paperHTMLStyles(regularFontURL, boldFontURL),
@@ -572,10 +611,10 @@ func paperHTMLOptionsUseTwoColumns(options []string) bool {
 
 func paperHTMLStyles(regularFontURL, boldFontURL string) string {
 	return fmt.Sprintf(`
-@font-face{font-family:BigoPaper;src:url("%s") format("truetype");font-weight:400;font-style:normal}
-@font-face{font-family:BigoPaper;src:url("%s") format("truetype");font-weight:700;font-style:normal}
+@font-face{font-family:BigoPaper;src:url("%s") format("truetype");font-weight:400;font-style:normal;font-display:block}
+@font-face{font-family:BigoPaper;src:url("%s") format("truetype");font-weight:700;font-style:normal;font-display:block}
 @page{size:A4;margin:17mm 18mm 18mm}@page{@bottom-center{content:"第 " counter(page) " 页";font-family:BigoPaper;font-size:8pt;color:#333}}
-*{box-sizing:border-box}html,body{margin:0;padding:0;background:#fff;color:#000;font-family:BigoPaper,"Microsoft YaHei",sans-serif;font-size:10.5pt;line-height:1.65;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+*{box-sizing:border-box}html,body{margin:0;padding:0;background:#fff;color:#000;font-family:BigoPaper,"Noto Sans SC","Alibaba PuHuiTi","Microsoft YaHei",sans-serif;font-size:10.5pt;line-height:1.65;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 .paper{width:100%%}.paper-header{position:relative;padding:19mm 0 5mm;text-align:center;margin:0 0 9mm;border-bottom:.35mm solid #000}.paper-header h1,.answer-sheet h1{font-size:18pt;line-height:1.35;margin:0 0 3mm;font-weight:700}.paper-meta,.answer-sheet header p{font-size:9pt;margin:1mm 0}.paper-review-entry{position:absolute;top:0;left:0;display:block;width:18mm;color:#000;text-align:center;text-decoration:none}.paper-review-qr{display:block;width:16mm;height:16mm;margin:0 auto;image-rendering:auto}.paper-review-entry span{display:block;margin-top:.3mm;font-size:5.8pt;line-height:1.15;white-space:nowrap}.paper-identity{position:absolute;top:0;right:0;width:50mm;margin:0}.paper-barcode{display:block;width:50mm;height:9mm;object-fit:fill}.paper-code{font-size:6.5pt;line-height:1.15;letter-spacing:.08mm;margin:.4mm 0 0;white-space:nowrap}
 .question-section-title,.answer-sheet>h2{font-size:12pt;margin:7mm 0 4mm;padding:0 0 1.5mm;border-bottom:.3mm solid #000;break-after:avoid;page-break-after:avoid}.question{margin:0 0 5mm;break-inside:avoid;page-break-inside:avoid}.question-heading,.sub-heading,.option,.inline-answer,.answer-row{display:flex;align-items:flex-start;gap:2mm}.question-number{flex:none;line-height:1.65}.question-title,.sub-title,.option-content,.answer-content,.analysis-content{min-width:0;flex:1}.options{margin:2mm 0 1mm 8mm;display:grid;grid-template-columns:1fr;column-gap:10mm;row-gap:1mm}.options-two-columns{grid-template-columns:1fr 1fr}.option b{flex:none}.sub-question{margin:2mm 0 0 8mm;break-inside:avoid;page-break-inside:avoid}.inline-answer{margin:2mm 0 0 8mm;font-size:9.5pt}.answer-space{width:100%%;border:0;background:transparent}.answer-sheet{break-before:page;page-break-before:always}.answer-sheet header{text-align:center;border-bottom:.35mm solid #000;padding-bottom:3mm;margin-bottom:6mm}.answer-item{padding:0 0 3mm;margin:0 0 3mm;border-bottom:.2mm solid #888;break-inside:avoid;page-break-inside:avoid}.answer-row{margin:1mm 0}.sub-answer{margin-left:7mm}
 .markdown-body{overflow-wrap:anywhere}.markdown-body>:first-child{margin-top:0}.markdown-body>:last-child{margin-bottom:0}.markdown-body p{margin:0 0 1.5mm;white-space:normal}.markdown-body h1,.markdown-body h2,.markdown-body h3,.markdown-body h4,.markdown-body h5,.markdown-body h6{font-size:inherit;line-height:1.5;margin:2mm 0 1mm}.markdown-body ul,.markdown-body ol{margin:1mm 0;padding-left:7mm}.markdown-body blockquote{margin:2mm 0;padding-left:4mm;border-left:.5mm solid #000}.markdown-body pre{margin:2mm 0;padding:2.5mm;border:.25mm solid #666;white-space:pre-wrap;font-family:monospace;font-size:8.8pt}.markdown-body code{font-family:monospace;font-size:.92em}.markdown-body table{width:100%%;border-collapse:collapse;margin:2mm 0;font-size:9pt}.markdown-body th,.markdown-body td{border:.25mm solid #000;padding:1.5mm 2mm;text-align:left;vertical-align:top}.markdown-body img{display:block;max-width:100%%;max-height:105mm;width:auto;height:auto;object-fit:contain;margin:3mm auto}.markdown-body .katex{font-size:1.04em}.markdown-body .katex-display{margin:2.5mm 0;overflow:visible}.markdown-body hr{border:0;border-top:.25mm solid #000;margin:3mm 0}

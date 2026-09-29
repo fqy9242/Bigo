@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -3596,20 +3597,7 @@ func firstNonNil(values ...error) error {
 }
 
 func resolvePDFFontPath() (string, error) {
-	candidates := []string{}
-	if envPath := strings.TrimSpace(os.Getenv("BIGO_PDF_FONT")); envPath != "" {
-		candidates = append(candidates, envPath)
-	}
-	candidates = append(candidates,
-		`C:\Windows\Fonts\阿里巴巴普惠体 R.ttf`,
-		`C:\Windows\Fonts\阿里巴巴普惠体 M.ttf`,
-		`C:\Windows\Fonts\msyh.ttf`,
-		`C:\Windows\Fonts\simsun.ttf`,
-		"/opt/bigo/fonts/NotoSansSC.ttf",
-		"/usr/share/fonts/truetype/noto/NotoSansSC-Regular.ttf",
-	)
-
-	for _, candidate := range candidates {
+	for _, candidate := range pdfFontCandidates() {
 		if isGofpdfTrueTypeFont(candidate) {
 			return candidate, nil
 		}
@@ -3617,13 +3605,37 @@ func resolvePDFFontPath() (string, error) {
 	return "", errors.New("未找到兼容的中文 PDF 字体，请设置 BIGO_PDF_FONT 指向 TrueType TTF 字体文件（不支持 TTC）")
 }
 
+func pdfFontCandidates() []string {
+	candidates := make([]string, 0, 8)
+	if envPath := strings.TrimSpace(os.Getenv("BIGO_PDF_FONT")); envPath != "" {
+		candidates = append(candidates, envPath)
+	}
+	return append(candidates,
+		`C:\Windows\Fonts\阿里巴巴普惠体 R.ttf`,
+		`C:\Windows\Fonts\阿里巴巴普惠体 M.ttf`,
+		`C:\Windows\Fonts\msyh.ttf`,
+		`C:\Windows\Fonts\simsun.ttf`,
+		"/opt/bigo/fonts/NotoSansSC.ttf",
+		"/usr/share/fonts/truetype/noto/NotoSansSC-Regular.ttf",
+	)
+}
+
 func resolvePDFBoldFontPath(regularFontPath string) string {
+	for _, candidate := range pdfBoldFontCandidates(regularFontPath) {
+		if isGofpdfTrueTypeFont(candidate) {
+			return candidate
+		}
+	}
+	return regularFontPath
+}
+
+func pdfBoldFontCandidates(regularFontPath string) []string {
 	candidates := make([]string, 0, 8)
 	if envPath := strings.TrimSpace(os.Getenv("BIGO_PDF_BOLD_FONT")); envPath != "" {
 		candidates = append(candidates, envPath)
 	}
 	regularDir := filepath.Dir(regularFontPath)
-	candidates = append(candidates,
+	return append(candidates,
 		filepath.Join(regularDir, "NotoSansSC-SemiBold.ttf"),
 		filepath.Join(regularDir, "NotoSansSC-Bold.ttf"),
 		`C:\Windows\Fonts\阿里巴巴普惠体 M.ttf`,
@@ -3631,12 +3643,6 @@ func resolvePDFBoldFontPath(regularFontPath string) string {
 		"/opt/bigo/fonts/NotoSansSC-SemiBold.ttf",
 		"/usr/share/fonts/truetype/noto/NotoSansSC-Medium.ttf",
 	)
-	for _, candidate := range candidates {
-		if isGofpdfTrueTypeFont(candidate) {
-			return candidate
-		}
-	}
-	return regularFontPath
 }
 
 func isGofpdfTrueTypeFont(path string) bool {
@@ -3650,6 +3656,52 @@ func isGofpdfTrueTypeFont(path string) bool {
 		return false
 	}
 	return bytes.Equal(header, []byte{0x00, 0x01, 0x00, 0x00})
+}
+
+func trueTypeEmbeddingFSType(path string) (uint16, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return 0, err
+	}
+	defer file.Close()
+
+	header := make([]byte, 12)
+	if _, err := io.ReadFull(file, header); err != nil {
+		return 0, err
+	}
+	if !bytes.Equal(header[:4], []byte{0x00, 0x01, 0x00, 0x00}) {
+		return 0, errors.New("不是 TrueType 字体")
+	}
+	tableCount := int(binary.BigEndian.Uint16(header[4:6]))
+	if tableCount < 1 || tableCount > 512 {
+		return 0, errors.New("TrueType 字体表数量无效")
+	}
+	records := make([]byte, tableCount*16)
+	if _, err := io.ReadFull(file, records); err != nil {
+		return 0, err
+	}
+	for index := 0; index < tableCount; index++ {
+		record := records[index*16 : (index+1)*16]
+		if string(record[:4]) != "OS/2" {
+			continue
+		}
+		offset := int64(binary.BigEndian.Uint32(record[8:12]))
+		length := binary.BigEndian.Uint32(record[12:16])
+		if length < 10 {
+			return 0, errors.New("TrueType OS/2 字体表不完整")
+		}
+		value := make([]byte, 2)
+		if _, err := file.ReadAt(value, offset+8); err != nil {
+			return 0, err
+		}
+		return binary.BigEndian.Uint16(value), nil
+	}
+	return 0, errors.New("TrueType 字体缺少 OS/2 字体表")
+}
+
+func isInstallableTrueTypeFont(path string) bool {
+	fsType, err := trueTypeEmbeddingFSType(path)
+	return err == nil && fsType == 0
 }
 
 func stripPaperText(value string) string {

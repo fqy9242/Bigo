@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"image"
 	"image/color"
@@ -89,6 +90,10 @@ func TestBuildPaperHTMLDocumentHydratesMarkdownLatexAndKeepsBlankAnswerSpace(t *
 		`.paper-review-qr{display:block;width:16mm;height:16mm`,
 		`.paper-identity{position:absolute;top:0;right:0;width:50mm`,
 		`.paper-barcode{display:block;width:50mm;height:9mm`,
+		`font-display:block`,
+		`"Noto Sans SC","Alibaba PuHuiTi","Microsoft YaHei"`,
+		`<title>BIGO_PDF_FONT_LOAD_FAILED</title>`,
+		`<meta name="bigo-paper-title" content="数据结构复习卷">`,
 	} {
 		if !strings.Contains(document, expected) {
 			t.Fatalf("expected HTML paper to contain %q", expected)
@@ -99,6 +104,35 @@ func TestBuildPaperHTMLDocumentHydratesMarkdownLatexAndKeepsBlankAnswerSpace(t *
 	}
 	if strings.Contains(document, "candidate-fields") || strings.Contains(document, "姓名：") || strings.Contains(document, "得分：") {
 		t.Fatal("paper cover should not contain offline candidate fields")
+	}
+}
+
+func TestPaperRendererRejectsMissingChineseWebFont(t *testing.T) {
+	data, err := paperPDFAssets.ReadFile("pdf_assets/paper-renderer.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := string(data)
+	for _, expected := range []string{
+		`document.fonts.load('400 16px BigoPaper', sample)`,
+		`document.fonts.load('700 16px BigoPaper', sample)`,
+		`hasDistinctChineseGlyphs(400)`,
+		`hasDistinctChineseGlyphs(700)`,
+		`for (const glyph of ['永', '题', '复', '习'])`,
+		`document.title = title`,
+		`.then(() => document.fonts.ready)`,
+		paperFontLoadErrorMarker,
+		`.catch(markRenderFailure)`,
+	} {
+		if !strings.Contains(script, expected) {
+			t.Fatalf("expected paper renderer to contain %q", expected)
+		}
+	}
+}
+
+func TestPaperPDFContainsRenderFailureMarker(t *testing.T) {
+	if !paperPDFContainsRenderFailure([]byte("%PDF-1.7\n" + paperFontLoadErrorMarker)) {
+		t.Fatal("expected font load failure marker to reject the PDF")
 	}
 }
 
@@ -455,6 +489,46 @@ func TestIsGofpdfTrueTypeFontRejectsCollections(t *testing.T) {
 	if isGofpdfTrueTypeFont(ttcPath) {
 		t.Fatal("expected a TrueType collection to be rejected")
 	}
+}
+
+func TestTrueTypeEmbeddingFSTypeRequiresInstallableEmbedding(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		fsType      uint16
+		installable bool
+	}{
+		{name: "installable", fsType: 0, installable: true},
+		{name: "preview-and-print", fsType: 4, installable: false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fontPath := filepath.Join(t.TempDir(), "font.ttf")
+			if err := os.WriteFile(fontPath, testTrueTypeFont(test.fsType), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			actual, err := trueTypeEmbeddingFSType(fontPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if actual != test.fsType {
+				t.Fatalf("expected fsType %d, got %d", test.fsType, actual)
+			}
+			if installable := isInstallableTrueTypeFont(fontPath); installable != test.installable {
+				t.Fatalf("expected installable=%v, got %v", test.installable, installable)
+			}
+		})
+	}
+}
+
+func testTrueTypeFont(fsType uint16) []byte {
+	const tableOffset = 28
+	data := make([]byte, tableOffset+10)
+	copy(data[:4], []byte{0x00, 0x01, 0x00, 0x00})
+	binary.BigEndian.PutUint16(data[4:6], 1)
+	copy(data[12:16], []byte("OS/2"))
+	binary.BigEndian.PutUint32(data[20:24], tableOffset)
+	binary.BigEndian.PutUint32(data[24:28], 10)
+	binary.BigEndian.PutUint16(data[tableOffset+8:tableOffset+10], fsType)
+	return data
 }
 
 func TestBuildPaperQuestionSectionsGroupsByTypeInExamOrder(t *testing.T) {
