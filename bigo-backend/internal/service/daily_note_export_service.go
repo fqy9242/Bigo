@@ -19,7 +19,10 @@ import (
 )
 
 const (
-	dailyNoteExportRenderTimeout = 60 * time.Second
+	// The first Chrome render after a server restart may spend over a minute
+	// warming the Linux font cache. Keep enough headroom for that cold start;
+	// warm renders normally finish in a few seconds.
+	dailyNoteExportRenderTimeout = 90 * time.Second
 	dailyNoteImageWidth          = 1200
 	dailyNoteImageMaxHeight      = 20000
 )
