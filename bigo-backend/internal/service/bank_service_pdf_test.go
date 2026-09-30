@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
+	"flag"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -20,6 +21,8 @@ import (
 	"bigo-backend-go/internal/model/dto"
 	"github.com/jung-kurt/gofpdf"
 )
+
+var paperQAOutputPath = flag.String("bigo-pdf-qa-output", "", "optional PDF path for visual QA")
 
 func TestBuildPaperPDFDoesNotRetryHTMLTimeout(t *testing.T) {
 	calls := 0
@@ -123,10 +126,14 @@ func TestPaperRendererRejectsMissingChineseWebFont(t *testing.T) {
 		`.then(() => document.fonts.ready)`,
 		paperFontLoadErrorMarker,
 		`.catch(markRenderFailure)`,
+		`escapeHTML(protectedMath.source).replace(/\n/g, '<br>')`,
 	} {
 		if !strings.Contains(script, expected) {
 			t.Fatalf("expected paper renderer to contain %q", expected)
 		}
+	}
+	if strings.Contains(script, `renderInline(paragraph.join('\n')).replace(/\n/g, '<br>')`) {
+		t.Fatal("paper renderer must not replace line breaks after restoring KaTeX SVG markup")
 	}
 }
 
@@ -210,7 +217,7 @@ func TestBuildPaperHTMLPDFRendersNestedDelimitedCases(t *testing.T) {
 		[]dto.BankQuestionVO{{
 			ID:      48,
 			Type:    "open",
-			Title:   `(2) 求方程 $\begin{cases}2yy''=y'^2+y^2, \\ y(0)=1,y'(0)=-1\end{cases}$ 的特解。`,
+			Title:   `(2) 求方程 $\begin{cases}2yy''=y'^2+y^2, \\ y(0)=1,y'(0)=-1\end{cases}$ 的特解，并计算 $\sqrt{x^2+1}$。`,
 			Options: []string{},
 		}},
 		paperBuildOptions{PaperCode: "BGTESTNESTEDMATH"},
@@ -218,7 +225,11 @@ func TestBuildPaperHTMLPDFRendersNestedDelimitedCases(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if outputPath := strings.TrimSpace(os.Getenv("BIGO_PDF_QA_OUTPUT")); outputPath != "" {
+	outputPath := strings.TrimSpace(os.Getenv("BIGO_PDF_QA_OUTPUT"))
+	if outputPath == "" {
+		outputPath = strings.TrimSpace(*paperQAOutputPath)
+	}
+	if outputPath != "" {
 		if err := os.MkdirAll(filepath.Dir(outputPath), 0o755); err != nil {
 			t.Fatal(err)
 		}

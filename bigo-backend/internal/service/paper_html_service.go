@@ -163,11 +163,14 @@ func buildPaperHTMLPDF(bankName string, chapterName string, questions []dto.Bank
 		paperFileURL(htmlPath),
 	)
 	configurePaperChromeProcess(command)
-	if output, runErr := command.CombinedOutput(); runErr != nil {
+	var output bytes.Buffer
+	command.Stdout = &output
+	command.Stderr = &output
+	if runErr := command.Run(); runErr != nil {
 		if ctx.Err() != nil {
 			return nil, errors.New("HTML 试卷渲染超时")
 		}
-		message := strings.TrimSpace(string(output))
+		message := strings.TrimSpace(output.String())
 		if len(message) > 500 {
 			message = message[:500]
 		}

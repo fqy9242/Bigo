@@ -105,7 +105,7 @@ export function renderQuestionMarkdown(markdown: string | undefined): string {
       index++
       continue
     }
-    blocks.push(`<p>${renderInline(paragraphLines.join('\n')).replace(/\n/g, '<br>')}</p>`)
+    blocks.push(`<p>${renderInline(paragraphLines.join('\n'))}</p>`)
   }
 
   return blocks.join('\n')
@@ -113,7 +113,10 @@ export function renderQuestionMarkdown(markdown: string | undefined): string {
 
 function renderInline(value: string): string {
   const protectedMath = protectMath(value)
-  let html = escapeHtml(protectedMath.source)
+  // Only turn line breaks from the Markdown source into <br>. KaTeX may emit
+  // line breaks inside SVG path data (notably for \\sqrt); changing those after
+  // math has been restored corrupts the SVG and makes the radical disappear.
+  let html = escapeHtml(protectedMath.source).replace(/\n/g, '<br>')
 
   html = html.replace(
     /!\[([^\]]*)\]\(([^)\s]+)(?:\s+&quot;[^&]*&quot;)?\)/g,

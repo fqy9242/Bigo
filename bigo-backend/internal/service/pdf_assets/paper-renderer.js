@@ -68,7 +68,9 @@
 
   function renderInline(value) {
     const protectedMath = protectMath(value)
-    let html = escapeHTML(protectedMath.source)
+    // Replace source line breaks before restoring KaTeX HTML. KaTeX uses
+    // multi-line SVG path data for radicals, which must remain untouched.
+    let html = escapeHTML(protectedMath.source).replace(/\n/g, '<br>')
     html = html.replace(
       /!\[([^\]]*)\]\(([^)\s]+)(?:\s+&quot;[^&]*&quot;)?\)/g,
       (_match, alt, url) => {
@@ -210,7 +212,7 @@
         paragraph.push(trimmed)
         index++
       }
-      blocks.push(`<p>${renderInline(paragraph.join('\n')).replace(/\n/g, '<br>')}</p>`)
+      blocks.push(`<p>${renderInline(paragraph.join('\n'))}</p>`)
     }
     return blocks.join('\n')
   }

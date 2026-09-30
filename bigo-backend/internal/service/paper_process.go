@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-const paperChromeProcessWaitDelay = 3 * time.Second
+const paperChromeProcessWaitDelay = 5 * time.Second
 
 func configurePaperChromeProcess(command *exec.Cmd) {
 	// A timed-out Chrome child can keep the stdout/stderr pipes inherited from
