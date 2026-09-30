@@ -79,6 +79,13 @@ export function handleError(error: AxiosError<ErrorResponse>): never {
     throw new HttpError($t('httpMsg.requestCancelled'), ApiStatus.error)
   }
 
+  if (error.code === 'ECONNABORTED' || error.code === 'ETIMEDOUT') {
+    throw new HttpError($t('httpMsg.requestTimeout'), ApiStatus.requestTimeout, {
+      url: error.config?.url,
+      method: error.config?.method?.toUpperCase()
+    })
+  }
+
   const statusCode = error.response?.status
   const errorMessage = error.response?.data?.message || error.response?.data?.msg || error.message
   const requestConfig = error.config
@@ -90,7 +97,9 @@ export function handleError(error: AxiosError<ErrorResponse>): never {
     })
   }
 
-  const message = statusCode ? getErrorMessage(statusCode) : errorMessage || $t('httpMsg.requestFailed')
+  const message = statusCode
+    ? getErrorMessage(statusCode)
+    : errorMessage || $t('httpMsg.requestFailed')
   throw new HttpError(message, statusCode || ApiStatus.error, {
     data: error.response.data,
     url: requestConfig?.url,

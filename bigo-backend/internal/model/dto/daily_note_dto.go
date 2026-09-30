@@ -6,6 +6,10 @@ type SaveDailyNoteRequest struct {
 	Content  string `json:"content" binding:"required"`
 }
 
+type ExportDailyNotePDFRequest struct {
+	Email string `json:"email" binding:"required"`
+}
+
 type DailyNoteVO struct {
 	ID        int64  `json:"id"`
 	NoteDate  string `json:"noteDate"`

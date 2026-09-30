@@ -26,7 +26,7 @@
           type="button"
           class="save-status is-error"
           title="重试保存"
-          @click="saveNote({ notify: true })"
+          @click="saveNote()"
         >
           <span class="status-dot" />
           {{ saveStatusText }}
@@ -35,6 +35,24 @@
           <span class="status-dot" />
           {{ saveStatusText }}
         </div>
+        <ElDropdown trigger="click" :disabled="exporting || saving" @command="handleExportCommand">
+          <ElButton class="export-note-button" plain :loading="exporting">
+            <ElIcon v-if="!exporting"><Download /></ElIcon>
+            <span>导出</span>
+          </ElButton>
+          <template #dropdown>
+            <ElDropdownMenu>
+              <ElDropdownItem command="image">
+                <ElIcon><Picture /></ElIcon>
+                导出长图
+              </ElDropdownItem>
+              <ElDropdownItem command="pdf">
+                <ElIcon><Message /></ElIcon>
+                导出 PDF 并发到邮箱
+              </ElDropdownItem>
+            </ElDropdownMenu>
+          </template>
+        </ElDropdown>
         <ElButton class="new-note-button" type="primary" plain @click="startCreate">
           <ElIcon><Plus /></ElIcon>
           <span>新建</span>
@@ -150,9 +168,7 @@
             :min-height="560"
             :upload-image="uploadImage"
             placeholder="从今天最想记住的一件事开始……"
-            @blur="handleEditorBlur"
           />
-
         </article>
       </main>
     </div>
@@ -166,16 +182,22 @@
     Close,
     Delete,
     DocumentChecked,
+    Download,
+    Message,
     Menu,
     Notebook,
+    Picture,
     Plus,
     Refresh
   } from '@element-plus/icons-vue'
   import { onBeforeRouteLeave } from 'vue-router'
+  import { useUserStore } from '@/store/modules/user'
   import {
     fetchCreateDailyNote,
     fetchDailyNotes,
     fetchDeleteDailyNote,
+    fetchExportDailyNoteImage,
+    fetchExportDailyNotePdf,
     fetchUpdateDailyNote,
     fetchUploadImage
   } from '@/api/bigo'
@@ -187,10 +209,12 @@
 
   const route = useRoute()
   const router = useRouter()
+  const userStore = useUserStore()
   const isCompact = useMediaQuery('(max-width: 900px)')
   const navigatorOpen = ref(!isCompact.value)
   const loading = ref(false)
   const saving = ref(false)
+  const exporting = ref(false)
   const saveState = ref<SaveState>('idle')
   const notes = ref<Api.Bigo.DailyNote[]>([])
   const filterDate = ref('')
@@ -202,6 +226,10 @@
     content: ''
   })
   const draftStorageKey = 'bigo.daily-note.pending-draft'
+  const exportEmailStorageKey = computed(
+    () => `bigo.daily-note.export-email.${userStore.info?.userId || 'current'}`
+  )
+  const autosaveDelay = 60_000
   let saveTimer: ReturnType<typeof setTimeout> | undefined
   let activeSavePromise: Promise<boolean> | undefined
   let suspendAutosave = false
@@ -251,8 +279,7 @@
   function restoreLocalDraft(): boolean {
     try {
       const stored = JSON.parse(localStorage.getItem(draftStorageKey) || 'null') as
-        | (Api.Bigo.SaveDailyNotePayload & { editingId?: number })
-        | null
+        (Api.Bigo.SaveDailyNotePayload & { editingId?: number }) | null
       if (!stored || (!String(stored.title || '').trim() && !String(stored.content || '').trim())) {
         return false
       }
@@ -333,7 +360,7 @@
     selectNote(note)
   }
 
-  async function saveNote(options: { notify?: boolean } = {}): Promise<boolean> {
+  async function saveNote(): Promise<boolean> {
     clearSaveTimer()
     if (!draft.content.trim()) {
       persistLocalDraft()
@@ -368,11 +395,9 @@
         if (draftSnapshot() === savedSnapshot) {
           saveState.value = 'saved'
           localStorage.removeItem(draftStorageKey)
-          if (options.notify) ElMessage.success('笔记已保存')
         } else {
           saveState.value = 'dirty'
           persistLocalDraft()
-          saveQueued = true
         }
         return true
       } catch {
@@ -429,8 +454,78 @@
     return result.url
   }
 
-  function handleEditorBlur(): void {
-    if (draft.content.trim()) void saveNote()
+  async function handleExportCommand(command: 'image' | 'pdf'): Promise<void> {
+    if (exporting.value) return
+    if (!(await flushPendingSave()) || !editingId.value) {
+      ElMessage.warning('请先写入笔记内容并保存')
+      return
+    }
+
+    if (command === 'pdf') {
+      await exportNotePdf()
+      return
+    }
+    await exportNoteImage()
+  }
+
+  async function exportNotePdf(): Promise<void> {
+    let recipient = ''
+    try {
+      const result = await ElMessageBox.prompt(
+        'PDF 下载后也会自动作为附件发送到这个邮箱。',
+        '导出每日笔记',
+        {
+          confirmButtonText: '导出并发送',
+          cancelButtonText: '取消',
+          inputValue: localStorage.getItem(exportEmailStorageKey.value) || '',
+          inputPlaceholder: '请输入接收邮箱',
+          inputPattern: /^[^\s@]+@[^\s@]+\.[^\s@]+$/,
+          inputErrorMessage: '请输入有效的邮箱地址'
+        }
+      )
+      recipient = String(result.value || '').trim()
+    } catch (error) {
+      if (error === 'cancel' || error === 'close') return
+      throw error
+    }
+
+    exporting.value = true
+    try {
+      localStorage.setItem(exportEmailStorageKey.value, recipient)
+      const result = await fetchExportDailyNotePdf(editingId.value!, recipient)
+      downloadBlob(result.blob, result.filename || fallbackExportFilename('pdf'))
+      ElMessage.success(`PDF 已导出并发送至 ${recipient}`)
+    } catch (error: any) {
+      ElMessage.error(error?.message || '导出并发送 PDF 失败')
+    } finally {
+      exporting.value = false
+    }
+  }
+
+  async function exportNoteImage(): Promise<void> {
+    exporting.value = true
+    try {
+      const result = await fetchExportDailyNoteImage(editingId.value!)
+      downloadBlob(result.blob, result.filename || fallbackExportFilename('png'))
+      ElMessage.success('笔记长图已导出')
+    } catch (error: any) {
+      ElMessage.error(error?.message || '导出图片失败')
+    } finally {
+      exporting.value = false
+    }
+  }
+
+  function fallbackExportFilename(extension: 'pdf' | 'png'): string {
+    return `daily-note-${draft.noteDate}-${Date.now()}.${extension}`
+  }
+
+  function downloadBlob(blob: Blob, filename: string): void {
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = filename
+    link.click()
+    URL.revokeObjectURL(url)
   }
 
   async function goHome(): Promise<void> {
@@ -447,7 +542,11 @@
   }
 
   function compareNotes(left: Api.Bigo.DailyNote, right: Api.Bigo.DailyNote): number {
-    return right.noteDate.localeCompare(left.noteDate) || right.updatedAt.localeCompare(left.updatedAt) || right.id - left.id
+    return (
+      right.noteDate.localeCompare(left.noteDate) ||
+      right.updatedAt.localeCompare(left.updatedAt) ||
+      right.id - left.id
+    )
   }
 
   function noteSummary(content: string): string {
@@ -465,7 +564,12 @@
   function inferredTitle(content: string, date: string): string {
     const firstLine = content
       .split(/\r?\n/)
-      .map((line) => line.replace(/^\s*#{1,6}\s*/, '').replace(/[*_`]/g, '').trim())
+      .map((line) =>
+        line
+          .replace(/^\s*#{1,6}\s*/, '')
+          .replace(/[*_`]/g, '')
+          .trim()
+      )
       .find(Boolean)
     return (firstLine || `${date} 学习笔记`).slice(0, 128)
   }
@@ -510,7 +614,7 @@
       persistLocalDraft()
       saveState.value = draft.content.trim() || draft.title.trim() ? 'dirty' : 'idle'
       clearSaveTimer()
-      if (draft.content.trim()) saveTimer = setTimeout(() => void saveNote(), 800)
+      if (draft.content.trim()) saveTimer = setTimeout(() => void saveNote(), autosaveDelay)
     }
   )
 
@@ -732,7 +836,9 @@
     border: 1px solid transparent;
     border-radius: 6px;
     cursor: pointer;
-    transition: background-color 0.16s ease, border-color 0.16s ease;
+    transition:
+      background-color 0.16s ease,
+      border-color 0.16s ease;
 
     &:hover,
     &.active {
@@ -896,6 +1002,11 @@
 
     .workspace-actions {
       gap: 5px;
+    }
+
+    .export-note-button span,
+    .new-note-button span {
+      display: none;
     }
 
     .save-status {

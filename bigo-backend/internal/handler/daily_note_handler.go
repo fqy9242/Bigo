@@ -1,6 +1,8 @@
 package handler
 
 import (
+	"net/http"
+
 	"github.com/gin-gonic/gin"
 
 	"bigo-backend-go/internal/model/dto"
@@ -23,6 +25,8 @@ func (h *DailyNoteHandler) RegisterRoutes(r *gin.RouterGroup) {
 		group.POST("", h.Create)
 		group.PUT("/:noteId", h.Update)
 		group.DELETE("/:noteId", h.Delete)
+		group.POST("/:noteId/export/pdf", h.ExportPDF)
+		group.GET("/:noteId/export/image", h.ExportImage)
 	}
 }
 
@@ -77,4 +81,43 @@ func (h *DailyNoteHandler) Delete(c *gin.Context) {
 		return
 	}
 	response.Success(c, true)
+}
+
+func (h *DailyNoteHandler) ExportPDF(c *gin.Context) {
+	noteID, ok := positivePathID(c, "noteId")
+	if !ok {
+		return
+	}
+	var req dto.ExportDailyNotePDFRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Error(c, http.StatusBadRequest, "请填写接收 PDF 的邮箱")
+		return
+	}
+	data, filename, err := h.service.ExportPDF(
+		c.Request.Context(),
+		c.GetInt64("userID"),
+		noteID,
+		req.Email,
+	)
+	if err != nil {
+		response.Error(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	c.Header("Content-Disposition", `attachment; filename="`+filename+`"`)
+	c.Header("X-Bigo-Email-Sent", "true")
+	c.Data(http.StatusOK, "application/pdf", data)
+}
+
+func (h *DailyNoteHandler) ExportImage(c *gin.Context) {
+	noteID, ok := positivePathID(c, "noteId")
+	if !ok {
+		return
+	}
+	data, filename, err := h.service.ExportImage(c.Request.Context(), c.GetInt64("userID"), noteID)
+	if err != nil {
+		response.Error(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	c.Header("Content-Disposition", `attachment; filename="`+filename+`"`)
+	c.Data(http.StatusOK, "image/png", data)
 }

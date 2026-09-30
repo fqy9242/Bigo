@@ -583,7 +583,10 @@ export function fetchAddQuestionToWrongBook(bankId: number, questionId: number) 
 
 export function fetchQuestionAiExplanation(bankId: number, questionId: number) {
   return request.post<Api.Bigo.QuestionAIExplanation>({
-    url: `/banks/${bankId}/questions/${questionId}/ai-explain`
+    url: `/banks/${bankId}/questions/${questionId}/ai-explain`,
+    // Reasoning models can legitimately need around a minute for a complete
+    // explanation. Keep this endpoint independent from the 15s UI default.
+    timeout: 180000
   })
 }
 
@@ -980,7 +983,7 @@ export function fetchCreateDailyNote(payload: Api.Bigo.SaveDailyNotePayload) {
   return request.post<Api.Bigo.DailyNote>({
     url: '/daily-notes',
     params: payload,
-    showSuccessMessage: true
+    showErrorMessage: false
   })
 }
 
@@ -988,7 +991,7 @@ export function fetchUpdateDailyNote(noteId: number, payload: Api.Bigo.SaveDaily
   return request.put<Api.Bigo.DailyNote>({
     url: `/daily-notes/${noteId}`,
     params: payload,
-    showSuccessMessage: true
+    showErrorMessage: false
   })
 }
 
@@ -997,6 +1000,73 @@ export function fetchDeleteDailyNote(noteId: number) {
     url: `/daily-notes/${noteId}`,
     showSuccessMessage: true
   })
+}
+
+export function fetchExportDailyNotePdf(noteId: number, email: string) {
+  return fetchDailyNoteBinary(
+    `/daily-notes/${noteId}/export/pdf`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ email })
+    },
+    180_000,
+    '导出并发送 PDF 失败'
+  )
+}
+
+export function fetchExportDailyNoteImage(noteId: number) {
+  return fetchDailyNoteBinary(
+    `/daily-notes/${noteId}/export/image`,
+    { method: 'GET' },
+    150_000,
+    '导出图片失败'
+  )
+}
+
+async function fetchDailyNoteBinary(
+  path: string,
+  init: RequestInit,
+  timeoutMs: number,
+  fallbackMessage: string
+): Promise<{ blob: Blob; filename: string }> {
+  const userStore = useUserStore()
+  const accessToken = userStore.accessToken
+  const normalizedToken = accessToken?.startsWith('Bearer ')
+    ? accessToken
+    : accessToken
+      ? `Bearer ${accessToken}`
+      : ''
+  const controller = new AbortController()
+  const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs)
+  let response: Response
+  try {
+    response = await fetch(`${import.meta.env.VITE_API_URL}${path}`, {
+      ...init,
+      headers: {
+        ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+        ...(normalizedToken ? { Authorization: normalizedToken } : {}),
+        ...(userStore.info?.userId ? { 'X-USER-ID': String(userStore.info.userId) } : {})
+      },
+      signal: controller.signal
+    })
+  } catch (error) {
+    if (controller.signal.aborted) {
+      throw new Error('导出超时，请稍后重试')
+    }
+    throw error
+  } finally {
+    window.clearTimeout(timeoutId)
+  }
+
+  const contentType = response.headers.get('content-type') || ''
+  if (contentType.includes('application/json')) {
+    const result = await response.json()
+    throw new Error(result?.message || fallbackMessage)
+  }
+  if (!response.ok) throw new Error(fallbackMessage)
+  const disposition = response.headers.get('content-disposition') || ''
+  const filename = disposition.match(/filename="?([^";]+)"?/i)?.[1] || ''
+  return { blob: await response.blob(), filename }
 }
 
 export async function fetchDownloadLearningDriveFile(fileId: number): Promise<Blob> {

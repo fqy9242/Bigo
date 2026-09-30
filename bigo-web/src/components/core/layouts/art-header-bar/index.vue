@@ -166,6 +166,8 @@
         <!-- 用户头像、菜单 -->
         <ArtUserMenu />
       </div>
+
+      <BigoCalmClock />
     </div>
 
     <!-- 标签页 -->
@@ -191,6 +193,7 @@
   import { useCommon } from '@/hooks/core/useCommon'
   import { useHeaderBar } from '@/hooks/core/useHeaderBar'
   import ArtUserMenu from './widget/ArtUserMenu.vue'
+  import BigoCalmClock from '@/components/business/bigo-calm-clock/index.vue'
 
   defineOptions({ name: 'ArtHeaderBar' })
 

@@ -303,6 +303,11 @@
   function markRenderSuccess() {
     const title = document.querySelector('meta[name="bigo-paper-title"]')?.content || 'Bigo Paper'
     document.title = title
+    if (document.querySelector('[data-bigo-export-target]')) {
+      document.documentElement.dataset.bigoContentHeight = String(
+        Math.ceil(Math.max(document.body.scrollHeight, document.documentElement.scrollHeight))
+      )
+    }
     document.documentElement.dataset.paperReady = 'true'
   }
 

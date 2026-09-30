@@ -260,6 +260,26 @@ func (s *ReminderService) sendMail(to, subject, body string) error {
 	return s.sendMailWithAttachment(to, subject, body, nil)
 }
 
+func (s *ReminderService) SendAttachment(
+	to string,
+	subject string,
+	body string,
+	filename string,
+	contentType string,
+	data []byte,
+) error {
+	if s == nil {
+		return errors.New("邮件服务尚未配置")
+	}
+	s.sendMu.Lock()
+	defer s.sendMu.Unlock()
+	return s.sendMailWithAttachment(to, subject, body, &mailAttachment{
+		Filename:    filename,
+		ContentType: contentType,
+		Data:        data,
+	})
+}
+
 func (s *ReminderService) sendMailWithAttachment(to, subject, body string, attachment *mailAttachment) error {
 	cfg := s.currentConfig()
 	if !cfg.Enabled() {
