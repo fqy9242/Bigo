@@ -67,9 +67,10 @@ func (s *AISettingsService) TestProfile(
 		return nil, err
 	}
 	providerRequest := dto.SaveAIProviderSettingRequest{
-		Model:   req.Model,
-		BaseURL: req.BaseURL,
-		APIKey:  req.APIKey,
+		Model:    req.Model,
+		BaseURL:  req.BaseURL,
+		ProxyURL: req.ProxyURL,
+		APIKey:   req.APIKey,
 	}
 	if err := validateAIProviderSetting("AI 模型", providerRequest); err != nil {
 		return nil, err
@@ -84,9 +85,10 @@ func (s *AISettingsService) TestProfile(
 		apiKey = stored.APIKey
 	}
 	provider := config.AIProviderConfig{
-		Model:   strings.TrimSpace(req.Model),
-		BaseURL: strings.TrimRight(strings.TrimSpace(req.BaseURL), "/"),
-		APIKey:  apiKey,
+		Model:    strings.TrimSpace(req.Model),
+		BaseURL:  strings.TrimRight(strings.TrimSpace(req.BaseURL), "/"),
+		ProxyURL: strings.TrimSpace(req.ProxyURL),
+		APIKey:   apiKey,
 	}
 	testContext, cancel := context.WithTimeout(ctx, aiProfileTestTimeout)
 	defer cancel()
@@ -140,8 +142,10 @@ func formatAIProfileTestError(err error, apiKey string) error {
 		summary = "AI 请求超时，请检查接口地址、网络或模型响应速度"
 	case strings.Contains(lower, "401") || strings.Contains(lower, "unauthorized") || strings.Contains(lower, "authentication") || strings.Contains(lower, "invalid api key"):
 		summary = "AI 鉴权失败，请检查 API Key 是否正确且仍然有效"
+	case strings.Contains(lower, "cloudflare") || strings.Contains(lower, "attention required"):
+		summary = "AI 中转站拦截了服务器网络出口，请配置代理或联系服务商放行服务器 IP"
 	case strings.Contains(lower, "403") || strings.Contains(lower, "forbidden"):
-		summary = "AI 服务拒绝访问，请检查 API Key 权限和模型授权"
+		summary = "AI 服务拒绝访问，请检查 API Key、模型权限或服务器出口 IP 是否被拦截"
 	case strings.Contains(lower, "404") || strings.Contains(lower, "model not found") || strings.Contains(lower, "does not exist"):
 		summary = "AI 接口或模型不存在，请检查 Base URL 和模型名称"
 	case strings.Contains(lower, "429") || strings.Contains(lower, "rate limit") || strings.Contains(lower, "too many requests"):
@@ -193,9 +197,10 @@ func (s *AISettingsService) CreateProfile(userID int64, req dto.SaveAIProfileReq
 		return nil, err
 	}
 	profile := model.SystemAIProfile{
-		Name:    strings.TrimSpace(req.Name),
-		Model:   strings.TrimSpace(req.Model),
-		BaseURL: strings.TrimRight(strings.TrimSpace(req.BaseURL), "/"),
+		Name:     strings.TrimSpace(req.Name),
+		Model:    strings.TrimSpace(req.Model),
+		BaseURL:  strings.TrimRight(strings.TrimSpace(req.BaseURL), "/"),
+		ProxyURL: strings.TrimSpace(req.ProxyURL),
 	}
 	if err := s.applyProfileAPIKey(&profile, req); err != nil {
 		return nil, fmt.Errorf("API Key 保存失败: %w", err)
@@ -230,6 +235,7 @@ func (s *AISettingsService) UpdateProfile(userID, profileID int64, req dto.SaveA
 	profile.Name = strings.TrimSpace(req.Name)
 	profile.Model = strings.TrimSpace(req.Model)
 	profile.BaseURL = strings.TrimRight(strings.TrimSpace(req.BaseURL), "/")
+	profile.ProxyURL = strings.TrimSpace(req.ProxyURL)
 	if err := s.applyProfileAPIKey(&profile, req); err != nil {
 		return nil, fmt.Errorf("API Key 保存失败: %w", err)
 	}
@@ -409,7 +415,12 @@ func (s *AISettingsService) providerConfigForProfileID(profileID int64, override
 	if err != nil {
 		return config.AIProviderConfig{}, fmt.Errorf("API Key 解密失败: %w", err)
 	}
-	return config.AIProviderConfig{Model: profile.Model, BaseURL: profile.BaseURL, APIKey: apiKey}, nil
+	return config.AIProviderConfig{
+		Model:    profile.Model,
+		BaseURL:  profile.BaseURL,
+		ProxyURL: profile.ProxyURL,
+		APIKey:   apiKey,
+	}, nil
 }
 
 func (s *AISettingsService) profileVO(profile model.SystemAIProfile) (dto.AIProfileVO, error) {
@@ -417,12 +428,18 @@ func (s *AISettingsService) profileVO(profile model.SystemAIProfile) (dto.AIProf
 	if err != nil {
 		return dto.AIProfileVO{}, fmt.Errorf("配置 %s 的 API Key 解密失败: %w", profile.Name, err)
 	}
-	provider := config.AIProviderConfig{Model: profile.Model, BaseURL: profile.BaseURL, APIKey: apiKey}
+	provider := config.AIProviderConfig{
+		Model:    profile.Model,
+		BaseURL:  profile.BaseURL,
+		ProxyURL: profile.ProxyURL,
+		APIKey:   apiKey,
+	}
 	return dto.AIProfileVO{
 		ID:               profile.ID,
 		Name:             profile.Name,
 		Model:            profile.Model,
 		BaseURL:          profile.BaseURL,
+		ProxyURL:         profile.ProxyURL,
 		APIKeyConfigured: strings.TrimSpace(apiKey) != "",
 		MaskedAPIKey:     provider.MaskedAPIKey(),
 		Source:           "database",
@@ -436,6 +453,7 @@ func environmentProfileVO(id int64, name string, provider config.AIProviderConfi
 		Name:             name,
 		Model:            provider.Model,
 		BaseURL:          provider.BaseURL,
+		ProxyURL:         provider.ProxyURL,
 		APIKeyConfigured: strings.TrimSpace(provider.APIKey) != "",
 		MaskedAPIKey:     provider.MaskedAPIKey(),
 		Source:           "environment",
@@ -444,6 +462,9 @@ func environmentProfileVO(id int64, name string, provider config.AIProviderConfi
 }
 
 func (s *AISettingsService) migrateLegacySetting() error {
+	s.mu.RLock()
+	base := s.baseConfig
+	s.mu.RUnlock()
 	var usage model.SystemAIUsageSetting
 	if err := repository.DB.First(&usage, systemAISettingID).Error; err == nil {
 		return nil
@@ -468,6 +489,7 @@ func (s *AISettingsService) migrateLegacySetting() error {
 			Name:            "原文本模型配置",
 			Model:           legacy.ChatModel,
 			BaseURL:         legacy.ChatBaseURL,
+			ProxyURL:        base.Chat.ProxyURL,
 			APIKeyEncrypted: legacy.ChatAPIKeyEncrypted,
 			APIKeyFallback:  "chat",
 		}
@@ -478,6 +500,7 @@ func (s *AISettingsService) migrateLegacySetting() error {
 			Name:            "原视觉模型配置",
 			Model:           legacy.MultimodalModel,
 			BaseURL:         legacy.MultimodalBaseURL,
+			ProxyURL:        base.Multimodal.ProxyURL,
 			APIKeyEncrypted: legacy.MultimodalAPIKeyEncrypted,
 			APIKeyFallback:  "multimodal",
 		}
@@ -592,7 +615,7 @@ func validateAIProfileSetting(req dto.SaveAIProfileRequest) error {
 		return errors.New("配置名称不能超过 64 个字符")
 	}
 	return validateAIProviderSetting("AI 模型", dto.SaveAIProviderSettingRequest{
-		Model: req.Model, BaseURL: req.BaseURL, APIKey: req.APIKey,
+		Model: req.Model, BaseURL: req.BaseURL, ProxyURL: req.ProxyURL, APIKey: req.APIKey,
 	})
 }
 
@@ -615,12 +638,15 @@ func validateAIProviderSetting(label string, req dto.SaveAIProviderSettingReques
 	if strings.TrimSpace(req.Model) == "" {
 		return fmt.Errorf("请填写%s名称", label)
 	}
-	if len(req.Model) > 255 || len(req.BaseURL) > 1024 || len(req.APIKey) > 8192 {
+	if len(req.Model) > 255 || len(req.BaseURL) > 1024 || len(req.ProxyURL) > 1024 || len(req.APIKey) > 8192 {
 		return fmt.Errorf("%s配置内容过长", label)
 	}
 	parsed, err := url.ParseRequestURI(strings.TrimSpace(req.BaseURL))
 	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
 		return fmt.Errorf("请填写有效的%s接口地址", label)
+	}
+	if _, err := parseAIProxyURL(req.ProxyURL); err != nil {
+		return err
 	}
 	return nil
 }
@@ -630,12 +656,14 @@ func aiSettingVO(current config.AIConfig, profiles []dto.AIProfileVO, usage mode
 		Chat: dto.AIProviderSettingVO{
 			Model:            current.Chat.Model,
 			BaseURL:          current.Chat.BaseURL,
+			ProxyURL:         current.Chat.ProxyURL,
 			APIKeyConfigured: strings.TrimSpace(current.Chat.APIKey) != "",
 			MaskedAPIKey:     current.Chat.MaskedAPIKey(),
 		},
 		Multimodal: dto.AIProviderSettingVO{
 			Model:            current.Multimodal.Model,
 			BaseURL:          current.Multimodal.BaseURL,
+			ProxyURL:         current.Multimodal.ProxyURL,
 			APIKeyConfigured: strings.TrimSpace(current.Multimodal.APIKey) != "",
 			MaskedAPIKey:     current.Multimodal.MaskedAPIKey(),
 		},

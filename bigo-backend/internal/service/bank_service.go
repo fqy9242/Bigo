@@ -1369,7 +1369,10 @@ func (s *BankService) SubmitQuestion(
 				return err
 			}
 		}
-		return tx.Create(&answerRecord).Error
+		if err := tx.Create(&answerRecord).Error; err != nil {
+			return err
+		}
+		return DefaultDailyQuestionService.MarkProgressIfAssigned(tx, userID, bankID, questionID)
 	}); err != nil {
 		return nil, err
 	}

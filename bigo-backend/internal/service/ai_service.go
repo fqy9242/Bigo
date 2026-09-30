@@ -9,6 +9,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"sync"
@@ -188,6 +189,11 @@ func buildAiServiceRuntime(cfg config.AIConfig) (aiServiceRuntime, error) {
 		return aiServiceRuntime{}, fmt.Errorf("init multimodal AI model: %w", err)
 	}
 
+	multimodalHTTPClient, err := newAIHTTPClient(cfg.Multimodal, false)
+	if err != nil {
+		return aiServiceRuntime{}, fmt.Errorf("init direct multimodal AI client: %w", err)
+	}
+
 	return aiServiceRuntime{
 		chatLLM:              chatLLM,
 		chatModel:            chatModel,
@@ -196,7 +202,7 @@ func buildAiServiceRuntime(cfg config.AIConfig) (aiServiceRuntime, error) {
 		multimodalLLM:        multimodalLLM,
 		multimodalModel:      multimodalModel,
 		multimodalConfig:     cfg.Multimodal,
-		multimodalHTTPClient: &http.Client{Timeout: 5 * time.Minute},
+		multimodalHTTPClient: multimodalHTTPClient,
 	}, nil
 }
 
@@ -246,13 +252,9 @@ func newOpenAIModel(cfg config.AIProviderConfig, structuredOutput bool) (llms.Mo
 		"gpt-4o-mini",
 	)
 
-	httpClient := &http.Client{
-		Timeout: 5 * time.Minute,
-		Transport: &aiRequestTransport{
-			base:                http.DefaultTransport,
-			disableThinking:     structuredOutput && shouldDisableThinking(cfg),
-			forceJSONObjectMode: structuredOutput && shouldForceJSONObjectMode(cfg),
-		},
+	httpClient, err := newAIHTTPClient(cfg, structuredOutput)
+	if err != nil {
+		return nil, "", err
 	}
 	opts := []openai.Option{openai.WithModel(modelName), openai.WithHTTPClient(httpClient)}
 	if token := strings.TrimSpace(cfg.APIKey); token != "" {
@@ -267,6 +269,52 @@ func newOpenAIModel(cfg config.AIProviderConfig, structuredOutput bool) (llms.Mo
 		return nil, "", err
 	}
 	return llm, modelName, nil
+}
+
+func newAIHTTPClient(cfg config.AIProviderConfig, structuredOutput bool) (*http.Client, error) {
+	defaultTransport, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return nil, errors.New("默认 HTTP 传输配置不可用")
+	}
+	transport := defaultTransport.Clone()
+	proxyURL, err := parseAIProxyURL(cfg.ProxyURL)
+	if err != nil {
+		return nil, err
+	}
+	if proxyURL != nil {
+		transport.Proxy = http.ProxyURL(proxyURL)
+	}
+	return &http.Client{
+		Timeout: 5 * time.Minute,
+		Transport: &aiRequestTransport{
+			base:                transport,
+			disableThinking:     structuredOutput && shouldDisableThinking(cfg),
+			forceJSONObjectMode: structuredOutput && shouldForceJSONObjectMode(cfg),
+		},
+	}, nil
+}
+
+func parseAIProxyURL(value string) (*url.URL, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return nil, nil
+	}
+	parsed, err := url.ParseRequestURI(value)
+	if err != nil || parsed.Host == "" || parsed.Hostname() == "" {
+		return nil, errors.New("请填写有效的网络代理地址")
+	}
+	switch strings.ToLower(parsed.Scheme) {
+	case "http", "https", "socks5", "socks5h":
+	default:
+		return nil, errors.New("网络代理仅支持 http、https、socks5 或 socks5h")
+	}
+	if parsed.User != nil {
+		return nil, errors.New("网络代理地址不能包含用户名或密码")
+	}
+	if (parsed.Path != "" && parsed.Path != "/") || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return nil, errors.New("网络代理地址不能包含路径、查询参数或片段")
+	}
+	return parsed, nil
 }
 
 func shouldDisableThinking(cfg config.AIProviderConfig) bool {
@@ -825,7 +873,10 @@ func (s *AiService) generateMissingAnswerBatchDirect(
 	}
 	client := multimodalHTTPClient
 	if client == nil {
-		client = &http.Client{Timeout: 5 * time.Minute}
+		client, err = newAIHTTPClient(multimodalConfig, false)
+		if err != nil {
+			return nil, err
+		}
 	}
 	response, err := client.Do(request)
 	if err != nil {

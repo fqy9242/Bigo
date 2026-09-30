@@ -85,6 +85,16 @@ func TestAIProfileConnectionErrorIsClassifiedAndSecretIsMasked(t *testing.T) {
 	}
 }
 
+func TestAIProfileConnectionErrorExplainsCloudflareEgressBlock(t *testing.T) {
+	err := formatAIProfileTestError(
+		errors.New("403 Forbidden: Attention Required! | Cloudflare"),
+		"",
+	)
+	if !strings.Contains(err.Error(), "服务器网络出口") {
+		t.Fatalf("expected Cloudflare egress guidance, got %q", err)
+	}
+}
+
 func TestAISettingsAPIKeyEncryptionRoundTrip(t *testing.T) {
 	service := &AISettingsService{encryptionKey: "test-only-key"}
 	encrypted, err := service.encryptAPIKey("secret-api-key")
@@ -104,7 +114,11 @@ func TestAISettingsAPIKeyEncryptionRoundTrip(t *testing.T) {
 }
 
 func TestValidateAIProviderSetting(t *testing.T) {
-	valid := dto.SaveAIProviderSettingRequest{Model: "gpt-4o-mini", BaseURL: "https://api.example.com/v1"}
+	valid := dto.SaveAIProviderSettingRequest{
+		Model:    "gpt-4o-mini",
+		BaseURL:  "https://api.example.com/v1",
+		ProxyURL: "socks5h://127.0.0.1:19090",
+	}
 	if err := validateAIProviderSetting("文本模型", valid); err != nil {
 		t.Fatal(err)
 	}
@@ -114,10 +128,65 @@ func TestValidateAIProviderSetting(t *testing.T) {
 	}
 }
 
+func TestValidateAIProviderSettingRejectsUnsafeProxyURLs(t *testing.T) {
+	tests := []string{
+		"ftp://127.0.0.1:19090",
+		"socks5h://user:password@127.0.0.1:19090",
+		"http://127.0.0.1:19090/private/path",
+		"http://127.0.0.1:19090?token=secret",
+	}
+	for _, proxyURL := range tests {
+		t.Run(proxyURL, func(t *testing.T) {
+			req := dto.SaveAIProviderSettingRequest{
+				Model:    "gpt-4o-mini",
+				BaseURL:  "https://api.example.com/v1",
+				ProxyURL: proxyURL,
+			}
+			if err := validateAIProviderSetting("文本模型", req); err == nil {
+				t.Fatalf("expected proxy URL %q to fail validation", proxyURL)
+			}
+		})
+	}
+}
+
+func TestAIHTTPClientUsesConfiguredHTTPProxy(t *testing.T) {
+	requestSeen := make(chan *http.Request, 1)
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requestSeen <- r.Clone(r.Context())
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer proxy.Close()
+
+	client, err := newAIHTTPClient(config.AIProviderConfig{ProxyURL: proxy.URL}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := client.Get("http://provider.example/v1/models")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusNoContent {
+		t.Fatalf("unexpected status: %d", response.StatusCode)
+	}
+	select {
+	case request := <-requestSeen:
+		if request.URL.Host != "provider.example" {
+			t.Fatalf("expected proxy to receive target host, got %q", request.URL.Host)
+		}
+	default:
+		t.Fatal("expected request to pass through configured proxy")
+	}
+}
+
 func TestConfigForUsageCanBindEitherEnvironmentProfile(t *testing.T) {
 	service := &AISettingsService{baseConfig: config.AIConfig{
-		Chat:       config.AIProviderConfig{Model: "chat-model", BaseURL: "https://chat.example/v1", APIKey: "chat-key"},
-		Multimodal: config.AIProviderConfig{Model: "vision-model", BaseURL: "https://vision.example/v1", APIKey: "vision-key"},
+		Chat: config.AIProviderConfig{
+			Model: "chat-model", BaseURL: "https://chat.example/v1", APIKey: "chat-key", ProxyURL: "http://chat-proxy:8080",
+		},
+		Multimodal: config.AIProviderConfig{
+			Model: "vision-model", BaseURL: "https://vision.example/v1", APIKey: "vision-key", ProxyURL: "socks5h://vision-proxy:1080",
+		},
 	}}
 	effective, err := service.configForUsage(model.SystemAIUsageSetting{
 		ChatProfileID:       environmentMultimodalProfileID,
@@ -128,6 +197,9 @@ func TestConfigForUsageCanBindEitherEnvironmentProfile(t *testing.T) {
 	}
 	if effective.Chat.Model != "vision-model" || effective.Multimodal.Model != "chat-model" {
 		t.Fatalf("expected usage bindings to select reusable profiles, got %#v", effective)
+	}
+	if effective.Chat.ProxyURL != "socks5h://vision-proxy:1080" || effective.Multimodal.ProxyURL != "http://chat-proxy:8080" {
+		t.Fatalf("expected usage bindings to preserve profile proxies, got %#v", effective)
 	}
 }
 

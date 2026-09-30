@@ -13,7 +13,9 @@ ai:
     model: "${BIGO_AI_CHAT_MODEL:${BIGO_AI_MODEL:gpt-4o-mini}}"
     api_key: "${BIGO_AI_CHAT_API_KEY:${OPENAI_API_KEY}}"
     base_url: "${BIGO_AI_CHAT_BASE_URL:${BIGO_OPENAI_BASE_URL}}"
+    proxy_url: "${BIGO_AI_CHAT_PROXY_URL:}"
   multimodal:
     model: "${BIGO_AI_MULTIMODAL_MODEL:${BIGO_AI_MODEL:gpt-4o-mini}}"
     api_key: "${BIGO_AI_MULTIMODAL_API_KEY:${OPENAI_API_KEY}}"
     base_url: "${BIGO_AI_MULTIMODAL_BASE_URL:${BIGO_OPENAI_BASE_URL}}"
+    proxy_url: "${BIGO_AI_MULTIMODAL_PROXY_URL:}"

@@ -265,6 +265,7 @@
             <ElRadio value="chapter">按章节顺序</ElRadio>
             <ElRadio value="type">按类型刷题</ElRadio>
             <ElRadio value="wrong">错题本</ElRadio>
+            <ElRadio value="daily" disabled>每日一题（请从首页进入）</ElRadio>
           </ElRadioGroup>
         </ElFormItem>
         <ElFormItem v-if="draftMode === 'type'" label="题型">
@@ -365,6 +366,7 @@
   import {
     fetchAddQuestionToWrongBook,
     fetchBankDetail,
+    fetchDailyQuestionToday,
     fetchQuestionAiExplanation,
     fetchQuestionAnswerRecords,
     fetchQuestionNote,
@@ -393,7 +395,7 @@
 
   defineOptions({ name: 'BigoUserPractice' })
 
-  type PracticeMode = 'sequential' | 'random' | 'chapter' | 'type' | 'wrong'
+  type PracticeMode = 'sequential' | 'random' | 'chapter' | 'type' | 'wrong' | 'daily'
 
   interface OptionItem {
     label: string
@@ -426,9 +428,30 @@
 
   const route = useRoute()
   const bankId = computed(() => Number(route.params.bankId || 0))
+  const dailyQuestionIds = computed(() => {
+    const rawValue = route.query.dailyQuestionIds
+    const values = Array.isArray(rawValue) ? rawValue : [rawValue]
+    const ids: number[] = []
+
+    values.forEach((value) => {
+      String(value || '')
+        .split(',')
+        .map((item) => Number(item.trim()))
+        .filter((id) => Number.isInteger(id) && id > 0)
+        .forEach((id) => {
+          if (!ids.includes(id)) {
+            ids.push(id)
+          }
+        })
+    })
+
+    return ids
+  })
 
   const bankDetail = ref<Api.Bigo.BankDetail>()
   const allQuestions = ref<PracticeQuestion[]>([])
+  const dailyAssignmentQuestions = ref<PracticeQuestion[]>([])
+  const dailyAssignmentQuestionIds = ref<number[]>([])
   const questions = ref<PracticeQuestion[]>([])
   const allowCompletedPractice = ref(false)
   const currentIndex = ref(0)
@@ -579,7 +602,7 @@
 
   const normalizeMode = (value: unknown): PracticeMode => {
     const mode = String(value || '').trim().toLowerCase()
-    if (['sequential', 'random', 'chapter', 'type', 'wrong'].includes(mode)) {
+    if (['sequential', 'random', 'chapter', 'type', 'wrong', 'daily'].includes(mode)) {
       return mode as PracticeMode
     }
     if (mode === 'normal') {
@@ -594,7 +617,8 @@
       random: '随机刷题',
       chapter: '按章节顺序',
       type: '按类型刷题',
-      wrong: '错题本'
+      wrong: '错题本',
+      daily: '每日一题'
     }
     return map[mode]
   }
@@ -1016,6 +1040,24 @@
   const refreshQuestions = () => {
     const sourceQuestions = allQuestions.value
 
+    if (practiceMode.value === 'daily') {
+      allowCompletedPractice.value = true
+      const assignmentQuestions = dailyAssignmentQuestions.value
+      const orderedIDs = dailyAssignmentQuestionIds.value.length
+        ? dailyAssignmentQuestionIds.value
+        : dailyQuestionIds.value
+      if (orderedIDs.length === 0) {
+        questions.value = [...assignmentQuestions]
+      } else {
+        const questionMap = new Map(assignmentQuestions.map((item) => [item.id, item]))
+        questions.value = orderedIDs
+          .map((questionID) => questionMap.get(questionID))
+          .filter((item): item is PracticeQuestion => Boolean(item))
+      }
+      resolveNextIndex()
+      return
+    }
+
     if (practiceMode.value === 'wrong') {
       allowCompletedPractice.value = true
       questions.value = arrangeQuestionsForMode(sourceQuestions.filter(isWrongBookQuestion))
@@ -1051,6 +1093,22 @@
     const detail = await fetchBankDetail(bankId.value)
     bankDetail.value = detail
     allQuestions.value = detail.questions || []
+    dailyAssignmentQuestions.value = []
+    dailyAssignmentQuestionIds.value = []
+    if (practiceMode.value === 'daily') {
+      const today = await fetchDailyQuestionToday()
+      const requestedAssignmentID = Number(route.query.dailyAssignmentId || 0)
+      if (
+        today.assignment &&
+        (!requestedAssignmentID || today.assignment.id === requestedAssignmentID) &&
+        today.assignment.bankId === bankId.value
+      ) {
+        dailyAssignmentQuestionIds.value = [...(today.assignment.questionIds || [])]
+        dailyAssignmentQuestions.value = (today.assignment.questions || []).map((item) => ({
+          ...item
+        }))
+      }
+    }
     refreshQuestions()
     if (options.preserveState === false) {
       resetQuestionState()
@@ -1089,6 +1147,22 @@
     })
 
     questions.value = questions.value.map((item) => {
+      if (item.id === questionId) {
+        return {
+          ...item,
+          completed: true,
+          correct: result.correct,
+          selectedOption: result.selectedOption,
+          correctAnswer: result.correctAnswer,
+          analysis: result.analysis ?? item.analysis,
+          aiScore: result.aiScore,
+          aiFeedback: result.aiFeedback,
+          inWrongBook: result.inWrongBook
+        }
+      }
+      return item
+    })
+    dailyAssignmentQuestions.value = dailyAssignmentQuestions.value.map((item) => {
       if (item.id === questionId) {
         return {
           ...item,

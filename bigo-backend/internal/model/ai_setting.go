@@ -24,6 +24,7 @@ type SystemAIProfile struct {
 	Name            string `gorm:"column:name;type:varchar(64);not null;index" json:"name"`
 	Model           string `gorm:"column:model;type:varchar(255);not null" json:"model"`
 	BaseURL         string `gorm:"column:base_url;type:varchar(1024);not null" json:"baseUrl"`
+	ProxyURL        string `gorm:"column:proxy_url;type:varchar(1024);not null;default:''" json:"proxyUrl"`
 	APIKeyEncrypted string `gorm:"column:api_key_encrypted;type:text" json:"-"`
 	APIKeyFallback  string `gorm:"column:api_key_fallback;type:varchar(16);not null;default:''" json:"-"`
 }

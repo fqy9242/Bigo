@@ -51,9 +51,10 @@ type AIConfig struct {
 }
 
 type AIProviderConfig struct {
-	Model   string `yaml:"model"`
-	APIKey  string `yaml:"api_key"`
-	BaseURL string `yaml:"base_url"`
+	Model    string `yaml:"model"`
+	APIKey   string `yaml:"api_key"`
+	BaseURL  string `yaml:"base_url"`
+	ProxyURL string `yaml:"proxy_url"`
 }
 
 func (c AIProviderConfig) MaskedAPIKey() string {
@@ -273,10 +274,12 @@ func applyEnvOverrides(cfg *Config) {
 	setStringFromEnv(&cfg.AI.Chat.Model, "BIGO_AI_CHAT_MODEL", "BIGO_AI_MODEL", "OPENAI_MODEL")
 	setStringFromEnv(&cfg.AI.Chat.APIKey, "BIGO_AI_CHAT_API_KEY", "DEEPSEEK_KEY", "MIMO_KEY", "OPENAI_API_KEY")
 	setStringFromEnv(&cfg.AI.Chat.BaseURL, "BIGO_AI_CHAT_BASE_URL", "BIGO_OPENAI_BASE_URL", "OPENAI_API_BASE", "OPENAI_BASE_URL")
+	setStringFromEnv(&cfg.AI.Chat.ProxyURL, "BIGO_AI_CHAT_PROXY_URL")
 
 	setStringFromEnv(&cfg.AI.Multimodal.Model, "BIGO_AI_MULTIMODAL_MODEL", "BIGO_AI_MODEL", "OPENAI_MODEL")
 	setStringFromEnv(&cfg.AI.Multimodal.APIKey, "BIGO_AI_MULTIMODAL_API_KEY", "DEEPSEEK_KEY", "MIMO_KEY", "OPENAI_API_KEY")
 	setStringFromEnv(&cfg.AI.Multimodal.BaseURL, "BIGO_AI_MULTIMODAL_BASE_URL", "BIGO_OPENAI_BASE_URL", "OPENAI_API_BASE", "OPENAI_BASE_URL")
+	setStringFromEnv(&cfg.AI.Multimodal.ProxyURL, "BIGO_AI_MULTIMODAL_PROXY_URL")
 
 	setStringFromEnv(&cfg.Storage.OSS.Endpoint, "BIGO_OSS_ENDPOINT", "ALIYUN_OSS_ENDPOINT")
 	setStringFromEnv(&cfg.Storage.OSS.Bucket, "BIGO_OSS_BUCKET", "ALIYUN_OSS_BUCKET")

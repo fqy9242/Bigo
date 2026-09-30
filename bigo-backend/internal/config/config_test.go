@@ -86,6 +86,21 @@ func TestApplyEnvOverridesPrefersDeepSeekKeyOverLegacyProviderKeys(t *testing.T)
 	}
 }
 
+func TestApplyEnvOverridesSupportsSeparateAIProxies(t *testing.T) {
+	t.Setenv("BIGO_AI_CHAT_PROXY_URL", "socks5h://127.0.0.1:19090")
+	t.Setenv("BIGO_AI_MULTIMODAL_PROXY_URL", "http://127.0.0.1:19091")
+
+	cfg := defaultConfig()
+	applyEnvOverrides(cfg)
+
+	if cfg.AI.Chat.ProxyURL != "socks5h://127.0.0.1:19090" {
+		t.Fatalf("unexpected chat proxy URL: %q", cfg.AI.Chat.ProxyURL)
+	}
+	if cfg.AI.Multimodal.ProxyURL != "http://127.0.0.1:19091" {
+		t.Fatalf("unexpected multimodal proxy URL: %q", cfg.AI.Multimodal.ProxyURL)
+	}
+}
+
 func TestMaskedAPIKey(t *testing.T) {
 	tests := []struct {
 		name string

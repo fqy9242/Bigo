@@ -301,6 +301,52 @@ declare namespace Api {
       content: string
     }
 
+    type DailyQuestionStrategy = 'balanced' | 'unanswered_first' | 'wrong_first' | 'random'
+    type DailyQuestionAssignmentStatus = 'pending' | 'completed' | 'skipped'
+
+    interface DailyQuestionConfig {
+      enabled: boolean
+      bankIds: number[]
+      questionTypes: QuestionType[]
+      chapters: string[]
+      strategy: DailyQuestionStrategy
+      questionCount: number
+      weekdays: number[]
+      avoidRepeatDays: number
+      effectiveDate: string
+    }
+
+    type SaveDailyQuestionConfigPayload = Omit<DailyQuestionConfig, 'effectiveDate'>
+
+    interface DailyQuestionAssignment {
+      id: number
+      date: string
+      bankId: number
+      bankName: string
+      questionIds: number[]
+      questions: QuestionItem[]
+      status: DailyQuestionAssignmentStatus
+      completedQuestionIds: number[]
+      totalCount: number
+      completedCount: number
+      createdAt: string
+      updatedAt: string
+    }
+
+    interface DailyQuestionToday {
+      configured: boolean
+      scheduled: boolean
+      config: DailyQuestionConfig | null
+      assignment: DailyQuestionAssignment | null
+    }
+
+    interface DailyQuestionHistoryPage {
+      list: DailyQuestionAssignment[]
+      total: number
+      page: number
+      pageSize: number
+    }
+
     interface DriveSetting {
       maxFileSizeMb: number
       userQuotaMb: number
@@ -315,6 +361,7 @@ declare namespace Api {
     interface AIProviderSetting {
       model: string
       baseUrl: string
+      proxyUrl: string
       apiKeyConfigured: boolean
       maskedApiKey: string
     }
@@ -338,6 +385,7 @@ declare namespace Api {
     interface SaveAIProviderSettingPayload {
       model: string
       baseUrl: string
+      proxyUrl: string
       apiKey: string
       clearApiKey: boolean
     }

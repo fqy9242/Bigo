@@ -80,6 +80,8 @@ export const bigoUserRoutes: AppRouteRecord[] = [
     meta: {
       title: '每日笔记',
       icon: 'ri:sticky-note-line',
+      isHide: true,
+      activePath: '/user-home',
       keepAlive: true,
       roles: ['R_USER']
     }

@@ -105,6 +105,9 @@ func main() {
 			dailyNoteHandler := handler.NewDailyNoteHandler()
 			dailyNoteHandler.RegisterRoutes(protectedV1)
 
+			dailyQuestionHandler := handler.NewDailyQuestionHandler()
+			dailyQuestionHandler.RegisterRoutes(protectedV1)
+
 			emailSettingsHandler := handler.NewEmailSettingsHandler()
 			emailSettingsHandler.RegisterRoutes(protectedV1)
 

@@ -937,6 +937,45 @@ export function fetchDailyNotes(date?: string) {
   })
 }
 
+export function fetchDailyQuestionConfig() {
+  return request.get<Api.Bigo.DailyQuestionConfig>({
+    url: '/daily-questions/config'
+  })
+}
+
+export function fetchSaveDailyQuestionConfig(payload: Api.Bigo.SaveDailyQuestionConfigPayload) {
+  return request.put<Api.Bigo.DailyQuestionConfig>({
+    url: '/daily-questions/config',
+    params: payload
+  })
+}
+
+export function fetchDailyQuestionToday() {
+  return request.get<Api.Bigo.DailyQuestionToday>({
+    url: '/daily-questions/today'
+  })
+}
+
+export function fetchCompleteDailyQuestion(questionId: number) {
+  return request.post<Api.Bigo.DailyQuestionAssignment>({
+    url: '/daily-questions/today/progress',
+    params: { questionId }
+  })
+}
+
+export function fetchSkipDailyQuestion() {
+  return request.post<Api.Bigo.DailyQuestionAssignment>({
+    url: '/daily-questions/today/skip'
+  })
+}
+
+export function fetchDailyQuestionHistory(page: number = 1, pageSize: number = 20) {
+  return request.get<Api.Bigo.DailyQuestionHistoryPage>({
+    url: '/daily-questions/history',
+    params: { page, pageSize }
+  })
+}
+
 export function fetchCreateDailyNote(payload: Api.Bigo.SaveDailyNotePayload) {
   return request.post<Api.Bigo.DailyNote>({
     url: '/daily-notes',

@@ -78,6 +78,8 @@ func autoMigrate() {
 		&model.WrongBookAIMessage{},
 		&model.LearningDriveFile{},
 		&model.DailyNote{},
+		&model.DailyQuestionConfig{},
+		&model.DailyQuestionAssignment{},
 		&model.SystemEmailSetting{},
 		&model.SystemDataBackupRun{},
 		&model.SystemAISetting{},

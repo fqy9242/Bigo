@@ -1,96 +1,177 @@
 <template>
-  <div class="daily-note-page">
-    <section class="page-heading">
-      <div>
-        <span class="eyebrow">NOTES</span>
-        <h1>每日笔记</h1>
-        <p>用 Markdown 记录当日复习要点、公式和错题总结。</p>
-      </div>
-      <div class="heading-actions">
-        <ElDatePicker
-          v-model="filterDate"
-          type="date"
-          value-format="YYYY-MM-DD"
-          placeholder="全部日期"
-          clearable
-          @change="loadNotes"
-        />
-        <ElButton :loading="loading" @click="loadNotes">
-          <ElIcon><Refresh /></ElIcon>
-          刷新
+  <div class="daily-note-workspace" :class="{ 'navigator-open': navigatorOpen }">
+    <header class="workspace-bar">
+      <div class="workspace-identity">
+        <ElButton text circle aria-label="返回学习概览" @click="goHome">
+          <ElIcon><ArrowLeft /></ElIcon>
         </ElButton>
-        <ElButton type="primary" @click="startCreate">
-          <ElIcon><Plus /></ElIcon>
-          写笔记
+        <ElButton
+          class="navigator-toggle"
+          text
+          circle
+          :aria-label="navigatorOpen ? '收起笔记列表' : '打开笔记列表'"
+          @click="navigatorOpen = !navigatorOpen"
+        >
+          <ElIcon><Menu /></ElIcon>
         </ElButton>
-      </div>
-    </section>
-
-    <section class="note-layout">
-      <aside class="note-list-panel">
-        <div class="list-header">
-          <strong>{{ filterDate || '最近笔记' }}</strong>
-          <span>{{ notes.length }} 篇</span>
+        <div>
+          <strong>每日笔记</strong>
+          <span>记下今天真正学会的事</span>
         </div>
-        <div v-loading="loading" class="note-list">
-          <button
-            v-for="note in notes"
-            :key="note.id"
-            type="button"
-            :class="{ active: editingId === note.id }"
-            @click="selectNote(note)"
-          >
-            <strong>{{ note.title }}</strong>
-            <span>{{ note.noteDate }}</span>
-            <small>{{ note.updatedAt }}</small>
-          </button>
-          <ElEmpty
-            v-if="!loading && notes.length === 0"
-            :image-size="72"
-            description="暂无笔记"
+      </div>
+
+      <div class="workspace-actions">
+        <button
+          v-if="saveState === 'error'"
+          type="button"
+          class="save-status is-error"
+          title="重试保存"
+          @click="saveNote({ notify: true })"
+        >
+          <span class="status-dot" />
+          {{ saveStatusText }}
+        </button>
+        <div v-else class="save-status" :class="`is-${saveState}`">
+          <span class="status-dot" />
+          {{ saveStatusText }}
+        </div>
+        <ElButton class="new-note-button" type="primary" plain @click="startCreate">
+          <ElIcon><Plus /></ElIcon>
+          <span>新建</span>
+        </ElButton>
+      </div>
+    </header>
+
+    <div
+      v-if="navigatorOpen && isCompact"
+      class="navigator-backdrop"
+      aria-hidden="true"
+      @click="navigatorOpen = false"
+    />
+
+    <div class="workspace-body">
+      <aside class="notes-navigator" :aria-hidden="!navigatorOpen">
+        <div class="navigator-header">
+          <div>
+            <strong>笔记</strong>
+            <span>{{ notes.length }} 篇</span>
+          </div>
+          <ElButton text circle aria-label="收起笔记列表" @click="navigatorOpen = false">
+            <ElIcon><Close /></ElIcon>
+          </ElButton>
+        </div>
+
+        <div class="navigator-filter">
+          <ElDatePicker
+            v-model="filterDate"
+            type="date"
+            value-format="YYYY-MM-DD"
+            placeholder="按日期查找"
+            clearable
+            :teleported="false"
+            @change="loadNotes"
           />
+          <ElButton text circle :loading="loading" aria-label="刷新笔记" @click="loadNotes">
+            <ElIcon><Refresh /></ElIcon>
+          </ElButton>
+        </div>
+
+        <div v-if="draftRecovered" class="recovered-hint">
+          <ElIcon><DocumentChecked /></ElIcon>
+          <span>已恢复上次未同步的本地草稿</span>
+          <button type="button" aria-label="关闭提示" @click="draftRecovered = false">×</button>
+        </div>
+
+        <div v-loading="loading" class="navigator-scroll">
+          <template v-for="group in noteGroups" :key="group.date">
+            <div class="date-group-label">
+              <span>{{ group.label }}</span>
+              <small>{{ group.items.length }}</small>
+            </div>
+            <button
+              v-for="note in group.items"
+              :key="note.id"
+              type="button"
+              class="note-list-item"
+              :class="{ active: editingId === note.id }"
+              @click="switchNote(note)"
+            >
+              <strong>{{ note.title || '无标题笔记' }}</strong>
+              <p>{{ noteSummary(note.content) }}</p>
+              <time>{{ formatNoteTime(note.updatedAt) }}</time>
+            </button>
+          </template>
+
+          <div v-if="!loading && notes.length === 0" class="notes-empty">
+            <ElIcon><Notebook /></ElIcon>
+            <strong>{{ filterDate ? '这一天还没有笔记' : '还没有笔记' }}</strong>
+            <span>先记下一个刚弄懂的知识点吧</span>
+            <ElButton size="small" type="primary" plain @click="startCreate">开始写</ElButton>
+          </div>
         </div>
       </aside>
 
-      <article class="editor-panel">
-        <div class="editor-header">
-          <ElDatePicker
-            v-model="draft.noteDate"
-            type="date"
-            value-format="YYYY-MM-DD"
-            :clearable="false"
-            placeholder="选择日期"
-          />
-          <ElInput v-model="draft.title" maxlength="128" show-word-limit placeholder="笔记标题" />
-          <div class="editor-actions">
-            <ElButton
-              v-if="editingId"
-              type="danger"
-              plain
-              :loading="saving"
-              @click="deleteNote"
-            >
-              <ElIcon><Delete /></ElIcon>
-            </ElButton>
-            <ElButton type="primary" :loading="saving" @click="saveNote">
-              {{ editingId ? '保存修改' : '保存笔记' }}
-            </ElButton>
+      <main class="note-canvas">
+        <article class="note-paper">
+          <div class="note-meta-row">
+            <ElDatePicker
+              v-model="draft.noteDate"
+              class="note-date-picker"
+              type="date"
+              value-format="YYYY-MM-DD"
+              format="YYYY 年 MM 月 DD 日"
+              :clearable="false"
+              :teleported="false"
+              aria-label="笔记日期"
+            />
+            <div class="note-meta-actions">
+              <span v-if="activeNote" class="last-edit-time">
+                {{ formatUpdatedLabel(activeNote.updatedAt) }}
+              </span>
+              <ElTooltip v-if="editingId" content="删除这篇笔记" placement="bottom">
+                <ElButton text circle type="danger" :disabled="saving" @click="deleteNote">
+                  <ElIcon><Delete /></ElIcon>
+                </ElButton>
+              </ElTooltip>
+            </div>
           </div>
-        </div>
 
-        <BigoMarkdownEditor
-          v-model="draft.content"
-          :min-height="480"
-          :upload-image="uploadImage"
-          placeholder="支持标题、列表、表格、代码、图片和 LaTeX 公式"
-        />
-      </article>
-    </section>
+          <input
+            v-model="draft.title"
+            class="note-title-input"
+            maxlength="128"
+            placeholder="无标题笔记"
+            aria-label="笔记标题"
+          />
+
+          <BigoMarkdownEditor
+            v-model="draft.content"
+            experience="immersive"
+            :min-height="560"
+            :upload-image="uploadImage"
+            placeholder="从今天最想记住的一件事开始……"
+            @blur="handleEditorBlur"
+          />
+
+        </article>
+      </main>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
-  import { Delete, Plus, Refresh } from '@element-plus/icons-vue'
+  import { useMediaQuery } from '@vueuse/core'
+  import {
+    ArrowLeft,
+    Close,
+    Delete,
+    DocumentChecked,
+    Menu,
+    Notebook,
+    Plus,
+    Refresh
+  } from '@element-plus/icons-vue'
+  import { onBeforeRouteLeave } from 'vue-router'
   import {
     fetchCreateDailyNote,
     fetchDailyNotes,
@@ -102,67 +183,245 @@
 
   defineOptions({ name: 'UserDailyNotes' })
 
+  type SaveState = 'idle' | 'dirty' | 'saving' | 'saved' | 'error'
+
+  const route = useRoute()
+  const router = useRouter()
+  const isCompact = useMediaQuery('(max-width: 900px)')
+  const navigatorOpen = ref(!isCompact.value)
   const loading = ref(false)
   const saving = ref(false)
+  const saveState = ref<SaveState>('idle')
   const notes = ref<Api.Bigo.DailyNote[]>([])
   const filterDate = ref('')
   const editingId = ref<number>()
+  const draftRecovered = ref(false)
   const draft = reactive<Api.Bigo.SaveDailyNotePayload>({
     noteDate: today(),
     title: '',
     content: ''
   })
+  const draftStorageKey = 'bigo.daily-note.pending-draft'
+  let saveTimer: ReturnType<typeof setTimeout> | undefined
+  let activeSavePromise: Promise<boolean> | undefined
+  let suspendAutosave = false
+  let saveQueued = false
+  let lastSavedSnapshot = ''
+
+  const activeNote = computed(() => notes.value.find((note) => note.id === editingId.value))
+  const saveStatusText = computed(() => {
+    const labels: Record<SaveState, string> = {
+      idle: '本地草稿',
+      dirty: '等待保存',
+      saving: '保存中',
+      saved: '已保存',
+      error: '保存失败，点击重试'
+    }
+    return labels[saveState.value]
+  })
+  const noteGroups = computed(() => {
+    const groups = new Map<string, Api.Bigo.DailyNote[]>()
+    notes.value.forEach((note) => {
+      const items = groups.get(note.noteDate) || []
+      items.push(note)
+      groups.set(note.noteDate, items)
+    })
+    return Array.from(groups.entries()).map(([date, items]) => ({
+      date,
+      label: dateLabel(date),
+      items
+    }))
+  })
+
+  function draftSnapshot(): string {
+    return JSON.stringify({ noteDate: draft.noteDate, title: draft.title, content: draft.content })
+  }
+
+  function persistLocalDraft(): void {
+    if (!draft.title.trim() && !draft.content.trim()) {
+      localStorage.removeItem(draftStorageKey)
+      return
+    }
+    localStorage.setItem(
+      draftStorageKey,
+      JSON.stringify({ editingId: editingId.value, ...draft, savedAt: Date.now() })
+    )
+  }
+
+  function restoreLocalDraft(): boolean {
+    try {
+      const stored = JSON.parse(localStorage.getItem(draftStorageKey) || 'null') as
+        | (Api.Bigo.SaveDailyNotePayload & { editingId?: number })
+        | null
+      if (!stored || (!String(stored.title || '').trim() && !String(stored.content || '').trim())) {
+        return false
+      }
+      suspendAutosave = true
+      editingId.value = Number(stored.editingId) || undefined
+      draft.noteDate = stored.noteDate || today()
+      draft.title = String(stored.title || '')
+      draft.content = String(stored.content || '')
+      saveState.value = 'dirty'
+      draftRecovered.value = true
+      nextTick(() => {
+        suspendAutosave = false
+      })
+      return true
+    } catch {
+      localStorage.removeItem(draftStorageKey)
+      return false
+    }
+  }
 
   async function loadNotes(): Promise<void> {
     loading.value = true
     try {
-      notes.value = await fetchDailyNotes(filterDate.value || undefined)
+      const result = await fetchDailyNotes(filterDate.value || undefined)
+      notes.value = [...result].sort(compareNotes)
     } finally {
       loading.value = false
     }
   }
 
-  function startCreate(): void {
+  async function startCreate(): Promise<void> {
+    if (!(await flushPendingSave())) {
+      ElMessage.warning('当前笔记尚未保存，请重试后再新建')
+      return
+    }
+    clearSaveTimer()
+    suspendAutosave = true
     editingId.value = undefined
     draft.noteDate = filterDate.value || today()
     draft.title = ''
     draft.content = ''
+    lastSavedSnapshot = ''
+    saveState.value = 'idle'
+    draftRecovered.value = false
+    localStorage.removeItem(draftStorageKey)
+    nextTick(() => {
+      suspendAutosave = false
+      if (isCompact.value) navigatorOpen.value = false
+    })
   }
 
   function selectNote(note: Api.Bigo.DailyNote): void {
+    clearSaveTimer()
+    suspendAutosave = true
     editingId.value = note.id
     draft.noteDate = note.noteDate
     draft.title = note.title
     draft.content = note.content
+    lastSavedSnapshot = draftSnapshot()
+    saveState.value = 'saved'
+    draftRecovered.value = false
+    localStorage.removeItem(draftStorageKey)
+    nextTick(() => {
+      suspendAutosave = false
+      if (isCompact.value) navigatorOpen.value = false
+    })
   }
 
-  async function saveNote(): Promise<void> {
-    if (!draft.title.trim() || !draft.content.trim()) {
-      ElMessage.warning('请填写笔记标题和内容')
+  async function switchNote(note: Api.Bigo.DailyNote): Promise<void> {
+    if (note.id === editingId.value) {
+      if (isCompact.value) navigatorOpen.value = false
       return
     }
-    saving.value = true
-    try {
-      const saved = editingId.value
-        ? await fetchUpdateDailyNote(editingId.value, { ...draft })
-        : await fetchCreateDailyNote({ ...draft })
-      await loadNotes()
-      selectNote(saved)
-    } finally {
-      saving.value = false
+    if (!(await flushPendingSave())) {
+      ElMessage.warning('当前笔记尚未保存，请重试后再切换')
+      return
     }
+    selectNote(note)
+  }
+
+  async function saveNote(options: { notify?: boolean } = {}): Promise<boolean> {
+    clearSaveTimer()
+    if (!draft.content.trim()) {
+      persistLocalDraft()
+      saveState.value = draft.title.trim() ? 'dirty' : 'idle'
+      return false
+    }
+    if (saving.value) {
+      saveQueued = true
+      return activeSavePromise || false
+    }
+    if (!draft.title.trim()) draft.title = inferredTitle(draft.content, draft.noteDate)
+    const snapshot = draftSnapshot()
+    if (editingId.value && snapshot === lastSavedSnapshot) {
+      saveState.value = 'saved'
+      return true
+    }
+    saving.value = true
+    saveState.value = 'saving'
+    const operation = (async () => {
+      const savedSnapshot = snapshot
+      try {
+        const payload = { ...draft }
+        const saved = editingId.value
+          ? await fetchUpdateDailyNote(editingId.value, payload)
+          : await fetchCreateDailyNote(payload)
+        editingId.value = saved.id
+        const index = notes.value.findIndex((note) => note.id === saved.id)
+        if (index >= 0) notes.value.splice(index, 1, saved)
+        else notes.value.push(saved)
+        notes.value.sort(compareNotes)
+        lastSavedSnapshot = savedSnapshot
+        if (draftSnapshot() === savedSnapshot) {
+          saveState.value = 'saved'
+          localStorage.removeItem(draftStorageKey)
+          if (options.notify) ElMessage.success('笔记已保存')
+        } else {
+          saveState.value = 'dirty'
+          persistLocalDraft()
+          saveQueued = true
+        }
+        return true
+      } catch {
+        saveState.value = 'error'
+        persistLocalDraft()
+        return false
+      }
+    })()
+    activeSavePromise = operation
+    try {
+      return await operation
+    } finally {
+      if (activeSavePromise === operation) activeSavePromise = undefined
+      saving.value = false
+      if (saveQueued) {
+        saveQueued = false
+        queueMicrotask(() => void saveNote())
+      }
+    }
+  }
+
+  async function flushPendingSave(): Promise<boolean> {
+    clearSaveTimer()
+    if (activeSavePromise) await activeSavePromise
+    if (draft.content.trim() && draftSnapshot() !== lastSavedSnapshot) {
+      const saved = await saveNote()
+      if (!saved) return false
+      if (activeSavePromise) await activeSavePromise
+    }
+    return saveState.value !== 'error'
   }
 
   async function deleteNote(): Promise<void> {
     if (!editingId.value) return
+    if (!(await flushPendingSave())) {
+      ElMessage.warning('当前笔记尚未保存，请重试后再删除')
+      return
+    }
     await ElMessageBox.confirm('删除这篇笔记？删除后无法恢复。', '删除笔记', {
       type: 'warning',
       confirmButtonText: '删除',
       cancelButtonText: '取消'
     })
     await fetchDeleteDailyNote(editingId.value)
+    localStorage.removeItem(draftStorageKey)
     await loadNotes()
-    startCreate()
+    const next = notes.value[0]
+    if (next) selectNote(next)
+    else await startCreate()
   }
 
   async function uploadImage(file: File): Promise<string> {
@@ -170,193 +429,485 @@
     return result.url
   }
 
-  function today(): string {
-    const now = new Date()
-    const month = String(now.getMonth() + 1).padStart(2, '0')
-    const day = String(now.getDate()).padStart(2, '0')
-    return `${now.getFullYear()}-${month}-${day}`
+  function handleEditorBlur(): void {
+    if (draft.content.trim()) void saveNote()
   }
 
-  onMounted(loadNotes)
-  onActivated(loadNotes)
+  async function goHome(): Promise<void> {
+    if (!(await flushPendingSave())) {
+      ElMessage.warning('当前笔记尚未保存，请重试后再离开')
+      return
+    }
+    await router.push({ name: 'UserHome' })
+  }
+
+  function clearSaveTimer(): void {
+    if (saveTimer) clearTimeout(saveTimer)
+    saveTimer = undefined
+  }
+
+  function compareNotes(left: Api.Bigo.DailyNote, right: Api.Bigo.DailyNote): number {
+    return right.noteDate.localeCompare(left.noteDate) || right.updatedAt.localeCompare(left.updatedAt) || right.id - left.id
+  }
+
+  function noteSummary(content: string): string {
+    return (
+      String(content || '')
+        .replace(/!\[[^\]]*\]\([^)]+\)/g, '[图片]')
+        .replace(/```[\s\S]*?```/g, '[代码]')
+        .replace(/[#>*_`|~-]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 72) || '空白笔记'
+    )
+  }
+
+  function inferredTitle(content: string, date: string): string {
+    const firstLine = content
+      .split(/\r?\n/)
+      .map((line) => line.replace(/^\s*#{1,6}\s*/, '').replace(/[*_`]/g, '').trim())
+      .find(Boolean)
+    return (firstLine || `${date} 学习笔记`).slice(0, 128)
+  }
+
+  function parseLocalDateTime(value: string): Date {
+    return new Date(String(value || '').replace(' ', 'T'))
+  }
+
+  function formatNoteTime(value: string): string {
+    const date = parseLocalDateTime(value)
+    if (Number.isNaN(date.getTime())) return ''
+    return date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+  }
+
+  function formatUpdatedLabel(value: string): string {
+    const time = formatNoteTime(value)
+    return time ? `${time} 已保存` : '已保存'
+  }
+
+  function dateLabel(value: string): string {
+    if (value === today()) return '今天'
+    const yesterday = new Date()
+    yesterday.setDate(yesterday.getDate() - 1)
+    if (value === formatDate(yesterday)) return '昨天'
+    return value
+  }
+
+  function formatDate(value: Date): string {
+    const month = String(value.getMonth() + 1).padStart(2, '0')
+    const day = String(value.getDate()).padStart(2, '0')
+    return `${value.getFullYear()}-${month}-${day}`
+  }
+
+  function today(): string {
+    return formatDate(new Date())
+  }
+
+  watch(
+    () => [draft.noteDate, draft.title, draft.content],
+    () => {
+      if (suspendAutosave) return
+      persistLocalDraft()
+      saveState.value = draft.content.trim() || draft.title.trim() ? 'dirty' : 'idle'
+      clearSaveTimer()
+      if (draft.content.trim()) saveTimer = setTimeout(() => void saveNote(), 800)
+    }
+  )
+
+  watch(isCompact, (compact) => {
+    navigatorOpen.value = !compact
+  })
+
+  onMounted(async () => {
+    const recovered = restoreLocalDraft()
+    await loadNotes()
+    if (recovered) return
+    if (String(route.query.new || '') === '1') {
+      await startCreate()
+      return
+    }
+    const initial = notes.value.find((note) => note.noteDate === today()) || notes.value[0]
+    if (initial) selectNote(initial)
+    else await startCreate()
+  })
+
+  onActivated(() => void loadNotes())
+  onDeactivated(() => void flushPendingSave())
+  onBeforeUnmount(() => {
+    clearSaveTimer()
+    if (saveState.value !== 'saved') persistLocalDraft()
+  })
+  onBeforeRouteLeave(async () => {
+    return flushPendingSave()
+  })
 </script>
 
 <style lang="scss" scoped>
-  .daily-note-page {
+  .daily-note-workspace {
+    --note-border: var(--el-border-color-lighter);
     display: grid;
-    gap: 14px;
-    width: min(1180px, 100%);
-    margin: 0 auto;
-  }
-
-  .page-heading,
-  .note-list-panel,
-  .editor-panel {
-    background: var(--el-bg-color);
-    border: 1px solid var(--art-border-color);
-    border-radius: 10px;
-  }
-
-  .page-heading {
-    display: flex;
-    gap: 18px;
-    align-items: center;
-    justify-content: space-between;
-    padding: 20px 24px;
-
-    h1 {
-      margin: 3px 0 4px;
-      color: var(--art-gray-900);
-      font-size: 24px;
-    }
-
-    p {
-      margin: 0;
-      color: var(--el-text-color-secondary);
-    }
-  }
-
-  .eyebrow {
-    color: var(--el-color-primary);
-    font-size: 12px;
-    font-weight: 600;
-    letter-spacing: 0.08em;
-  }
-
-  .heading-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    align-items: center;
-  }
-
-  .note-layout {
-    display: grid;
-    grid-template-columns: 288px minmax(0, 1fr);
-    gap: 14px;
-    align-items: start;
-  }
-
-  .note-list-panel {
+    grid-template-rows: 56px minmax(0, 1fr);
+    width: 100%;
+    min-height: calc(100dvh - 112px);
     overflow: hidden;
+    background: var(--el-bg-color);
   }
 
-  .list-header {
+  .workspace-bar {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 14px 16px;
-    border-bottom: 1px solid var(--art-border-color);
+    gap: 16px;
+    padding: 0 18px;
+    border-bottom: 1px solid var(--note-border);
+  }
+
+  .workspace-identity,
+  .workspace-actions,
+  .note-meta-row,
+  .note-meta-actions,
+  .navigator-header,
+  .navigator-filter,
+  .save-status {
+    display: flex;
+    align-items: center;
+  }
+
+  .workspace-identity {
+    min-width: 0;
+    gap: 6px;
+
+    strong,
+    span {
+      display: block;
+    }
 
     strong {
-      color: var(--art-gray-900);
+      color: var(--el-text-color-primary);
+      font-size: 15px;
+      font-weight: 650;
     }
 
     span {
+      margin-top: 2px;
+      color: var(--el-text-color-secondary);
+      font-size: 11px;
+    }
+  }
+
+  .workspace-actions {
+    gap: 12px;
+  }
+
+  .save-status {
+    gap: 6px;
+    color: var(--el-text-color-secondary);
+    font-size: 12px;
+    white-space: nowrap;
+
+    &.is-saving {
+      color: var(--el-color-primary);
+    }
+
+    &.is-error {
+      color: var(--el-color-danger);
+      cursor: pointer;
+    }
+  }
+
+  .status-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: currentcolor;
+  }
+
+  .workspace-body {
+    display: grid;
+    grid-template-columns: 0 minmax(0, 1fr);
+    min-height: 0;
+    transition: grid-template-columns 0.2s ease;
+  }
+
+  .navigator-open .workspace-body {
+    grid-template-columns: 288px minmax(0, 1fr);
+  }
+
+  .notes-navigator {
+    min-width: 0;
+    overflow: hidden;
+    background: var(--el-bg-color);
+    border-right: 0 solid var(--note-border);
+    opacity: 0;
+    transition:
+      opacity 0.18s ease,
+      border-width 0.2s ease;
+  }
+
+  .navigator-open .notes-navigator {
+    border-right-width: 1px;
+    opacity: 1;
+  }
+
+  .navigator-header {
+    justify-content: space-between;
+    height: 56px;
+    padding: 0 12px 0 18px;
+    border-bottom: 1px solid var(--note-border);
+
+    strong,
+    span {
+      display: inline-block;
+    }
+
+    strong {
+      color: var(--el-text-color-primary);
+      font-size: 14px;
+    }
+
+    span {
+      margin-left: 7px;
       color: var(--el-text-color-secondary);
       font-size: 12px;
     }
   }
 
-  .note-list {
-    display: grid;
-    max-height: 620px;
+  .navigator-filter {
+    gap: 4px;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--note-border);
+
+    :deep(.el-date-editor) {
+      flex: 1;
+      width: auto;
+    }
+  }
+
+  .recovered-hint {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    padding: 8px 14px;
+    color: var(--el-color-primary);
+    font-size: 12px;
+    background: var(--el-color-primary-light-9);
+
+    span {
+      flex: 1;
+    }
+
+    button {
+      color: inherit;
+      background: transparent;
+      border: 0;
+      cursor: pointer;
+    }
+  }
+
+  .navigator-scroll {
+    height: calc(100% - 113px);
     overflow: auto;
     padding: 8px;
   }
 
-  .note-list button {
-    display: grid;
-    gap: 4px;
+  .date-group-label {
+    display: flex;
+    justify-content: space-between;
+    padding: 10px 8px 5px;
+    color: var(--el-text-color-secondary);
+    font-size: 11px;
+    font-weight: 600;
+
+    small {
+      font-weight: 400;
+    }
+  }
+
+  .note-list-item {
+    display: block;
     width: 100%;
-    padding: 11px 10px;
-    color: var(--el-text-color-regular);
+    padding: 10px;
     text-align: left;
     background: transparent;
     border: 1px solid transparent;
-    border-radius: 8px;
+    border-radius: 6px;
     cursor: pointer;
-    transition:
-      background-color 0.15s ease,
-      border-color 0.15s ease;
+    transition: background-color 0.16s ease, border-color 0.16s ease;
 
-    strong {
+    &:hover,
+    &.active {
+      background: var(--el-fill-color-light);
+      border-color: var(--el-border-color);
+    }
+
+    strong,
+    p,
+    time {
+      display: block;
       overflow: hidden;
-      color: var(--art-gray-900);
       text-overflow: ellipsis;
       white-space: nowrap;
     }
 
-    span,
-    small {
+    strong {
+      color: var(--el-text-color-primary);
+      font-size: 13px;
+    }
+
+    p {
+      margin: 5px 0;
       color: var(--el-text-color-secondary);
       font-size: 12px;
     }
 
-    &:hover,
-    &.active {
-      background: var(--el-color-primary-light-9);
-      border-color: var(--el-color-primary-light-5);
+    time {
+      color: var(--el-text-color-placeholder);
+      font-size: 11px;
     }
   }
 
-  .editor-panel {
-    min-width: 0;
-    padding: 16px;
-  }
-
-  .editor-header {
+  .notes-empty {
     display: grid;
-    grid-template-columns: 160px minmax(0, 1fr) auto;
-    gap: 10px;
-    align-items: center;
-    margin-bottom: 12px;
+    gap: 8px;
+    justify-items: center;
+    padding: 48px 14px;
+    color: var(--el-text-color-secondary);
+    text-align: center;
+
+    .el-icon {
+      font-size: 28px;
+      color: var(--el-text-color-placeholder);
+    }
+
+    strong {
+      color: var(--el-text-color-regular);
+      font-size: 13px;
+    }
+
+    span {
+      font-size: 12px;
+    }
   }
 
-  .editor-actions {
-    display: flex;
-    gap: 8px;
+  .note-canvas {
+    min-width: 0;
+    overflow: auto;
+    padding: clamp(18px, 3vw, 42px);
+    background: var(--el-fill-color-lighter);
+  }
+
+  .note-paper {
+    width: min(1080px, 100%);
+    min-height: 100%;
+    margin: 0 auto;
+    padding: clamp(22px, 4vw, 54px) clamp(18px, 6vw, 76px);
+    background: var(--el-bg-color);
+    border: 1px solid var(--note-border);
+    border-radius: 8px;
+  }
+
+  .note-meta-row {
+    justify-content: space-between;
+    gap: 12px;
+
+    :deep(.note-date-picker) {
+      width: 150px;
+    }
+  }
+
+  .last-edit-time {
+    color: var(--el-text-color-secondary);
+    font-size: 12px;
+  }
+
+  .note-title-input {
+    display: block;
+    width: 100%;
+    margin: 18px 0 20px;
+    padding: 0;
+    color: var(--el-text-color-primary);
+    font-size: clamp(25px, 3vw, 36px);
+    font-weight: 700;
+    line-height: 1.25;
+    background: transparent;
+    border: 0;
+    outline: 0;
+
+    &::placeholder {
+      color: var(--el-text-color-placeholder);
+    }
+  }
+
+  .navigator-backdrop {
+    position: fixed;
+    z-index: 1990;
+    inset: 0;
+    background: rgb(15 23 42 / 26%);
   }
 
   @media (max-width: 900px) {
-    .note-layout {
-      grid-template-columns: 1fr;
+    .daily-note-workspace {
+      min-height: calc(100dvh - 70px);
     }
 
-    .note-list {
-      max-height: 240px;
+    .workspace-bar {
+      padding: 0 10px;
+    }
+
+    .workspace-identity > div span {
+      display: none;
+    }
+
+    .notes-navigator {
+      position: fixed;
+      z-index: 2000;
+      top: 0;
+      bottom: 0;
+      left: 0;
+      width: min(86vw, 320px);
+      border-right: 1px solid var(--note-border);
+      box-shadow: 12px 0 30px rgb(15 23 42 / 12%);
+      transform: translateX(-102%);
+      transition: transform 0.2s ease;
+    }
+
+    .navigator-open .notes-navigator {
+      border-right-width: 1px;
+      transform: translateX(0);
+    }
+
+    .workspace-body,
+    .navigator-open .workspace-body {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .navigator-open .notes-navigator {
+      opacity: 1;
+    }
+
+    .note-canvas {
+      padding: 10px;
+    }
+
+    .note-paper {
+      min-height: calc(100% - 20px);
+      padding: 22px 14px;
+    }
+
+    .workspace-actions {
+      gap: 5px;
+    }
+
+    .save-status {
+      display: none;
     }
   }
 
-  @media (max-width: 640px) {
-    .page-heading {
-      display: grid;
-      padding: 16px;
-    }
-
-    .heading-actions {
-      justify-content: flex-start;
-    }
-
-    .heading-actions .el-button {
-      width: 100%;
-    }
-
-    .editor-panel {
-      padding: 12px;
-    }
-
-    .editor-header {
-      grid-template-columns: 1fr;
-    }
-
-    .editor-actions {
-      justify-content: stretch;
-
-      .el-button {
-        flex: 1;
-        margin-left: 0;
-      }
+  @media (prefers-reduced-motion: reduce) {
+    .workspace-body,
+    .notes-navigator,
+    .note-list-item {
+      transition: none;
     }
   }
 </style>

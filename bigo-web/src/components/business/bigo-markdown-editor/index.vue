@@ -1,5 +1,12 @@
 <template>
-  <div class="bigo-markdown-editor">
+  <div
+    class="bigo-markdown-editor"
+    :class="{
+      'is-immersive': experience === 'immersive',
+      'is-focus-mode': focusMode,
+      'is-disabled': disabled
+    }"
+  >
     <div class="md-toolbar">
       <div class="tool-group">
         <ElTooltip content="标题" placement="top">
@@ -44,12 +51,31 @@
         </ElTooltip>
       </div>
 
-      <ElSegmented v-model="mode" size="small" :options="modeOptions" />
+      <div class="view-controls">
+        <ElSegmented v-model="mode" size="small" :options="modeOptions" />
+        <ElTooltip :content="focusMode ? '退出专注模式' : '专注模式'" placement="top">
+          <ElButton
+            v-if="experience === 'immersive'"
+            class="focus-button"
+            size="small"
+            text
+            :disabled="disabled"
+            :aria-label="focusMode ? '退出专注模式' : '进入专注模式'"
+            @click="focusMode = !focusMode"
+          >
+            <ElIcon><FullScreen /></ElIcon>
+          </ElButton>
+        </ElTooltip>
+      </div>
     </div>
 
-    <div class="md-editor-body" :style="{ minHeight: `${minHeight}px` }">
+    <div
+      class="md-editor-body"
+      :class="`is-${mode}`"
+      :style="{ minHeight: `${minHeight}px` }"
+    >
       <textarea
-        v-show="mode === 'edit'"
+        v-show="mode !== 'preview'"
         ref="textareaRef"
         class="md-input"
         :value="editorValue"
@@ -58,12 +84,13 @@
         :style="{ minHeight: `${minHeight}px` }"
         @input="onInput"
         @blur="emit('blur')"
+        @keydown="handleKeydown"
         @paste="handlePaste"
         @drop.prevent="handleDrop"
         @dragover.prevent
       />
       <div
-        v-show="mode === 'preview'"
+        v-show="mode !== 'edit'"
         class="md-preview markdown-body"
         :style="{ minHeight: `${minHeight}px` }"
         v-highlight
@@ -72,7 +99,12 @@
     </div>
 
     <div class="md-footer">
-      <span>{{ imageProcessing ? '图片处理中' : `${editorValue.length} 字符` }}</span>
+      <span>
+        {{ imageProcessing ? '图片处理中' : `${editorValue.length} 字符` }}
+        <template v-if="experience === 'immersive'">
+          · Markdown 源文实时保存
+        </template>
+      </span>
       <span v-if="lastImageName">{{ lastImageName }}</span>
     </div>
 
@@ -92,7 +124,7 @@
   import { renderQuestionMarkdown } from '@/utils/bigo/markdown'
   import { getMarkdownEditorValue } from '@/utils/bigo/markdown-editor'
   import '@/assets/styles/core/md.scss'
-  import { Link, List, Picture } from '@element-plus/icons-vue'
+  import { FullScreen, Link, List, Picture } from '@element-plus/icons-vue'
   import { ElMessage } from 'element-plus'
 
   defineOptions({ name: 'BigoMarkdownEditor' })
@@ -104,12 +136,14 @@
       minHeight?: number
       uploadImage?: (file: File) => Promise<string>
       disabled?: boolean
+      experience?: 'classic' | 'immersive'
     }>(),
     {
       modelValue: '',
       placeholder: '',
       minHeight: 260,
-      disabled: false
+      disabled: false,
+      experience: 'classic'
     }
   )
 
@@ -118,15 +152,27 @@
     (event: 'blur'): void
   }>()
 
-  const mode = ref<'edit' | 'preview'>('edit')
+  type EditorMode = 'edit' | 'split' | 'preview'
+
+  const mode = ref<EditorMode>(props.experience === 'immersive' ? 'split' : 'edit')
+  const focusMode = ref(false)
   const textareaRef = ref<HTMLTextAreaElement>()
   const fileInputRef = ref<HTMLInputElement>()
   const imageProcessing = ref(false)
   const lastImageName = ref('')
-  const modeOptions = [
-    { label: '编辑', value: 'edit' },
-    { label: '预览', value: 'preview' }
-  ]
+  const modeOptions = computed(() => {
+    if (props.experience === 'immersive') {
+      return [
+        { label: '源文', value: 'edit' },
+        { label: '双栏', value: 'split' },
+        { label: '预览', value: 'preview' }
+      ]
+    }
+    return [
+      { label: '编辑', value: 'edit' },
+      { label: '预览', value: 'preview' }
+    ]
+  })
 
   const editorValue = computed(() => getMarkdownEditorValue(props.modelValue))
   const previewHtml = computed(() => renderQuestionMarkdown(editorValue.value))
@@ -134,6 +180,29 @@
   const onInput = (event: Event) => {
     const target = event.target as HTMLTextAreaElement
     emit('update:modelValue', target.value)
+  }
+
+  const handleKeydown = (event: KeyboardEvent) => {
+    if (event.key === 'Escape' && focusMode.value) {
+      focusMode.value = false
+      return
+    }
+    if (event.key === 'Tab') {
+      event.preventDefault()
+      const textarea = event.currentTarget as HTMLTextAreaElement
+      replaceRange(textarea.selectionStart, textarea.selectionEnd, '  ', 2, 2)
+      return
+    }
+    if (!(event.ctrlKey || event.metaKey)) {
+      return
+    }
+    if (event.key.toLowerCase() === 'b') {
+      event.preventDefault()
+      wrapSelection('**', '**', '加粗文本')
+    } else if (event.key.toLowerCase() === 'i') {
+      event.preventDefault()
+      wrapSelection('*', '*', '斜体文本')
+    }
   }
 
   const openImagePicker = () => {
@@ -329,7 +398,9 @@
     if (props.disabled) {
       throw new Error('Markdown editor is disabled')
     }
-    mode.value = 'edit'
+    if (mode.value === 'preview') {
+      mode.value = props.experience === 'immersive' ? 'split' : 'edit'
+    }
     const textarea = textareaRef.value
     if (!textarea) {
       throw new Error('Markdown editor is not mounted')
@@ -371,6 +442,13 @@
     background: var(--el-fill-color-light);
   }
 
+  .view-controls {
+    display: flex;
+    flex: 0 0 auto;
+    gap: 4px;
+    align-items: center;
+  }
+
   .tool-group {
     display: flex;
     align-items: center;
@@ -395,6 +473,10 @@
     display: grid;
   }
 
+  .md-editor-body.is-split {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
   .md-input,
   .md-preview {
     grid-area: 1 / 1;
@@ -402,6 +484,15 @@
     padding: 12px;
     border: 0;
     outline: none;
+  }
+
+  .md-editor-body.is-split .md-input {
+    grid-area: 1 / 1;
+    border-right: 1px solid var(--el-border-color-lighter);
+  }
+
+  .md-editor-body.is-split .md-preview {
+    grid-area: 1 / 2;
   }
 
   .md-input {
@@ -437,5 +528,110 @@
 
   .hidden-file-input {
     display: none;
+  }
+
+  .bigo-markdown-editor.is-immersive {
+    border-color: var(--el-border-color-lighter);
+    border-radius: 12px;
+    box-shadow: 0 8px 30px rgb(15 23 42 / 3%);
+
+    .md-toolbar {
+      padding: 7px 12px;
+      background: color-mix(in srgb, var(--el-bg-color) 96%, var(--el-fill-color));
+    }
+
+    .tool-group :deep(.el-button),
+    .focus-button {
+      color: var(--el-text-color-secondary);
+    }
+
+    .tool-group :deep(.el-button:hover),
+    .focus-button:hover {
+      color: var(--el-text-color-primary);
+      background: var(--el-fill-color-light);
+    }
+
+    .md-input {
+      padding: 28px clamp(18px, 4vw, 48px);
+      font-family:
+        Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei',
+        sans-serif;
+      font-size: 15.5px;
+      line-height: 1.9;
+    }
+
+    .md-preview {
+      padding: 28px clamp(18px, 4vw, 48px);
+    }
+
+    .md-footer {
+      background: var(--el-bg-color);
+    }
+  }
+
+  .bigo-markdown-editor.is-focus-mode {
+    position: fixed;
+    z-index: 3000;
+    inset: 0;
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+
+    .md-editor-body {
+      min-height: 0 !important;
+      overflow: hidden;
+    }
+
+    .md-input,
+    .md-preview {
+      height: 100%;
+      min-height: 0 !important;
+      overflow: auto;
+    }
+  }
+
+  @media (max-width: 720px) {
+    .md-toolbar {
+      align-items: flex-start;
+      overflow-x: auto;
+    }
+
+    .tool-group {
+      flex-wrap: nowrap;
+    }
+
+    .md-editor-body.is-split {
+      grid-template-rows: auto auto;
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .md-editor-body.is-split .md-input {
+      grid-area: 1 / 1;
+      border-right: 0;
+      border-bottom: 1px solid var(--el-border-color-lighter);
+    }
+
+    .md-editor-body.is-split .md-preview {
+      grid-area: 2 / 1;
+    }
+
+    .bigo-markdown-editor.is-immersive {
+      .md-input,
+      .md-preview {
+        padding: 20px 16px;
+      }
+    }
+
+    .bigo-markdown-editor.is-focus-mode .md-editor-body.is-split {
+      overflow: auto;
+    }
+
+    .bigo-markdown-editor.is-focus-mode .md-editor-body.is-split .md-input,
+    .bigo-markdown-editor.is-focus-mode .md-editor-body.is-split .md-preview {
+      min-height: 50dvh !important;
+      overflow: visible;
+    }
   }
 </style>

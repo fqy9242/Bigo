@@ -3,6 +3,7 @@ package dto
 type SaveAIProviderSettingRequest struct {
 	Model       string `json:"model" binding:"required"`
 	BaseURL     string `json:"baseUrl" binding:"required"`
+	ProxyURL    string `json:"proxyUrl"`
 	APIKey      string `json:"apiKey"`
 	ClearAPIKey bool   `json:"clearApiKey"`
 }
@@ -11,6 +12,7 @@ type SaveAIProfileRequest struct {
 	Name        string `json:"name" binding:"required"`
 	Model       string `json:"model" binding:"required"`
 	BaseURL     string `json:"baseUrl" binding:"required"`
+	ProxyURL    string `json:"proxyUrl"`
 	APIKey      string `json:"apiKey"`
 	ClearAPIKey bool   `json:"clearApiKey"`
 }
@@ -19,6 +21,7 @@ type TestAIProfileRequest struct {
 	ProfileID   int64  `json:"profileId"`
 	Model       string `json:"model" binding:"required"`
 	BaseURL     string `json:"baseUrl" binding:"required"`
+	ProxyURL    string `json:"proxyUrl"`
 	APIKey      string `json:"apiKey"`
 	ClearAPIKey bool   `json:"clearApiKey"`
 }
@@ -37,6 +40,7 @@ type SaveAIUsageSettingRequest struct {
 type AIProviderSettingVO struct {
 	Model            string `json:"model"`
 	BaseURL          string `json:"baseUrl"`
+	ProxyURL         string `json:"proxyUrl"`
 	APIKeyConfigured bool   `json:"apiKeyConfigured"`
 	MaskedAPIKey     string `json:"maskedApiKey"`
 }
@@ -46,6 +50,7 @@ type AIProfileVO struct {
 	Name             string `json:"name"`
 	Model            string `json:"model"`
 	BaseURL          string `json:"baseUrl"`
+	ProxyURL         string `json:"proxyUrl"`
 	APIKeyConfigured bool   `json:"apiKeyConfigured"`
 	MaskedAPIKey     string `json:"maskedApiKey"`
 	Source           string `json:"source"`

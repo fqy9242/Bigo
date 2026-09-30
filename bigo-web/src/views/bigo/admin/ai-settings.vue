@@ -16,7 +16,7 @@
         <div class="section-heading">
           <div>
             <h2>用途分配</h2>
-            <p>修改后立即生效，不需要重启服务。</p>
+            <p>选择配置后需点击“应用选择”，成功后立即生效。</p>
           </div>
         </div>
         <div class="usage-grid">
@@ -67,8 +67,24 @@
             <div class="profile-main">
               <div class="profile-title">
                 <strong>{{ profile.name }}</strong>
-                <ElTag v-if="isActive(profile.id)" size="small" type="success" effect="plain">
-                  使用中
+                <ElTag
+                  v-if="profile.id === saved.chatProfileId"
+                  size="small"
+                  type="success"
+                  effect="plain"
+                >
+                  AI 助教
+                </ElTag>
+                <ElTag
+                  v-if="profile.id === saved.multimodalProfileId"
+                  size="small"
+                  type="success"
+                  effect="plain"
+                >
+                  识图与阅卷
+                </ElTag>
+                <ElTag v-if="!isActive(profile.id)" size="small" type="info" effect="plain">
+                  未分配
                 </ElTag>
                 <ElTag v-if="!profile.editable" size="small" type="info" effect="plain">
                   环境变量
@@ -77,6 +93,9 @@
               <div class="profile-meta">
                 <span>{{ profile.model }}</span>
                 <span class="profile-url">{{ profile.baseUrl }}</span>
+                <span v-if="profile.proxyUrl" class="profile-url">
+                  代理：{{ profile.proxyUrl }}
+                </span>
                 <span>{{
                   profile.apiKeyConfigured ? profile.maskedApiKey : '未配置 API Key'
                 }}</span>
@@ -118,6 +137,13 @@
         <ElFormItem label="接口地址" required>
           <ElInput v-model.trim="profileForm.baseUrl" placeholder="https://api.example.com/v1" />
         </ElFormItem>
+        <ElFormItem label="网络代理（可选）">
+          <ElInput
+            v-model.trim="profileForm.proxyUrl"
+            placeholder="例如 socks5h://127.0.0.1:19090"
+          />
+          <div class="form-tip">仅此配置经代理访问，支持 HTTP、HTTPS、SOCKS5 与 SOCKS5H。</div>
+        </ElFormItem>
         <ElFormItem label="API Key">
           <ElInput
             v-model="profileForm.apiKey"
@@ -147,11 +173,7 @@
       />
       <template #footer>
         <div class="dialog-actions">
-          <ElButton
-            :loading="profileTesting"
-            :disabled="profileSaving"
-            @click="testProfile"
-          >
+          <ElButton :loading="profileTesting" :disabled="profileSaving" @click="testProfile">
             测试连接
           </ElButton>
           <div>
@@ -188,6 +210,7 @@
     name: '',
     model: '',
     baseUrl: '',
+    proxyUrl: '',
     apiKey: '',
     clearApiKey: false
   })
@@ -203,8 +226,20 @@
   const dialogVisible = ref(false)
   const editingProfile = ref<Api.Bigo.AIProfile>()
   const saved = reactive<Api.Bigo.AISetting>({
-    chat: { model: '', baseUrl: '', apiKeyConfigured: false, maskedApiKey: '<empty>' },
-    multimodal: { model: '', baseUrl: '', apiKeyConfigured: false, maskedApiKey: '<empty>' },
+    chat: {
+      model: '',
+      baseUrl: '',
+      proxyUrl: '',
+      apiKeyConfigured: false,
+      maskedApiKey: '<empty>'
+    },
+    multimodal: {
+      model: '',
+      baseUrl: '',
+      proxyUrl: '',
+      apiKeyConfigured: false,
+      maskedApiKey: '<empty>'
+    },
     source: 'environment',
     profiles: [],
     chatProfileId: -1,
@@ -225,6 +260,7 @@
     () => [
       profileForm.model,
       profileForm.baseUrl,
+      profileForm.proxyUrl,
       profileForm.apiKey,
       profileForm.clearApiKey
     ],
@@ -265,6 +301,7 @@
       name: profile.name,
       model: profile.model,
       baseUrl: profile.baseUrl,
+      proxyUrl: profile.proxyUrl,
       apiKey: '',
       clearApiKey: false
     })
@@ -284,6 +321,7 @@
         profileId: editingProfile.value?.id ?? 0,
         model: profileForm.model,
         baseUrl: profileForm.baseUrl,
+        proxyUrl: profileForm.proxyUrl,
         apiKey: profileForm.apiKey,
         clearApiKey: profileForm.clearApiKey
       })
@@ -318,7 +356,11 @@
       }
       dialogVisible.value = false
       await loadSettings()
-      ElMessage.success(editingProfile.value ? 'AI 配置已更新' : 'AI 配置已创建')
+      ElMessage.success(
+        editingProfile.value
+          ? 'AI 配置已更新；请确认用途分配并应用选择'
+          : 'AI 配置已创建；请在用途分配中选择并应用'
+      )
     } finally {
       profileSaving.value = false
     }
@@ -479,6 +521,12 @@
   .clear-key {
     width: 100%;
     margin-top: 6px;
+  }
+  .form-tip {
+    margin-top: 6px;
+    font-size: 12px;
+    line-height: 1.5;
+    color: #64748b;
   }
   .test-result {
     margin-top: 4px;
