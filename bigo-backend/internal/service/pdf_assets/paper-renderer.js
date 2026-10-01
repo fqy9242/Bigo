@@ -120,10 +120,63 @@
       /^(#{1,6})\s+/.test(trimmed) ||
       /^(-{3,}|\*{3,}|_{3,})$/.test(trimmed) ||
       /^>\s?/.test(trimmed) ||
-      /^[-*]\s+/.test(trimmed) ||
-      /^\d+\.\s+/.test(trimmed) ||
+      Boolean(parseListItem(lines[index])) ||
       isTableStart(lines, index)
     )
+  }
+
+  function parseListItem(line) {
+    const match = String(line || '').match(/^(\s*)([-+*]|\d+[.)])\s+(.+)$/)
+    if (!match) return null
+
+    const marker = match[2]
+    const ordered = /^\d/.test(marker)
+    return {
+      indent: match[1].replace(/\t/g, '    ').length,
+      ordered,
+      start: ordered ? Number.parseInt(marker, 10) || 1 : 1,
+      content: match[3]
+    }
+  }
+
+  function renderListItems(items) {
+    let index = 0
+    let html = ''
+    while (index < items.length) {
+      const rendered = renderListLevel(items, index, items[index].indent)
+      html += rendered.html
+      index = rendered.nextIndex
+    }
+    return html
+  }
+
+  function renderListLevel(items, startIndex, indent) {
+    const ordered = items[startIndex].ordered
+    const tag = ordered ? 'ol' : 'ul'
+    const startAttribute =
+      ordered && items[startIndex].start !== 1 ? ` start="${items[startIndex].start}"` : ''
+    const renderedItems = []
+    let index = startIndex
+
+    while (index < items.length) {
+      const item = items[index]
+      if (item.indent < indent || (item.indent === indent && item.ordered !== ordered)) break
+      if (item.indent > indent) break
+
+      let content = renderInline(item.content)
+      index++
+      while (index < items.length && items[index].indent > indent) {
+        const nested = renderListLevel(items, index, items[index].indent)
+        content += nested.html
+        index = nested.nextIndex
+      }
+      renderedItems.push(`<li>${content}</li>`)
+    }
+
+    return {
+      html: `<${tag}${startAttribute}>${renderedItems.join('')}</${tag}>`,
+      nextIndex: index
+    }
   }
 
   function renderTable(lines) {
@@ -188,20 +241,15 @@
         blocks.push(`<blockquote>${renderMarkdown(quoteLines.join('\n'))}</blockquote>`)
         continue
       }
-      if (/^[-*]\s+/.test(trimmed)) {
+      if (parseListItem(lines[index])) {
         const items = []
-        while (index < lines.length && /^[-*]\s+/.test(lines[index].trim())) {
-          items.push(lines[index++].trim().replace(/^[-*]\s+/, ''))
+        while (index < lines.length) {
+          const item = parseListItem(lines[index])
+          if (!item) break
+          items.push(item)
+          index++
         }
-        blocks.push(`<ul>${items.map((item) => `<li>${renderInline(item)}</li>`).join('')}</ul>`)
-        continue
-      }
-      if (/^\d+\.\s+/.test(trimmed)) {
-        const items = []
-        while (index < lines.length && /^\d+\.\s+/.test(lines[index].trim())) {
-          items.push(lines[index++].trim().replace(/^\d+\.\s+/, ''))
-        }
-        blocks.push(`<ol>${items.map((item) => `<li>${renderInline(item)}</li>`).join('')}</ol>`)
+        blocks.push(renderListItems(items))
         continue
       }
       const paragraph = []

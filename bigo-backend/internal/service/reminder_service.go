@@ -260,6 +260,18 @@ func (s *ReminderService) sendMail(to, subject, body string) error {
 	return s.sendMailWithAttachment(to, subject, body, nil)
 }
 
+// SendMessage sends a plain-text message through the configured SMTP service.
+// All outbound mail is serialized because net/smtp connections are short-lived
+// and several scheduled jobs can otherwise compete for provider rate limits.
+func (s *ReminderService) SendMessage(to, subject, body string) error {
+	if s == nil {
+		return errors.New("邮件服务尚未配置")
+	}
+	s.sendMu.Lock()
+	defer s.sendMu.Unlock()
+	return s.sendMail(to, subject, body)
+}
+
 func (s *ReminderService) SendAttachment(
 	to string,
 	subject string,

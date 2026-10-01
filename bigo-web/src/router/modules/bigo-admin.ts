@@ -86,6 +86,17 @@ export const bigoAdminRoutes: AppRouteRecord = {
         keepAlive: true,
         roles: ['R_ADMIN', 'R_SUPER']
       }
+    },
+    {
+      path: 'translation-settings',
+      name: 'AdminTranslationSettings',
+      component: '/bigo/admin/translation-settings',
+      meta: {
+        title: '翻译设置',
+        icon: 'ri:translate-2',
+        keepAlive: true,
+        roles: ['R_ADMIN', 'R_SUPER']
+      }
     }
   ]
 }

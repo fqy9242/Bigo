@@ -61,6 +61,8 @@
       </div>
 
       <div class="flex-c gap-2.5">
+        <BigoWordTranslator />
+
         <ArtIconButton
           v-if="canSearchQuestions"
           icon="ri:search-2-line"
@@ -194,6 +196,7 @@
   import { useHeaderBar } from '@/hooks/core/useHeaderBar'
   import ArtUserMenu from './widget/ArtUserMenu.vue'
   import BigoCalmClock from '@/components/business/bigo-calm-clock/index.vue'
+  import BigoWordTranslator from '@/components/business/bigo-word-translator/index.vue'
 
   defineOptions({ name: 'ArtHeaderBar' })
 

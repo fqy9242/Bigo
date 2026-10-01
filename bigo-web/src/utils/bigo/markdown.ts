@@ -75,23 +75,15 @@ export function renderQuestionMarkdown(markdown: string | undefined): string {
       continue
     }
 
-    if (/^[-*]\s+/.test(trimmed)) {
-      const items: string[] = []
-      while (index < lines.length && /^[-*]\s+/.test(lines[index].trim())) {
-        items.push(lines[index].trim().replace(/^[-*]\s+/, ''))
+    if (parseListItem(line)) {
+      const items: MarkdownListItem[] = []
+      while (index < lines.length) {
+        const item = parseListItem(lines[index])
+        if (!item) break
+        items.push(item)
         index++
       }
-      blocks.push(`<ul>${items.map((item) => `<li>${renderInline(item)}</li>`).join('')}</ul>`)
-      continue
-    }
-
-    if (/^\d+\.\s+/.test(trimmed)) {
-      const items: string[] = []
-      while (index < lines.length && /^\d+\.\s+/.test(lines[index].trim())) {
-        items.push(lines[index].trim().replace(/^\d+\.\s+/, ''))
-        index++
-      }
-      blocks.push(`<ol>${items.map((item) => `<li>${renderInline(item)}</li>`).join('')}</ol>`)
+      blocks.push(renderListItems(items))
       continue
     }
 
@@ -198,10 +190,74 @@ function isBlockStart(lines: string[], index: number): boolean {
     /^(#{1,6})\s+/.test(trimmed) ||
     /^(-{3,}|\*{3,}|_{3,})$/.test(trimmed) ||
     /^>\s?/.test(trimmed) ||
-    /^[-*]\s+/.test(trimmed) ||
-    /^\d+\.\s+/.test(trimmed) ||
+    Boolean(parseListItem(lines[index])) ||
     isTableStart(lines, index)
   )
+}
+
+interface MarkdownListItem {
+  indent: number
+  ordered: boolean
+  start: number
+  content: string
+}
+
+function parseListItem(line: string | undefined): MarkdownListItem | undefined {
+  const match = String(line || '').match(/^(\s*)([-+*]|\d+[.)])\s+(.+)$/)
+  if (!match) return undefined
+
+  const marker = match[2]
+  const ordered = /^\d/.test(marker)
+  return {
+    indent: match[1].replace(/\t/g, '    ').length,
+    ordered,
+    start: ordered ? Number.parseInt(marker, 10) || 1 : 1,
+    content: match[3]
+  }
+}
+
+function renderListItems(items: MarkdownListItem[]): string {
+  let index = 0
+  let html = ''
+  while (index < items.length) {
+    const rendered = renderListLevel(items, index, items[index].indent)
+    html += rendered.html
+    index = rendered.nextIndex
+  }
+  return html
+}
+
+function renderListLevel(
+  items: MarkdownListItem[],
+  startIndex: number,
+  indent: number
+): { html: string; nextIndex: number } {
+  const ordered = items[startIndex].ordered
+  const tag = ordered ? 'ol' : 'ul'
+  const startAttribute =
+    ordered && items[startIndex].start !== 1 ? ` start="${items[startIndex].start}"` : ''
+  const renderedItems: string[] = []
+  let index = startIndex
+
+  while (index < items.length) {
+    const item = items[index]
+    if (item.indent < indent || (item.indent === indent && item.ordered !== ordered)) break
+    if (item.indent > indent) break
+
+    let content = renderInline(item.content)
+    index++
+    while (index < items.length && items[index].indent > indent) {
+      const nested = renderListLevel(items, index, items[index].indent)
+      content += nested.html
+      index = nested.nextIndex
+    }
+    renderedItems.push(`<li>${content}</li>`)
+  }
+
+  return {
+    html: `<${tag}${startAttribute}>${renderedItems.join('')}</${tag}>`,
+    nextIndex: index
+  }
 }
 
 function isTableStart(lines: string[], index: number): boolean {

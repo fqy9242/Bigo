@@ -773,8 +773,31 @@ $font-color: #24292e;
   line-height: 28px;
   font-size: 14px;
   word-wrap: break-all;
-  list-style: disc;
   margin-left: 10px;
+}
+
+.markdown-body ul > li {
+  list-style-type: disc;
+}
+
+.markdown-body ul ul > li {
+  list-style-type: circle;
+}
+
+.markdown-body ul ul ul > li {
+  list-style-type: square;
+}
+
+.markdown-body ol > li {
+  list-style-type: decimal;
+}
+
+.markdown-body ol ol > li {
+  list-style-type: lower-alpha;
+}
+
+.markdown-body ol ol ol > li {
+  list-style-type: lower-roman;
 }
 
 .markdown-body li > p {

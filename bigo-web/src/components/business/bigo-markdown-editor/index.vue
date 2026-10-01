@@ -15,12 +15,22 @@
           </ElButton>
         </ElTooltip>
         <ElTooltip content="加粗" placement="top">
-          <ElButton size="small" text :disabled="disabled" @click="wrapSelection('**', '**', '加粗文本')">
+          <ElButton
+            size="small"
+            text
+            :disabled="disabled"
+            @click="wrapSelection('**', '**', '加粗文本')"
+          >
             <strong class="tool-text">B</strong>
           </ElButton>
         </ElTooltip>
         <ElTooltip content="斜体" placement="top">
-          <ElButton size="small" text :disabled="disabled" @click="wrapSelection('*', '*', '斜体文本')">
+          <ElButton
+            size="small"
+            text
+            :disabled="disabled"
+            @click="wrapSelection('*', '*', '斜体文本')"
+          >
             <em class="tool-text">I</em>
           </ElButton>
         </ElTooltip>
@@ -39,13 +49,24 @@
             <ElIcon><List /></ElIcon>
           </ElButton>
         </ElTooltip>
+        <ElTooltip content="有序列表" placement="top">
+          <ElButton size="small" text :disabled="disabled" @click="prefixLine('1. ')">
+            <span class="tool-text ordered-list">1.</span>
+          </ElButton>
+        </ElTooltip>
         <ElTooltip content="链接" placement="top">
           <ElButton size="small" text :disabled="disabled" @click="insertLink">
             <ElIcon><Link /></ElIcon>
           </ElButton>
         </ElTooltip>
         <ElTooltip content="图片" placement="top">
-          <ElButton size="small" text :disabled="disabled" :loading="imageProcessing" @click="openImagePicker">
+          <ElButton
+            size="small"
+            text
+            :disabled="disabled"
+            :loading="imageProcessing"
+            @click="openImagePicker"
+          >
             <ElIcon><Picture /></ElIcon>
           </ElButton>
         </ElTooltip>
@@ -70,9 +91,10 @@
     </div>
 
     <div
+      ref="editorBodyRef"
       class="md-editor-body"
-      :class="`is-${mode}`"
-      :style="{ minHeight: `${minHeight}px` }"
+      :class="[`is-${mode}`, { 'is-resizing': splitDragging }]"
+      :style="editorBodyStyle"
     >
       <textarea
         v-show="mode !== 'preview'"
@@ -89,6 +111,23 @@
         @drop.prevent="handleDrop"
         @dragover.prevent
       />
+      <button
+        v-if="mode === 'split'"
+        type="button"
+        class="md-split-resizer"
+        role="separator"
+        aria-label="调整编辑区与预览区宽度"
+        aria-orientation="vertical"
+        :aria-valuemin="splitRatioMinimum"
+        :aria-valuemax="splitRatioMaximum"
+        :aria-valuenow="Math.round(splitRatio)"
+        title="拖动调整宽度，双击恢复均分"
+        @pointerdown="startSplitResize"
+        @keydown="handleSplitResizeKeydown"
+        @dblclick="resetSplitRatio"
+      >
+        <span aria-hidden="true" />
+      </button>
       <div
         v-show="mode !== 'edit'"
         class="md-preview markdown-body"
@@ -101,9 +140,7 @@
     <div class="md-footer">
       <span>
         {{ imageProcessing ? '图片处理中' : `${editorValue.length} 字符` }}
-        <template v-if="experience === 'immersive'">
-          · Markdown 源文实时保存
-        </template>
+        <template v-if="experience === 'immersive'"> · Markdown 源文实时保存 </template>
       </span>
       <span v-if="lastImageName">{{ lastImageName }}</span>
     </div>
@@ -122,7 +159,13 @@
 
 <script setup lang="ts">
   import { renderQuestionMarkdown } from '@/utils/bigo/markdown'
-  import { getMarkdownEditorValue } from '@/utils/bigo/markdown-editor'
+  import {
+    adjustMarkdownLineIndent,
+    continueMarkdownList,
+    getMarkdownEditorValue,
+    prefixMarkdownLines,
+    type MarkdownTextEditResult
+  } from '@/utils/bigo/markdown-editor'
   import '@/assets/styles/core/md.scss'
   import { FullScreen, Link, List, Picture } from '@element-plus/icons-vue'
   import { ElMessage } from 'element-plus'
@@ -156,10 +199,18 @@
 
   const mode = ref<EditorMode>(props.experience === 'immersive' ? 'split' : 'edit')
   const focusMode = ref(false)
+  const editorBodyRef = ref<HTMLElement>()
   const textareaRef = ref<HTMLTextAreaElement>()
   const fileInputRef = ref<HTMLInputElement>()
   const imageProcessing = ref(false)
   const lastImageName = ref('')
+  const splitRatio = ref(50)
+  const splitDragging = ref(false)
+  const splitRatioMinimum = 24
+  const splitRatioMaximum = 76
+  const splitRatioStorageKey = 'bigo.markdown-editor.split-ratio'
+  let previousBodyCursor = ''
+  let previousBodyUserSelect = ''
   const modeOptions = computed(() => {
     if (props.experience === 'immersive') {
       return [
@@ -176,6 +227,10 @@
 
   const editorValue = computed(() => getMarkdownEditorValue(props.modelValue))
   const previewHtml = computed(() => renderQuestionMarkdown(editorValue.value))
+  const editorBodyStyle = computed<Record<string, string>>(() => ({
+    minHeight: `${props.minHeight}px`,
+    '--editor-split-ratio': `${splitRatio.value}%`
+  }))
 
   const onInput = (event: Event) => {
     const target = event.target as HTMLTextAreaElement
@@ -190,7 +245,37 @@
     if (event.key === 'Tab') {
       event.preventDefault()
       const textarea = event.currentTarget as HTMLTextAreaElement
-      replaceRange(textarea.selectionStart, textarea.selectionEnd, '  ', 2, 2)
+      const lineStart =
+        textarea.value.lastIndexOf('\n', Math.max(0, textarea.selectionStart - 1)) + 1
+      const currentLine = textarea.value.slice(lineStart, textarea.selectionStart)
+      if (
+        event.shiftKey ||
+        textarea.selectionStart !== textarea.selectionEnd ||
+        /^\s*(?:[-+*]|\d+[.)])\s+/.test(currentLine)
+      ) {
+        applyTextEdit(
+          adjustMarkdownLineIndent(
+            textarea.value,
+            textarea.selectionStart,
+            textarea.selectionEnd,
+            event.shiftKey
+          )
+        )
+      } else {
+        replaceRange(textarea.selectionStart, textarea.selectionEnd, '  ', 2, 2)
+      }
+      return
+    }
+    if (event.key === 'Enter' && !event.shiftKey && !event.ctrlKey && !event.metaKey) {
+      const textarea = event.currentTarget as HTMLTextAreaElement
+      if (textarea.selectionStart === textarea.selectionEnd) {
+        const edit = continueMarkdownList(textarea.value, textarea.selectionStart)
+        if (edit) {
+          event.preventDefault()
+          applyTextEdit(edit)
+          return
+        }
+      }
       return
     }
     if (!(event.ctrlKey || event.metaKey)) {
@@ -236,7 +321,9 @@
     if (props.disabled) {
       return
     }
-    const files = Array.from(event.dataTransfer?.files || []).filter((file) => file.type.startsWith('image/'))
+    const files = Array.from(event.dataTransfer?.files || []).filter((file) =>
+      file.type.startsWith('image/')
+    )
     if (files.length === 0) {
       return
     }
@@ -275,7 +362,11 @@
         const imageURL = props.uploadImage
           ? await props.uploadImage(await prepareImageFile(file))
           : await imageToDataURL(file)
-        const alt = file.name.replace(/\.[^.]+$/, '').replace(/[)\]]/g, '').trim() || 'image'
+        const alt =
+          file.name
+            .replace(/\.[^.]+$/, '')
+            .replace(/[)\]]/g, '')
+            .trim() || 'image'
         snippets.push(`![${alt}](${imageURL})`)
         lastImageName.value = file.name
       }
@@ -371,14 +462,20 @@
     const start = textarea.selectionStart
     const end = textarea.selectionEnd
     const selected = textarea.value.slice(start, end) || fallback
-    replaceRange(start, end, `${before}${selected}${after}`, before.length, before.length + selected.length)
+    replaceRange(
+      start,
+      end,
+      `${before}${selected}${after}`,
+      before.length,
+      before.length + selected.length
+    )
   }
 
   const prefixLine = (prefix: string) => {
     const textarea = ensureEditMode()
-    const start = textarea.selectionStart
-    const lineStart = textarea.value.lastIndexOf('\n', Math.max(0, start - 1)) + 1
-    replaceRange(lineStart, lineStart, prefix, prefix.length, prefix.length)
+    applyTextEdit(
+      prefixMarkdownLines(textarea.value, textarea.selectionStart, textarea.selectionEnd, prefix)
+    )
   }
 
   const insertLink = () => {
@@ -409,7 +506,13 @@
     return textarea
   }
 
-  const replaceRange = (start: number, end: number, value: string, selectionStartOffset: number, selectionEndOffset: number) => {
+  const replaceRange = (
+    start: number,
+    end: number,
+    value: string,
+    selectionStartOffset: number,
+    selectionEndOffset: number
+  ) => {
     const textarea = textareaRef.value
     if (!textarea) {
       return
@@ -421,6 +524,89 @@
       textarea.setSelectionRange(start + selectionStartOffset, start + selectionEndOffset)
     })
   }
+
+  const applyTextEdit = (edit: MarkdownTextEditResult) => {
+    emit('update:modelValue', edit.value)
+    nextTick(() => {
+      const textarea = textareaRef.value
+      if (!textarea) return
+      textarea.focus()
+      textarea.setSelectionRange(edit.selectionStart, edit.selectionEnd)
+    })
+  }
+
+  const clampSplitRatio = (value: number) =>
+    Math.min(splitRatioMaximum, Math.max(splitRatioMinimum, value))
+
+  const updateSplitRatio = (clientX: number) => {
+    const bounds = editorBodyRef.value?.getBoundingClientRect()
+    if (!bounds?.width) return
+    splitRatio.value = clampSplitRatio(((clientX - bounds.left) / bounds.width) * 100)
+  }
+
+  const startSplitResize = (event: PointerEvent) => {
+    if (event.button !== 0) return
+    event.preventDefault()
+    splitDragging.value = true
+    updateSplitRatio(event.clientX)
+    previousBodyCursor = document.body.style.cursor
+    previousBodyUserSelect = document.body.style.userSelect
+    document.body.style.cursor = 'col-resize'
+    document.body.style.userSelect = 'none'
+    window.addEventListener('pointermove', handleSplitResizeMove)
+    window.addEventListener('pointerup', stopSplitResize, { once: true })
+    window.addEventListener('pointercancel', stopSplitResize, { once: true })
+  }
+
+  const handleSplitResizeMove = (event: PointerEvent) => {
+    if (splitDragging.value) updateSplitRatio(event.clientX)
+  }
+
+  const stopSplitResize = () => {
+    if (!splitDragging.value) return
+    splitDragging.value = false
+    document.body.style.cursor = previousBodyCursor
+    document.body.style.userSelect = previousBodyUserSelect
+    window.removeEventListener('pointermove', handleSplitResizeMove)
+    window.removeEventListener('pointerup', stopSplitResize)
+    window.removeEventListener('pointercancel', stopSplitResize)
+    persistSplitRatio()
+  }
+
+  const handleSplitResizeKeydown = (event: KeyboardEvent) => {
+    const step = event.shiftKey ? 8 : 2
+    if (event.key === 'ArrowLeft') splitRatio.value = clampSplitRatio(splitRatio.value - step)
+    else if (event.key === 'ArrowRight') splitRatio.value = clampSplitRatio(splitRatio.value + step)
+    else if (event.key === 'Home') splitRatio.value = splitRatioMinimum
+    else if (event.key === 'End') splitRatio.value = splitRatioMaximum
+    else return
+    event.preventDefault()
+    persistSplitRatio()
+  }
+
+  const resetSplitRatio = () => {
+    splitRatio.value = 50
+    persistSplitRatio()
+  }
+
+  const persistSplitRatio = () => {
+    try {
+      localStorage.setItem(splitRatioStorageKey, String(Math.round(splitRatio.value * 10) / 10))
+    } catch {
+      // Storage can be unavailable in private or restricted browser contexts.
+    }
+  }
+
+  onMounted(() => {
+    try {
+      const stored = Number(localStorage.getItem(splitRatioStorageKey))
+      if (Number.isFinite(stored)) splitRatio.value = clampSplitRatio(stored)
+    } catch {
+      // Keep the balanced default when browser storage is unavailable.
+    }
+  })
+
+  onBeforeUnmount(stopSplitResize)
 </script>
 
 <style scoped lang="scss">
@@ -469,12 +655,17 @@
     font-family: ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', monospace;
   }
 
+  .tool-text.ordered-list {
+    font-size: 12px;
+    font-weight: 650;
+  }
+
   .md-editor-body {
     display: grid;
   }
 
   .md-editor-body.is-split {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-columns: minmax(0, calc(var(--editor-split-ratio) - 6px)) 12px minmax(0, 1fr);
   }
 
   .md-input,
@@ -488,11 +679,68 @@
 
   .md-editor-body.is-split .md-input {
     grid-area: 1 / 1;
-    border-right: 1px solid var(--el-border-color-lighter);
   }
 
   .md-editor-body.is-split .md-preview {
+    grid-area: 1 / 3;
+  }
+
+  .md-split-resizer {
+    position: relative;
+    z-index: 2;
     grid-area: 1 / 2;
+    width: 12px;
+    min-width: 12px;
+    padding: 0;
+    cursor: col-resize;
+    touch-action: none;
+    background: var(--el-bg-color);
+    border: 0;
+    outline: none;
+
+    &::before {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 50%;
+      width: 1px;
+      content: '';
+      background: var(--el-border-color-lighter);
+      transform: translateX(-50%);
+      transition:
+        width 0.15s ease,
+        background-color 0.15s ease;
+    }
+
+    span {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 3px;
+      height: 36px;
+      background: var(--el-border-color);
+      border-radius: 999px;
+      opacity: 0;
+      transform: translate(-50%, -50%);
+      transition: opacity 0.15s ease;
+    }
+
+    &:hover::before,
+    &:focus-visible::before,
+    .is-resizing &::before {
+      width: 3px;
+      background: var(--el-color-primary-light-5);
+    }
+
+    &:hover span,
+    &:focus-visible span,
+    .is-resizing & span {
+      opacity: 1;
+    }
+
+    &:focus-visible {
+      box-shadow: inset 0 0 0 2px var(--el-color-primary-light-7);
+    }
   }
 
   .md-input {
@@ -554,7 +802,12 @@
     .md-input {
       padding: 28px clamp(18px, 4vw, 48px);
       font-family:
-        Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei',
+        Inter,
+        ui-sans-serif,
+        -apple-system,
+        BlinkMacSystemFont,
+        'Segoe UI',
+        'Microsoft YaHei',
         sans-serif;
       font-size: 15.5px;
       line-height: 1.9;
@@ -605,6 +858,10 @@
     .md-editor-body.is-split {
       grid-template-rows: auto auto;
       grid-template-columns: minmax(0, 1fr);
+    }
+
+    .md-split-resizer {
+      display: none;
     }
 
     .md-editor-body.is-split .md-input {

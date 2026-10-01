@@ -18,6 +18,7 @@ func main() {
 		log.Fatalf("Failed to load config: %v", err)
 	}
 	repository.InitDB(cfg.Database)
+	service.DefaultTranslationService.Initialize(cfg.Email.EncryptionKey)
 	if err := service.DefaultDriveSettingsService.Initialize(); err != nil {
 		log.Printf("Failed to load drive settings, using defaults: %v", err)
 		service.DefaultDriveSettingsService.Apply(service.DefaultMaxLearningDriveFileBytes, service.DefaultLearningDriveQuotaBytes)
@@ -47,6 +48,7 @@ func main() {
 	service.InitStorageService(cfg.Storage)
 	service.InitReminderService(cfg.Email)
 	service.DefaultReminderService.Start()
+	service.DefaultTodoService.StartReminderWorker()
 	service.DefaultDataBackupService.Start()
 
 	r := gin.Default()
@@ -105,8 +107,14 @@ func main() {
 			dailyNoteHandler := handler.NewDailyNoteHandler()
 			dailyNoteHandler.RegisterRoutes(protectedV1)
 
+			todoHandler := handler.NewTodoHandler()
+			todoHandler.RegisterRoutes(protectedV1)
+
 			dailyQuestionHandler := handler.NewDailyQuestionHandler()
 			dailyQuestionHandler.RegisterRoutes(protectedV1)
+
+			translationHandler := handler.NewTranslationHandler()
+			translationHandler.RegisterRoutes(protectedV1)
 
 			emailSettingsHandler := handler.NewEmailSettingsHandler()
 			emailSettingsHandler.RegisterRoutes(protectedV1)

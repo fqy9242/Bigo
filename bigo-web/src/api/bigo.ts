@@ -1002,6 +1002,41 @@ export function fetchDeleteDailyNote(noteId: number) {
   })
 }
 
+export function fetchTodos(status?: Api.Bigo.TodoStatus) {
+  return request.get<Api.Bigo.TodoItem[]>({
+    url: '/todos',
+    params: status ? { status } : undefined
+  })
+}
+
+export function fetchCreateTodo(payload: Api.Bigo.SaveTodoPayload) {
+  return request.post<Api.Bigo.TodoItem>({
+    url: '/todos',
+    params: payload
+  })
+}
+
+export function fetchUpdateTodo(todoId: number, payload: Api.Bigo.SaveTodoPayload) {
+  return request.put<Api.Bigo.TodoItem>({
+    url: `/todos/${todoId}`,
+    params: payload
+  })
+}
+
+export function fetchUpdateTodoStatus(todoId: number, status: Api.Bigo.TodoStatus) {
+  return request.request<Api.Bigo.TodoItem>({
+    url: `/todos/${todoId}/status`,
+    method: 'PATCH',
+    data: { status }
+  })
+}
+
+export function fetchDeleteTodo(todoId: number) {
+  return request.del<boolean>({
+    url: `/todos/${todoId}`
+  })
+}
+
 export function fetchExportDailyNotePdf(noteId: number, email: string) {
   return fetchDailyNoteBinary(
     `/daily-notes/${noteId}/export/pdf`,
@@ -1195,6 +1230,34 @@ export function fetchSaveDriveSetting(payload: Api.Bigo.SaveDriveSettingPayload)
   return request.put<Api.Bigo.DriveSetting>({
     url: '/admin/drive-settings',
     params: payload
+  })
+}
+
+export function fetchTranslateText(text: string, targetLanguage = 'auto') {
+  return request.post<Api.Bigo.TranslationResult>({
+    url: '/translate',
+    params: { text, targetLanguage },
+    timeout: 20000,
+    showErrorMessage: false
+  })
+}
+
+export function fetchTranslationSetting() {
+  return request.get<Api.Bigo.TranslationSetting>({ url: '/admin/translation-settings' })
+}
+
+export function fetchSaveTranslationSetting(payload: Api.Bigo.SaveTranslationSettingPayload) {
+  return request.put<Api.Bigo.TranslationSetting>({
+    url: '/admin/translation-settings',
+    params: payload
+  })
+}
+
+export function fetchTestTranslationSetting() {
+  return request.post<Api.Bigo.TranslationResult>({
+    url: '/admin/translation-settings/test',
+    timeout: 20000,
+    showErrorMessage: false
   })
 }
 

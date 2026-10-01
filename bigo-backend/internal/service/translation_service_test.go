@@ -1,0 +1,90 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
+
+func TestTruncateYoudaoInputUsesUnicodeCharacters(t *testing.T) {
+	short := "计算机"
+	if got := truncateYoudaoInput(short); got != short {
+		t.Fatalf("short input changed: %q", got)
+	}
+	long := "一二三四五六七八九十ABCDEFGHIJK一二三四五六七八九十"
+	want := "一二三四五六七八九十31一二三四五六七八九十"
+	if got := truncateYoudaoInput(long); got != want {
+		t.Fatalf("unexpected signed input: got %q want %q", got, want)
+	}
+}
+
+func TestTranslateYoudaoBuildsSignedRequestAndParsesDictionary(t *testing.T) {
+	const (
+		appKey = "test-app"
+		secret = "test-secret"
+	)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			t.Fatalf("unexpected method %s", r.Method)
+		}
+		if err := r.ParseForm(); err != nil {
+			t.Fatalf("parse form: %v", err)
+		}
+		if got := r.Form.Get("from"); got != "auto" {
+			t.Fatalf("unexpected source language %q", got)
+		}
+		if got := r.Form.Get("to"); got != "zh-CHS" {
+			t.Fatalf("unexpected target language %q", got)
+		}
+		wantSign := youdaoSign(appKey, secret, r.Form.Get("q"), r.Form.Get("salt"), r.Form.Get("curtime"))
+		if got := r.Form.Get("sign"); got != wantSign {
+			t.Fatalf("invalid sign: got %q want %q", got, wantSign)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"errorCode":   "0",
+			"query":       "study",
+			"translation": []string{"学习"},
+			"l":           "en2zh-CHS",
+			"basic": map[string]any{
+				"us-phonetic": "ˈstʌdi",
+				"uk-phonetic": "ˈstʌdi",
+				"explains":    []string{"n. 学习；研究", "v. 学习；研究"},
+			},
+		})
+	}))
+	defer server.Close()
+
+	service := NewTranslationService()
+	service.endpoint = server.URL
+	result, err := service.translateYoudao(context.Background(), appKey, secret, "study", "zh-CHS")
+	if err != nil {
+		t.Fatalf("translate: %v", err)
+	}
+	if len(result.Translations) != 1 || result.Translations[0] != "学习" {
+		t.Fatalf("unexpected translation: %#v", result.Translations)
+	}
+	if result.SourceLanguage != "en" || result.USPhonetic == "" || len(result.Explains) != 2 {
+		t.Fatalf("dictionary details missing: %#v", result)
+	}
+}
+
+func TestNormalizeTranslationTarget(t *testing.T) {
+	tests := []struct {
+		text   string
+		target string
+		want   string
+	}{
+		{text: "hello", target: "auto", want: "zh-CHS"},
+		{text: "学习", target: "", want: "en"},
+		{text: "bonjour", target: "en", want: "en"},
+	}
+	for _, test := range tests {
+		got, err := normalizeTranslationTarget(test.text, test.target)
+		if err != nil || got != test.want {
+			t.Fatalf("normalize %q/%q: got %q err=%v", test.text, test.target, got, err)
+		}
+	}
+}

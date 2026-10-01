@@ -1,5 +1,8 @@
 <template>
-  <div class="daily-note-workspace" :class="{ 'navigator-open': navigatorOpen }">
+  <div
+    class="daily-note-workspace"
+    :class="{ 'navigator-open': navigatorOpen, 'navigator-resizing': navigatorDragging }"
+  >
     <header class="workspace-bar">
       <div class="workspace-identity">
         <ElButton text circle aria-label="返回学习概览" @click="goHome">
@@ -67,7 +70,7 @@
       @click="navigatorOpen = false"
     />
 
-    <div class="workspace-body">
+    <div ref="workspaceBodyRef" class="workspace-body" :style="workspaceBodyStyle">
       <aside class="notes-navigator" :aria-hidden="!navigatorOpen">
         <div class="navigator-header">
           <div>
@@ -128,6 +131,24 @@
           </div>
         </div>
       </aside>
+
+      <button
+        v-if="navigatorOpen && !isCompact"
+        type="button"
+        class="navigator-resizer"
+        role="separator"
+        aria-label="调整笔记列表宽度"
+        aria-orientation="vertical"
+        :aria-valuemin="navigatorWidthMinimum"
+        :aria-valuemax="navigatorWidthMaximum"
+        :aria-valuenow="Math.round(navigatorWidth)"
+        title="拖动调整笔记列表宽度，双击恢复默认"
+        @pointerdown="startNavigatorResize"
+        @keydown="handleNavigatorResizeKeydown"
+        @dblclick="resetNavigatorWidth"
+      >
+        <span aria-hidden="true" />
+      </button>
 
       <main class="note-canvas">
         <article class="note-paper">
@@ -212,6 +233,14 @@
   const userStore = useUserStore()
   const isCompact = useMediaQuery('(max-width: 900px)')
   const navigatorOpen = ref(!isCompact.value)
+  const workspaceBodyRef = ref<HTMLElement>()
+  const navigatorWidth = ref(288)
+  const navigatorDragging = ref(false)
+  const navigatorWidthMinimum = 224
+  const navigatorWidthMaximum = 420
+  const navigatorWidthStorageKey = 'bigo.daily-note.navigator-width'
+  let previousBodyCursor = ''
+  let previousBodyUserSelect = ''
   const loading = ref(false)
   const saving = ref(false)
   const exporting = ref(false)
@@ -237,6 +266,9 @@
   let lastSavedSnapshot = ''
 
   const activeNote = computed(() => notes.value.find((note) => note.id === editingId.value))
+  const workspaceBodyStyle = computed<Record<string, string>>(() => ({
+    '--note-navigator-width': `${navigatorWidth.value}px`
+  }))
   const saveStatusText = computed(() => {
     const labels: Record<SaveState, string> = {
       idle: '本地草稿',
@@ -607,6 +639,90 @@
     return formatDate(new Date())
   }
 
+  function clampNavigatorWidth(value: number): number {
+    const availableWidth =
+      workspaceBodyRef.value?.getBoundingClientRect().width || window.innerWidth
+    const responsiveMaximum = Math.max(
+      navigatorWidthMinimum,
+      Math.min(navigatorWidthMaximum, availableWidth * 0.46)
+    )
+    return Math.min(responsiveMaximum, Math.max(navigatorWidthMinimum, value))
+  }
+
+  function updateNavigatorWidth(clientX: number): void {
+    const bounds = workspaceBodyRef.value?.getBoundingClientRect()
+    if (!bounds) return
+    navigatorWidth.value = clampNavigatorWidth(clientX - bounds.left)
+  }
+
+  function startNavigatorResize(event: PointerEvent): void {
+    if (event.button !== 0) return
+    event.preventDefault()
+    navigatorDragging.value = true
+    updateNavigatorWidth(event.clientX)
+    previousBodyCursor = document.body.style.cursor
+    previousBodyUserSelect = document.body.style.userSelect
+    document.body.style.cursor = 'col-resize'
+    document.body.style.userSelect = 'none'
+    window.addEventListener('pointermove', handleNavigatorResizeMove)
+    window.addEventListener('pointerup', stopNavigatorResize, { once: true })
+    window.addEventListener('pointercancel', stopNavigatorResize, { once: true })
+  }
+
+  function handleNavigatorResizeMove(event: PointerEvent): void {
+    if (navigatorDragging.value) updateNavigatorWidth(event.clientX)
+  }
+
+  function stopNavigatorResize(): void {
+    if (!navigatorDragging.value) return
+    navigatorDragging.value = false
+    document.body.style.cursor = previousBodyCursor
+    document.body.style.userSelect = previousBodyUserSelect
+    window.removeEventListener('pointermove', handleNavigatorResizeMove)
+    window.removeEventListener('pointerup', stopNavigatorResize)
+    window.removeEventListener('pointercancel', stopNavigatorResize)
+    persistNavigatorWidth()
+  }
+
+  function handleNavigatorResizeKeydown(event: KeyboardEvent): void {
+    const step = event.shiftKey ? 32 : 8
+    if (event.key === 'ArrowLeft') {
+      navigatorWidth.value = clampNavigatorWidth(navigatorWidth.value - step)
+    } else if (event.key === 'ArrowRight') {
+      navigatorWidth.value = clampNavigatorWidth(navigatorWidth.value + step)
+    } else if (event.key === 'Home') {
+      navigatorWidth.value = navigatorWidthMinimum
+    } else if (event.key === 'End') {
+      navigatorWidth.value = clampNavigatorWidth(navigatorWidthMaximum)
+    } else {
+      return
+    }
+    event.preventDefault()
+    persistNavigatorWidth()
+  }
+
+  function resetNavigatorWidth(): void {
+    navigatorWidth.value = clampNavigatorWidth(288)
+    persistNavigatorWidth()
+  }
+
+  function persistNavigatorWidth(): void {
+    try {
+      localStorage.setItem(navigatorWidthStorageKey, String(Math.round(navigatorWidth.value)))
+    } catch {
+      // Keep the in-memory width when browser storage is unavailable.
+    }
+  }
+
+  function restoreNavigatorWidth(): void {
+    try {
+      const stored = Number(localStorage.getItem(navigatorWidthStorageKey))
+      if (Number.isFinite(stored)) navigatorWidth.value = clampNavigatorWidth(stored)
+    } catch {
+      // The default width remains usable without browser storage.
+    }
+  }
+
   watch(
     () => [draft.noteDate, draft.title, draft.content],
     () => {
@@ -619,10 +735,12 @@
   )
 
   watch(isCompact, (compact) => {
+    if (compact) stopNavigatorResize()
     navigatorOpen.value = !compact
   })
 
   onMounted(async () => {
+    restoreNavigatorWidth()
     const recovered = restoreLocalDraft()
     await loadNotes()
     if (recovered) return
@@ -638,6 +756,7 @@
   onActivated(() => void loadNotes())
   onDeactivated(() => void flushPendingSave())
   onBeforeUnmount(() => {
+    stopNavigatorResize()
     clearSaveTimer()
     if (saveState.value !== 'saved') persistLocalDraft()
   })
@@ -728,16 +847,21 @@
 
   .workspace-body {
     display: grid;
-    grid-template-columns: 0 minmax(0, 1fr);
+    grid-template-columns: 0 0 minmax(0, 1fr);
     min-height: 0;
     transition: grid-template-columns 0.2s ease;
   }
 
   .navigator-open .workspace-body {
-    grid-template-columns: 288px minmax(0, 1fr);
+    grid-template-columns: var(--note-navigator-width) 12px minmax(0, 1fr);
+  }
+
+  .navigator-resizing .workspace-body {
+    transition: none;
   }
 
   .notes-navigator {
+    grid-column: 1;
     min-width: 0;
     overflow: hidden;
     background: var(--el-bg-color);
@@ -749,8 +873,65 @@
   }
 
   .navigator-open .notes-navigator {
-    border-right-width: 1px;
     opacity: 1;
+  }
+
+  .navigator-resizer {
+    position: relative;
+    z-index: 2;
+    grid-column: 2;
+    width: 12px;
+    min-width: 12px;
+    padding: 0;
+    cursor: col-resize;
+    touch-action: none;
+    background: var(--el-bg-color);
+    border: 0;
+    outline: none;
+
+    &::before {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 50%;
+      width: 1px;
+      content: '';
+      background: var(--note-border);
+      transform: translateX(-50%);
+      transition:
+        width 0.15s ease,
+        background-color 0.15s ease;
+    }
+
+    span {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 3px;
+      height: 36px;
+      background: var(--el-border-color);
+      border-radius: 999px;
+      opacity: 0;
+      transform: translate(-50%, -50%);
+      transition: opacity 0.15s ease;
+    }
+
+    &:hover::before,
+    &:focus-visible::before,
+    .navigator-resizing &::before {
+      width: 3px;
+      background: var(--el-color-primary-light-5);
+    }
+
+    &:hover span,
+    &:focus-visible span,
+    .navigator-resizing & span {
+      opacity: 1;
+    }
+
+    &:focus-visible {
+      box-shadow: inset 0 0 0 2px var(--el-color-primary-light-7);
+    }
   }
 
   .navigator-header {
@@ -896,6 +1077,7 @@
   }
 
   .note-canvas {
+    grid-column: 3;
     min-width: 0;
     overflow: auto;
     padding: clamp(18px, 3vw, 42px);
@@ -985,6 +1167,14 @@
     .workspace-body,
     .navigator-open .workspace-body {
       grid-template-columns: minmax(0, 1fr);
+    }
+
+    .navigator-resizer {
+      display: none;
+    }
+
+    .note-canvas {
+      grid-column: 1;
     }
 
     .navigator-open .notes-navigator {

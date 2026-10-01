@@ -109,6 +109,15 @@
     </section>
 
     <section class="quick-grid">
+      <button type="button" class="quick-item" @click="todoVisible = true">
+        <span class="quick-icon is-todo"><ElIcon><List /></ElIcon></span>
+        <span class="quick-copy">
+          <strong>待办事项</strong>
+          <small>{{ todoSummary }}</small>
+        </span>
+        <span v-if="pendingTodoCount" class="quick-count">{{ pendingTodoCount > 99 ? '99+' : pendingTodoCount }}</span>
+        <ElIcon class="quick-arrow"><ArrowRight /></ElIcon>
+      </button>
       <button type="button" class="quick-item" @click="goWrongBook">
         <span class="quick-icon is-warning"><ElIcon><Warning /></ElIcon></span>
         <span class="quick-copy"><strong>到期错题</strong><small>{{ dueWrongCount }} 道需要复习</small></span>
@@ -212,12 +221,15 @@
         <ElEmpty v-if="!historyLoading && historyItems.length === 0" description="还没有历史任务" />
       </div>
     </ElDialog>
+
+    <BigoTodoCenter v-model="todoVisible" @changed="todos = $event" />
   </div>
 </template>
 
 <script setup lang="ts">
   import { useMediaQuery } from '@vueuse/core'
-  import { ArrowRight, Calendar, Check, Collection, DataAnalysis, EditPen, Notebook, Refresh, Setting, Timer, Warning } from '@element-plus/icons-vue'
+  import { ArrowRight, Calendar, Check, Collection, DataAnalysis, EditPen, List, Notebook, Refresh, Setting, Timer, Warning } from '@element-plus/icons-vue'
+  import BigoTodoCenter from '@/components/business/bigo-todo-center/index.vue'
   import {
     fetchBankDetail,
     fetchBankList,
@@ -230,6 +242,7 @@
     fetchSkipDailyQuestion,
     fetchStatsAnalysis,
     fetchProfile,
+    fetchTodos,
     fetchWrongBooks
   } from '@/api/bigo'
   import { renderQuestionMarkdown } from '@/utils/bigo/markdown'
@@ -245,6 +258,8 @@
   const banks = ref<Api.Bigo.BankItem[]>([])
   const wrongBooks = ref<Api.Bigo.WrongBook[]>([])
   const todayNote = ref<Api.Bigo.DailyNote>()
+  const todos = ref<Api.Bigo.TodoItem[]>([])
+  const todoVisible = ref(false)
   const dailyToday = ref<Api.Bigo.DailyQuestionToday>()
   const dailyError = ref('')
   const configVisible = ref(false)
@@ -274,6 +289,16 @@
     return hour < 6 ? '早上好' : hour < 12 ? '上午好' : hour < 18 ? '下午好' : '晚上好'
   })
   const dueWrongCount = computed(() => wrongBooks.value.reduce((sum, item) => sum + Number(item.dueCount || 0), 0))
+  const pendingTodos = computed(() => todos.value.filter((item) => item.status === 'pending'))
+  const pendingTodoCount = computed(() => pendingTodos.value.length)
+  const todoSummary = computed(() => {
+    if (!pendingTodoCount.value) return '今天没有未完成事项'
+    const overdue = pendingTodos.value.filter((item) => isTodoBeforeToday(item.dueAt)).length
+    const today = pendingTodos.value.filter((item) => isTodoToday(item.dueAt)).length
+    if (overdue) return `${overdue} 项已逾期，先处理重要事项`
+    if (today) return `今天还有 ${today} 项待完成`
+    return `共有 ${pendingTodoCount.value} 项待完成`
+  })
   const currentDailyQuestion = computed(() => {
     const questions = dailyToday.value?.assignment?.questions || []
     const completed = new Set(dailyToday.value?.assignment?.completedQuestionIds || [])
@@ -320,15 +345,16 @@
   async function refreshAll(): Promise<void> {
     loading.value = true
     const results = await Promise.allSettled([
-      fetchHomeStats(), fetchProfile(), fetchStatsAnalysis(), fetchBankList('all'), fetchWrongBooks(), fetchDailyNotes(todayDate())
+      fetchHomeStats(), fetchProfile(), fetchStatsAnalysis(), fetchBankList('all'), fetchWrongBooks(), fetchDailyNotes(todayDate()), fetchTodos()
     ])
-    const [home, userProfile, analysis, bankResult, wrongResult, noteResult] = results
+    const [home, userProfile, analysis, bankResult, wrongResult, noteResult, todoResult] = results
     if (home.status === 'fulfilled') homeStats.value = home.value
     if (userProfile.status === 'fulfilled') profile.value = userProfile.value
     if (analysis.status === 'fulfilled') statsAnalysis.value = analysis.value
     if (bankResult.status === 'fulfilled') banks.value = bankResult.value
     if (wrongResult.status === 'fulfilled') wrongBooks.value = wrongResult.value
     if (noteResult.status === 'fulfilled') todayNote.value = noteResult.value[0]
+    if (todoResult.status === 'fulfilled') todos.value = todoResult.value
     await loadDailyToday()
     loading.value = false
   }
@@ -467,6 +493,21 @@
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
   }
 
+  function isTodoToday(value?: string | null): boolean {
+    if (!value) return false
+    const date = new Date(value)
+    return !Number.isNaN(date.getTime()) && date.toLocaleDateString('zh-CN') === new Date().toLocaleDateString('zh-CN')
+  }
+
+  function isTodoBeforeToday(value?: string | null): boolean {
+    if (!value) return false
+    const date = new Date(value)
+    if (Number.isNaN(date.getTime())) return false
+    const start = new Date()
+    start.setHours(0, 0, 0, 0)
+    return date.getTime() < start.getTime()
+  }
+
   function formatNumber(value: number, digits: number): string { return Number(value || 0).toFixed(digits) }
 
   onMounted(refreshAll)
@@ -506,16 +547,18 @@
   .note-preview p { display: -webkit-box; overflow: hidden; min-height: 80px; margin: 0; color: var(--el-text-color-regular); font-size: 14px; line-height: 1.8; -webkit-box-orient: vertical; -webkit-line-clamp: 4; }
   .note-preview time { color: var(--el-text-color-secondary); font-size: 12px; }
   .is-note-empty { padding-top: 38px; }
-  .quick-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .quick-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
   .quick-item { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 16px; text-align: left; background: var(--el-bg-color); border: 1px solid var(--el-border-color-lighter); border-radius: 8px; cursor: pointer; transition: border-color .16s ease, background-color .16s ease; }
   .quick-item:hover { background: var(--el-fill-color-light); border-color: var(--el-border-color); }
   .quick-icon { width: 34px; height: 34px; border-radius: 8px; font-size: 17px; }
   .quick-icon.is-warning { color: #b7791f; background: #fff7df; }
   .quick-icon.is-bank { color: var(--el-color-primary); background: var(--el-color-primary-light-9); }
+  .quick-icon.is-todo { color: #0f766e; background: #e7f6f3; }
   .quick-copy { display: grid; gap: 4px; min-width: 0; flex: 1; }
   .quick-copy strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .quick-copy small { color: var(--el-text-color-secondary); font-size: 12px; }
   .quick-arrow { color: var(--el-text-color-placeholder); }
+  .quick-count { display: grid; place-items: center; min-width: 22px; height: 22px; padding: 0 6px; color: #fff; font-size: 11px; font-weight: 700; background: #0f766e; border-radius: 999px; }
   .stats-strip { display: grid; grid-template-columns: repeat(4, 1fr); padding: 4px 0; border-top: 1px solid var(--el-border-color-lighter); border-bottom: 1px solid var(--el-border-color-lighter); }
   .stats-strip div { display: grid; gap: 4px; padding: 10px 18px; border-right: 1px solid var(--el-border-color-lighter); }
   .stats-strip div:last-child { border-right: 0; }
@@ -542,6 +585,7 @@
   .history-item span { color: var(--el-text-color-secondary); font-size: 12px; }
   @keyframes config-enter { from { opacity: 0; transform: translateX(10px); } to { opacity: 1; transform: translateX(0); } }
   @media (max-width: 800px) { .user-home-page { padding: 16px 12px; } .today-desk { grid-template-columns: 1fr; } .note-panel { border-top: 1px solid var(--el-border-color-lighter); border-left: 0; } }
+  @media (max-width: 900px) { .quick-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   @media (max-width: 560px) { .quick-grid, .preset-grid { grid-template-columns: 1fr; } .stats-strip { grid-template-columns: repeat(2, 1fr); } .stats-strip div:nth-child(2) { border-right: 0; } .stats-strip div:nth-child(-n + 2) { border-bottom: 1px solid var(--el-border-color-lighter); } .daily-panel, .note-panel { padding: 18px 14px; } .assignment-footer { align-items: flex-end; flex-direction: column; } .assignment-actions { width: 100%; justify-content: flex-end; } }
   @media (prefers-reduced-motion: reduce) { .preset-option, .quick-item, .config-step { transition: none; animation: none; } }
 </style>

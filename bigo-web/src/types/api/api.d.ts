@@ -301,6 +301,35 @@ declare namespace Api {
       content: string
     }
 
+    type TodoPriority = 'low' | 'medium' | 'high'
+    type TodoStatus = 'pending' | 'completed' | 'cancelled'
+
+    interface TodoItem {
+      id: number
+      title: string
+      description: string
+      dueAt: string | null
+      priority: TodoPriority
+      status: TodoStatus
+      reminderEnabled: boolean
+      reminderAt: string | null
+      reminderEmail: string
+      remindedAt: string | null
+      completedAt: string | null
+      createdAt: string
+      updatedAt: string
+    }
+
+    interface SaveTodoPayload {
+      title: string
+      description: string
+      dueAt: string | null
+      priority: TodoPriority
+      reminderEnabled: boolean
+      reminderAt: string | null
+      reminderEmail: string
+    }
+
     type DailyQuestionStrategy = 'balanced' | 'unanswered_first' | 'wrong_first' | 'random'
     type DailyQuestionAssignmentStatus = 'pending' | 'completed' | 'skipped'
 
@@ -356,6 +385,35 @@ declare namespace Api {
     interface SaveDriveSettingPayload {
       maxFileSizeMb: number
       userQuotaMb: number
+    }
+
+    interface TranslationResult {
+      sourceText: string
+      sourceLanguage: string
+      targetLanguage: string
+      translations: string[]
+      phonetic: string
+      usPhonetic: string
+      ukPhonetic: string
+      explains: string[]
+      provider: 'youdao'
+      providerAttribution: string
+    }
+
+    interface TranslationSetting {
+      enabled: boolean
+      provider: 'youdao'
+      appKey: string
+      apiSecretConfigured: boolean
+      source: 'default' | 'database'
+    }
+
+    interface SaveTranslationSettingPayload {
+      enabled: boolean
+      provider: 'youdao'
+      appKey: string
+      apiSecret: string
+      clearApiSecret: boolean
     }
 
     interface AIProviderSetting {
