@@ -33,7 +33,7 @@ func TestTranslateYoudaoBuildsSignedRequestAndParsesDictionary(t *testing.T) {
 		if err := r.ParseForm(); err != nil {
 			t.Fatalf("parse form: %v", err)
 		}
-		if got := r.Form.Get("from"); got != "auto" {
+		if got := r.Form.Get("from"); got != "en" {
 			t.Fatalf("unexpected source language %q", got)
 		}
 		if got := r.Form.Get("to"); got != "zh-CHS" {
@@ -60,7 +60,7 @@ func TestTranslateYoudaoBuildsSignedRequestAndParsesDictionary(t *testing.T) {
 
 	service := NewTranslationService()
 	service.endpoint = server.URL
-	result, err := service.translateYoudao(context.Background(), appKey, secret, "study", "zh-CHS")
+	result, err := service.translateYoudao(context.Background(), appKey, secret, "study", "en", "zh-CHS")
 	if err != nil {
 		t.Fatalf("translate: %v", err)
 	}
@@ -86,6 +86,7 @@ func TestTranslateYoudaoReturnsArraysForPlainTextTranslation(t *testing.T) {
 		"test-app",
 		"test-secret",
 		"This is a sentence.",
+		"en",
 		"zh-CHS",
 	)
 	if err != nil {
@@ -122,5 +123,87 @@ func TestNormalizeTranslationTarget(t *testing.T) {
 		if err != nil || got != test.want {
 			t.Fatalf("normalize %q/%q: got %q err=%v", test.text, test.target, got, err)
 		}
+	}
+}
+
+func TestInferAutomaticTranslationSource(t *testing.T) {
+	if got := inferAutomaticTranslationSource("contain"); got != "en" {
+		t.Fatalf("english source: got %q", got)
+	}
+	if got := inferAutomaticTranslationSource("学习"); got != "zh-CHS" {
+		t.Fatalf("chinese source: got %q", got)
+	}
+}
+
+func TestLookupYoudaoDictionaryReturnsMultipleMeanings(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseForm(); err != nil {
+			t.Fatalf("parse form: %v", err)
+		}
+		if got := r.Form.Get("langType"); got != "en" {
+			t.Fatalf("unexpected source language %q", got)
+		}
+		if got := r.Form.Get("dicts"); got != "ec" {
+			t.Fatalf("unexpected dictionary %q", got)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"errorCode":"0",
+			"result":[{"ec":{"basic":{
+				"ukPhonetic":"kənˈstreɪn",
+				"usPhonetic":"kənˈstreɪn",
+				"explains":["v. 限制，约束；强迫，迫使", "vt. 抑制；管束"]
+			}}}]
+		}`))
+	}))
+	defer server.Close()
+
+	service := NewTranslationService()
+	service.dictionaryEndpoint = server.URL
+	details, err := service.lookupYoudaoDictionary(
+		context.Background(),
+		"test-app",
+		"test-secret",
+		"constrain",
+		"en",
+		"zh-CHS",
+	)
+	if err != nil {
+		t.Fatalf("lookup dictionary: %v", err)
+	}
+	if details.UKPhonetic == "" || details.USPhonetic == "" {
+		t.Fatalf("phonetics missing: %#v", details)
+	}
+	if len(details.Explains) != 2 {
+		t.Fatalf("multiple meanings missing: %#v", details.Explains)
+	}
+}
+
+func TestLookupYoudaoSuggestionUsesOnlyExactEntry(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.URL.Query().Get("q"); got != "constrain" {
+			t.Fatalf("unexpected query %q", got)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"data":{"entries":[
+				{"entry":"constraint","explain":"n. 限制，束缚"},
+				{"entry":"constrain","explain":"v. 限制，约束；强迫，迫使；vt. 抑制；管束"}
+			]}
+		}`))
+	}))
+	defer server.Close()
+
+	service := NewTranslationService()
+	service.suggestionEndpoint = server.URL
+	details, err := service.lookupYoudaoSuggestion(context.Background(), "constrain")
+	if err != nil {
+		t.Fatalf("lookup suggestion: %v", err)
+	}
+	if len(details.Explains) != 2 {
+		t.Fatalf("expected meanings grouped by part of speech, got %#v", details.Explains)
+	}
+	if details.Explains[0] != "v. 限制，约束；强迫，迫使" || details.Explains[1] != "vt. 抑制；管束" {
+		t.Fatalf("unexpected explanations: %#v", details.Explains)
 	}
 }

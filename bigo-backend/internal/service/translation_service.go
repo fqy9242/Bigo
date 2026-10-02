@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -31,6 +32,8 @@ import (
 const (
 	systemTranslationSettingID int64 = 1
 	youdaoTranslationEndpoint        = "https://openapi.youdao.com/api"
+	youdaoDictionaryEndpoint         = "https://openapi.youdao.com/v2/dict"
+	youdaoSuggestionEndpoint         = "https://dict.youdao.com/suggest"
 	translationProviderYoudao        = "youdao"
 	maxTranslationRunes              = 500
 )
@@ -41,20 +44,24 @@ type cachedTranslation struct {
 }
 
 type TranslationService struct {
-	mu            sync.RWMutex
-	encryptionKey string
-	client        *http.Client
-	endpoint      string
-	cache         map[string]cachedTranslation
+	mu                 sync.RWMutex
+	encryptionKey      string
+	client             *http.Client
+	endpoint           string
+	dictionaryEndpoint string
+	suggestionEndpoint string
+	cache              map[string]cachedTranslation
 }
 
 var DefaultTranslationService = NewTranslationService()
 
 func NewTranslationService() *TranslationService {
 	return &TranslationService{
-		client:   &http.Client{Timeout: 15 * time.Second},
-		endpoint: youdaoTranslationEndpoint,
-		cache:    make(map[string]cachedTranslation),
+		client:             &http.Client{Timeout: 15 * time.Second},
+		endpoint:           youdaoTranslationEndpoint,
+		dictionaryEndpoint: youdaoDictionaryEndpoint,
+		suggestionEndpoint: youdaoSuggestionEndpoint,
+		cache:              make(map[string]cachedTranslation),
 	}
 }
 
@@ -137,9 +144,15 @@ func (s *TranslationService) Translate(ctx context.Context, text, targetLanguage
 	if utf8.RuneCountInString(text) > maxTranslationRunes {
 		return nil, fmt.Errorf("单次最多翻译 %d 个字符", maxTranslationRunes)
 	}
-	targetLanguage, err := normalizeTranslationTarget(text, targetLanguage)
+	requestedTarget := strings.TrimSpace(targetLanguage)
+	automaticDirection := requestedTarget == "" || requestedTarget == "auto"
+	targetLanguage, err := normalizeTranslationTarget(text, requestedTarget)
 	if err != nil {
 		return nil, err
+	}
+	sourceLanguage := "auto"
+	if automaticDirection {
+		sourceLanguage = inferAutomaticTranslationSource(text)
 	}
 	setting, err := s.loadSetting()
 	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && !setting.Enabled) {
@@ -156,18 +169,18 @@ func (s *TranslationService) Translate(ctx context.Context, text, targetLanguage
 		return nil, errors.New("翻译服务凭据不完整，请联系管理员检查翻译设置")
 	}
 
-	cacheKey := setting.AppKey + "\x00" + targetLanguage + "\x00" + text
+	cacheKey := setting.AppKey + "\x00" + sourceLanguage + "\x00" + targetLanguage + "\x00" + text
 	if cached, ok := s.getCached(cacheKey); ok {
-		copy := cached
-		return normalizeTranslationCollections(&copy), nil
+		result := cloneTranslationResult(cached)
+		return s.enrichDictionaryResult(ctx, setting.AppKey, secret, result), nil
 	}
-	result, err := s.translateYoudao(ctx, setting.AppKey, secret, text, targetLanguage)
+	result, err := s.translateYoudao(ctx, setting.AppKey, secret, text, sourceLanguage, targetLanguage)
 	if err != nil {
 		return nil, err
 	}
 	result = normalizeTranslationCollections(result)
 	s.setCached(cacheKey, *result)
-	return result, nil
+	return s.enrichDictionaryResult(ctx, setting.AppKey, secret, result), nil
 }
 
 type youdaoTranslationResponse struct {
@@ -183,7 +196,7 @@ type youdaoTranslationResponse struct {
 	} `json:"basic"`
 }
 
-func (s *TranslationService) translateYoudao(ctx context.Context, appKey, secret, text, targetLanguage string) (*dto.TranslationResultVO, error) {
+func (s *TranslationService) translateYoudao(ctx context.Context, appKey, secret, text, sourceLanguage, targetLanguage string) (*dto.TranslationResultVO, error) {
 	salt, err := randomTranslationSalt()
 	if err != nil {
 		return nil, errors.New("生成翻译请求签名失败")
@@ -191,7 +204,7 @@ func (s *TranslationService) translateYoudao(ctx context.Context, appKey, secret
 	curtime := strconv.FormatInt(time.Now().Unix(), 10)
 	values := url.Values{
 		"q":        {text},
-		"from":     {"auto"},
+		"from":     {sourceLanguage},
 		"to":       {targetLanguage},
 		"appKey":   {appKey},
 		"salt":     {salt},
@@ -224,13 +237,13 @@ func (s *TranslationService) translateYoudao(ctx context.Context, appKey, secret
 	if payload.ErrorCode != "0" {
 		return nil, youdaoError(payload.ErrorCode)
 	}
-	sourceLanguage := "auto"
+	resolvedSourceLanguage := sourceLanguage
 	if parts := strings.SplitN(payload.Language, "2", 2); len(parts) == 2 && parts[0] != "" {
-		sourceLanguage = parts[0]
+		resolvedSourceLanguage = parts[0]
 	}
 	return normalizeTranslationCollections(&dto.TranslationResultVO{
 		SourceText:          text,
-		SourceLanguage:      sourceLanguage,
+		SourceLanguage:      resolvedSourceLanguage,
 		TargetLanguage:      targetLanguage,
 		Translations:        payload.Translation,
 		Phonetic:            payload.Basic.Phonetic,
@@ -240,6 +253,305 @@ func (s *TranslationService) translateYoudao(ctx context.Context, appKey, secret
 		Provider:            translationProviderYoudao,
 		ProviderAttribution: "翻译结果由有道智云提供",
 	}), nil
+}
+
+type youdaoDictionaryDetails struct {
+	Phonetic   string
+	USPhonetic string
+	UKPhonetic string
+	Explains   []string
+}
+
+type youdaoDictionaryResponse struct {
+	ErrorCode string          `json:"errorCode"`
+	Result    json.RawMessage `json:"result"`
+}
+
+type youdaoSuggestionResponse struct {
+	Data struct {
+		Entries []struct {
+			Entry   string `json:"entry"`
+			Explain string `json:"explain"`
+		} `json:"entries"`
+	} `json:"data"`
+}
+
+var dictionaryPOSBoundary = regexp.MustCompile(`(?i)[;；]\s*((?:vt|vi|adj|adv|prep|pron|conj|num|art|aux|modal|abbr|phr|int|det|n|v)\.)\s*`)
+
+func (s *TranslationService) enrichDictionaryResult(
+	ctx context.Context,
+	appKey string,
+	secret string,
+	result *dto.TranslationResultVO,
+) *dto.TranslationResultVO {
+	if result == nil || !shouldLookupDictionary(result.SourceText, result.SourceLanguage, result.TargetLanguage) {
+		return normalizeTranslationCollections(result)
+	}
+
+	lookupCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	details, err := s.lookupYoudaoDictionary(
+		lookupCtx,
+		appKey,
+		secret,
+		result.SourceText,
+		result.SourceLanguage,
+		result.TargetLanguage,
+	)
+	cancel()
+	if err != nil || len(details.Explains) == 0 {
+		lookupCtx, cancel = context.WithTimeout(ctx, 3*time.Second)
+		details, _ = s.lookupYoudaoSuggestion(lookupCtx, result.SourceText)
+		cancel()
+	}
+	if len(details.Explains) == 0 && details.Phonetic == "" && details.USPhonetic == "" && details.UKPhonetic == "" {
+		return normalizeTranslationCollections(result)
+	}
+
+	mergeDictionaryDetails(result, details)
+	result.ProviderAttribution = "翻译与词典释义由有道提供"
+	return normalizeTranslationCollections(result)
+}
+
+func shouldLookupDictionary(text, sourceLanguage, targetLanguage string) bool {
+	if sourceLanguage != "en" || targetLanguage != "zh-CHS" {
+		return false
+	}
+	fields := strings.Fields(text)
+	if len(fields) == 0 || len(fields) > 4 || utf8.RuneCountInString(text) > 80 {
+		return false
+	}
+	for _, r := range text {
+		if unicode.IsLetter(r) || unicode.IsSpace(r) || r == '-' || r == '\'' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func (s *TranslationService) lookupYoudaoDictionary(
+	ctx context.Context,
+	appKey string,
+	secret string,
+	text string,
+	sourceLanguage string,
+	targetLanguage string,
+) (youdaoDictionaryDetails, error) {
+	dictionaryName := youdaoDictionaryName(sourceLanguage, targetLanguage)
+	if dictionaryName == "" {
+		return youdaoDictionaryDetails{}, errors.New("unsupported dictionary direction")
+	}
+	salt, err := randomTranslationSalt()
+	if err != nil {
+		return youdaoDictionaryDetails{}, err
+	}
+	curtime := strconv.FormatInt(time.Now().Unix(), 10)
+	values := url.Values{
+		"q":        {text},
+		"langType": {sourceLanguage},
+		"appKey":   {appKey},
+		"dicts":    {dictionaryName},
+		"salt":     {salt},
+		"sign":     {youdaoSign(appKey, secret, text, salt, curtime)},
+		"signType": {"v3"},
+		"curtime":  {curtime},
+		"docType":  {"json"},
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.dictionaryEndpoint, strings.NewReader(values.Encode()))
+	if err != nil {
+		return youdaoDictionaryDetails{}, err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+	req.Header.Set("Accept", "application/json")
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return youdaoDictionaryDetails{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return youdaoDictionaryDetails{}, fmt.Errorf("dictionary HTTP %d", resp.StatusCode)
+	}
+	var payload youdaoDictionaryResponse
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&payload); err != nil {
+		return youdaoDictionaryDetails{}, err
+	}
+	if payload.ErrorCode != "0" {
+		return youdaoDictionaryDetails{}, fmt.Errorf("dictionary error %s", payload.ErrorCode)
+	}
+	details := decodeYoudaoDictionaryDetails(payload.Result)
+	if len(details.Explains) == 0 {
+		return details, errors.New("dictionary returned no explanations")
+	}
+	return details, nil
+}
+
+func (s *TranslationService) lookupYoudaoSuggestion(ctx context.Context, text string) (youdaoDictionaryDetails, error) {
+	endpoint, err := url.Parse(s.suggestionEndpoint)
+	if err != nil {
+		return youdaoDictionaryDetails{}, err
+	}
+	query := endpoint.Query()
+	query.Set("q", text)
+	query.Set("le", "eng")
+	query.Set("num", "5")
+	query.Set("doctype", "json")
+	endpoint.RawQuery = query.Encode()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
+	if err != nil {
+		return youdaoDictionaryDetails{}, err
+	}
+	req.Header.Set("Accept", "application/json")
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return youdaoDictionaryDetails{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return youdaoDictionaryDetails{}, fmt.Errorf("dictionary suggestion HTTP %d", resp.StatusCode)
+	}
+	var payload youdaoSuggestionResponse
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&payload); err != nil {
+		return youdaoDictionaryDetails{}, err
+	}
+	for _, entry := range payload.Data.Entries {
+		if strings.EqualFold(strings.TrimSpace(entry.Entry), strings.TrimSpace(text)) {
+			explains := splitDictionaryExplains(entry.Explain)
+			if len(explains) > 0 {
+				return youdaoDictionaryDetails{Explains: explains}, nil
+			}
+		}
+	}
+	return youdaoDictionaryDetails{}, errors.New("dictionary suggestion has no exact match")
+}
+
+func youdaoDictionaryName(sourceLanguage, targetLanguage string) string {
+	switch sourceLanguage + "2" + targetLanguage {
+	case "en2zh-CHS":
+		return "ec"
+	case "zh-CHS2en":
+		return "ce"
+	case "ja2zh-CHS":
+		return "jc"
+	case "zh-CHS2ja":
+		return "cj"
+	case "ko2zh-CHS":
+		return "kc"
+	case "zh-CHS2ko":
+		return "ck"
+	default:
+		return ""
+	}
+}
+
+func decodeYoudaoDictionaryDetails(raw json.RawMessage) youdaoDictionaryDetails {
+	if len(raw) == 0 {
+		return youdaoDictionaryDetails{}
+	}
+	var value any
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return youdaoDictionaryDetails{}
+	}
+	details := youdaoDictionaryDetails{}
+	walkYoudaoDictionaryValue(value, &details)
+	details.Explains = uniqueNonEmptyStrings(details.Explains)
+	return details
+}
+
+func walkYoudaoDictionaryValue(value any, details *youdaoDictionaryDetails) {
+	switch current := value.(type) {
+	case []any:
+		for _, item := range current {
+			walkYoudaoDictionaryValue(item, details)
+		}
+	case map[string]any:
+		if basic, ok := current["basic"].(map[string]any); ok {
+			mergeDictionaryBasic(details, basic)
+		}
+		for key, child := range current {
+			if key != "basic" {
+				walkYoudaoDictionaryValue(child, details)
+			}
+		}
+	}
+}
+
+func mergeDictionaryBasic(details *youdaoDictionaryDetails, basic map[string]any) {
+	if details.Phonetic == "" {
+		details.Phonetic = firstDictionaryString(basic, "phonetic")
+	}
+	if details.USPhonetic == "" {
+		details.USPhonetic = firstDictionaryString(basic, "usPhonetic", "us-phonetic")
+	}
+	if details.UKPhonetic == "" {
+		details.UKPhonetic = firstDictionaryString(basic, "ukPhonetic", "uk-phonetic")
+	}
+	for _, key := range []string{"explains", "explain"} {
+		switch value := basic[key].(type) {
+		case string:
+			details.Explains = append(details.Explains, splitDictionaryExplains(value)...)
+		case []any:
+			for _, item := range value {
+				if text, ok := item.(string); ok {
+					details.Explains = append(details.Explains, splitDictionaryExplains(text)...)
+				}
+			}
+		}
+	}
+}
+
+func firstDictionaryString(values map[string]any, keys ...string) string {
+	for _, key := range keys {
+		if value, ok := values[key].(string); ok && strings.TrimSpace(value) != "" {
+			return strings.TrimSpace(value)
+		}
+	}
+	return ""
+}
+
+func splitDictionaryExplains(value string) []string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return nil
+	}
+	value = dictionaryPOSBoundary.ReplaceAllString(value, "\n$1 ")
+	return uniqueNonEmptyStrings(strings.Split(value, "\n"))
+}
+
+func uniqueNonEmptyStrings(values []string) []string {
+	result := make([]string, 0, len(values))
+	seen := make(map[string]struct{}, len(values))
+	for _, value := range values {
+		value = strings.TrimSpace(value)
+		if value == "" {
+			continue
+		}
+		key := strings.ToLower(value)
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		result = append(result, value)
+	}
+	return result
+}
+
+func mergeDictionaryDetails(result *dto.TranslationResultVO, details youdaoDictionaryDetails) {
+	if result.Phonetic == "" {
+		result.Phonetic = details.Phonetic
+	}
+	if result.USPhonetic == "" {
+		result.USPhonetic = details.USPhonetic
+	}
+	if result.UKPhonetic == "" {
+		result.UKPhonetic = details.UKPhonetic
+	}
+	result.Explains = uniqueNonEmptyStrings(append(result.Explains, details.Explains...))
+}
+
+func cloneTranslationResult(result dto.TranslationResultVO) *dto.TranslationResultVO {
+	result.Translations = append([]string(nil), result.Translations...)
+	result.Explains = append([]string(nil), result.Explains...)
+	return &result
 }
 
 func normalizeTranslationCollections(result *dto.TranslationResultVO) *dto.TranslationResultVO {
@@ -271,6 +583,15 @@ func normalizeTranslationTarget(text, target string) (string, error) {
 	default:
 		return "", errors.New("暂不支持所选目标语言")
 	}
+}
+
+func inferAutomaticTranslationSource(text string) string {
+	for _, r := range text {
+		if unicode.Is(unicode.Han, r) {
+			return "zh-CHS"
+		}
+	}
+	return "en"
 }
 
 func youdaoSign(appKey, secret, text, salt, curtime string) string {

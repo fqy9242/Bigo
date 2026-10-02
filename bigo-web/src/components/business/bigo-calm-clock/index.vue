@@ -52,10 +52,6 @@
 
 <style lang="scss" scoped>
   .calm-clock {
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    z-index: 2;
     display: inline-flex;
     gap: 8px;
     align-items: baseline;
@@ -69,7 +65,6 @@
     border: 1px solid var(--el-border-color-lighter);
     border-radius: 999px;
     opacity: 0.86;
-    transform: translate(-50%, -50%);
   }
 
   .clock-time {
@@ -93,12 +88,14 @@
     .calm-clock {
       position: fixed;
       top: auto;
+      left: 50%;
       bottom: max(12px, env(safe-area-inset-bottom));
       z-index: 1900;
       padding: 4px 8px;
       background: color-mix(in srgb, var(--el-bg-color) 90%, transparent);
       border-color: var(--el-border-color-lighter);
       box-shadow: 0 4px 16px rgb(15 23 42 / 8%);
+      transform: translateX(-50%);
     }
 
     .clock-time {

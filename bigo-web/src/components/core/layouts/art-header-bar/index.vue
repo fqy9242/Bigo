@@ -7,14 +7,14 @@
     ]"
   >
     <div
-      class="relative box-border flex-b h-15 leading-15 select-none"
+      class="header-main relative box-border h-15 leading-15 select-none"
       :class="[
         tabStyle === 'tab-card' || tabStyle === 'tab-google'
           ? 'border-b border-[var(--art-card-border)]'
           : ''
       ]"
     >
-      <div class="flex-c flex-1 min-w-0 leading-15" style="display: flex">
+      <div class="header-leading flex-c min-w-0 leading-15">
         <!-- 系统信息  -->
         <div class="flex-c c-p" @click="toHome" v-if="isTopMenu">
           <ArtLogo class="pl-4.5" />
@@ -60,7 +60,9 @@
         <ArtMixedMenu v-if="isTopLeftMenu" :list="menuList" />
       </div>
 
-      <div class="flex-c gap-2.5">
+      <BigoCalmClock />
+
+      <div class="header-actions flex-c gap-2.5">
         <BigoWordTranslator />
 
         <ArtIconButton
@@ -168,8 +170,6 @@
         <!-- 用户头像、菜单 -->
         <ArtUserMenu />
       </div>
-
-      <BigoCalmClock />
     </div>
 
     <!-- 标签页 -->
@@ -363,6 +363,22 @@
 </script>
 
 <style lang="scss" scoped>
+  .header-main {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: center;
+  }
+
+  .header-leading {
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .header-actions {
+    min-width: 0;
+    justify-self: end;
+  }
+
   .question-search-button {
     flex: 0 0 auto;
   }

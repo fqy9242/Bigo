@@ -76,12 +76,21 @@
             <ArtSvgIcon icon="ri:file-copy-line" />
           </ElButton>
         </div>
-        <div v-if="result.translations.length" class="translation-lines">
-          <strong v-for="line in result.translations" :key="line">{{ line }}</strong>
+        <div v-if="primaryTranslations.length" class="translation-lines">
+          <strong v-for="line in primaryTranslations" :key="line">{{ line }}</strong>
         </div>
-        <ul v-if="result.explains.length" class="explain-list">
-          <li v-for="explain in result.explains" :key="explain">{{ explain }}</li>
-        </ul>
+        <div v-if="dictionaryEntries.length" class="dictionary-section">
+          <p class="dictionary-label">词典释义</p>
+          <div
+            v-for="entry in dictionaryEntries"
+            :key="entry.raw"
+            class="dictionary-entry"
+            :class="{ 'without-pos': !entry.partOfSpeech }"
+          >
+            <span v-if="entry.partOfSpeech" class="part-of-speech">{{ entry.partOfSpeech }}</span>
+            <span class="meaning-text">{{ entry.meaning }}</span>
+          </div>
+        </div>
         <p class="provider-note">{{ result.providerAttribution }}</p>
       </section>
 
@@ -98,6 +107,7 @@
 <script setup lang="ts">
   import { useZIndex, type InputInstance } from 'element-plus'
   import { fetchShortcutSettings, fetchTranslateText } from '@/api/bigo'
+  import { parseDictionaryExplains, selectPrimaryTranslations } from '@/utils/bigo/translation'
   import {
     DEFAULT_TRANSLATOR_SHORTCUT,
     SHORTCUTS_UPDATED_EVENT,
@@ -123,6 +133,10 @@
   const { nextZIndex } = useZIndex()
   const displayShortcut = computed(() =>
     formatShortcutForPlatform(shortcut.value, isApplePlatform())
+  )
+  const dictionaryEntries = computed(() => parseDictionaryExplains(result.value?.explains || []))
+  const primaryTranslations = computed(() =>
+    selectPrimaryTranslations(result.value?.translations || [], result.value?.explains || [])
   )
 
   function open(): void {
@@ -399,15 +413,44 @@
     }
   }
 
-  .explain-list {
+  .dictionary-section {
     display: grid;
-    gap: 7px;
-    padding: 14px 0 0 20px;
+    gap: 10px;
+    padding-top: 14px;
     margin: 14px 0 0;
-    font-size: 13px;
-    line-height: 1.55;
-    color: var(--art-text-gray-700);
     border-top: 1px solid var(--art-card-border);
+  }
+
+  .dictionary-label {
+    margin: 0;
+    color: var(--art-text-gray-400);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+  }
+
+  .dictionary-entry {
+    display: grid;
+    grid-template-columns: 40px minmax(0, 1fr);
+    gap: 8px;
+    align-items: baseline;
+    font-size: 14px;
+    line-height: 1.7;
+  }
+
+  .dictionary-entry.without-pos {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .part-of-speech {
+    color: var(--art-text-gray-400);
+    font-family: ui-serif, Georgia, serif;
+    font-size: 13px;
+    font-style: italic;
+  }
+
+  .meaning-text {
+    color: var(--art-text-gray-800);
   }
 
   .provider-note {
