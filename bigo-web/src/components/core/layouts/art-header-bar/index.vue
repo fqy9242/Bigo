@@ -425,8 +425,10 @@
   }
 
   .header-actions {
+    width: 100%;
     min-width: 0;
-    justify-self: end;
+    justify-content: flex-end;
+    overflow: hidden;
   }
 
   .question-search-button {
@@ -487,6 +489,30 @@
       background: var(--el-fill-color-light);
       border: 1px solid var(--el-border-color-lighter);
       border-radius: 4px;
+    }
+  }
+
+  @media screen and (width <= 1600px) {
+    .header-actions {
+      gap: 6px;
+    }
+
+    .header-actions .question-search-button {
+      display: flex !important;
+    }
+
+    .header-question-search {
+      display: none !important;
+    }
+
+    .header-actions :deep(.translator-trigger) {
+      width: 34px;
+      min-width: 34px;
+      padding: 0;
+    }
+
+    .header-actions :deep(.translator-trigger span) {
+      display: none;
     }
   }
 

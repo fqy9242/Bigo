@@ -78,7 +78,7 @@
     font-size: 10px;
   }
 
-  @media (max-width: 1280px) {
+  @media (max-width: 1600px) {
     .clock-date {
       display: none;
     }
