@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import {
   eventMatchesShortcut,
   formatShortcutForPlatform,
@@ -38,5 +39,16 @@ assert.equal(shortcutFromKeyboardEvent(ctrlShiftOne), 'Ctrl+Shift+1')
 assert.equal(formatShortcutForPlatform('Alt+T', true), '⌥ T')
 assert.equal(formatShortcutForPlatform('Meta+Shift+Y', true), '⌘ ⇧ Y')
 assert.equal(formatShortcutForPlatform('Ctrl+Shift+Y', false), 'Ctrl + Shift + Y')
+
+const settingsSource = readFileSync(
+  new URL('../src/views/bigo/admin/shortcut-settings.vue', import.meta.url),
+  'utf8'
+)
+assert.match(settingsSource, /@click="beginCapture\(binding\.action\)"/)
+assert.match(
+  settingsSource,
+  /window\.addEventListener\('keydown', handleRecorderKeydown, true\)/,
+  '快捷键录制必须在窗口捕获阶段监听，不能只依赖按钮焦点'
+)
 
 console.log('Bigo shortcut tests passed')

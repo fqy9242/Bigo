@@ -5,7 +5,7 @@ export const bigoAdminRoutes: AppRouteRecord = {
   name: 'BigoAdmin',
   component: '/index/index',
   meta: {
-    title: '管理端',
+    title: '配置中心',
     icon: 'ri:settings-3-line',
     roles: ['R_ADMIN', 'R_SUPER']
   },

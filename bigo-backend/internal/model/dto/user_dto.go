@@ -9,10 +9,20 @@ type HomeStatsRecentBankVO struct {
 }
 
 type HomeStatsVO struct {
-	DefeatRate      float64                `json:"defeatRate"`
-	QuestionsToday  int                    `json:"questionsToday"`
-	StudyHoursToday float64                `json:"studyHoursToday"`
-	RecentBank      *HomeStatsRecentBankVO `json:"recentBank"`
+	DefeatRate        float64                `json:"defeatRate"`
+	QuestionsToday    int                    `json:"questionsToday"`
+	StudyHoursToday   float64                `json:"studyHoursToday"`
+	StudySecondsToday int                    `json:"studySecondsToday"`
+	RecentBank        *HomeStatsRecentBankVO `json:"recentBank"`
+}
+
+type RecordStudyTimeRequest struct {
+	DurationSeconds int `json:"durationSeconds" binding:"required"`
+}
+
+type StudyTimeVO struct {
+	StudySecondsToday int     `json:"studySecondsToday"`
+	StudyHoursToday   float64 `json:"studyHoursToday"`
 }
 
 type UserBadgeVO struct {

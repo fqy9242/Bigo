@@ -737,11 +737,17 @@ declare namespace Api {
       defeatRate: number
       questionsToday: number
       studyHoursToday: number
+      studySecondsToday: number
       recentBank?: {
         id: number
         name: string
         progress: number
       }
+    }
+
+    interface StudyTime {
+      studySecondsToday: number
+      studyHoursToday: number
     }
 
     interface Profile {

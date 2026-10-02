@@ -482,6 +482,9 @@
   const allowCompletedPractice = ref(false)
   const currentIndex = ref(0)
   const randomSeed = Date.now()
+  let timedQuestionId = 0
+  let questionElapsedMilliseconds = 0
+  let questionTimerStartedAt = 0
 
   const practiceMode = ref<PracticeMode>('sequential')
   const typeFilter = ref<string>()
@@ -1060,6 +1063,35 @@
     if (syncQuery) syncPracticeQuestionQuery(questionId)
   }
 
+  function pauseQuestionTimer(): void {
+    if (!questionTimerStartedAt) return
+    questionElapsedMilliseconds += Math.max(0, Date.now() - questionTimerStartedAt)
+    questionTimerStartedAt = 0
+  }
+
+  function resumeQuestionTimer(): void {
+    if (questionTimerStartedAt || !timedQuestionId || document.visibilityState !== 'visible' || !document.hasFocus()) return
+    questionTimerStartedAt = Date.now()
+  }
+
+  function resetQuestionTimer(questionId: number): void {
+    if (timedQuestionId === questionId) return
+    pauseQuestionTimer()
+    timedQuestionId = questionId
+    questionElapsedMilliseconds = 0
+    resumeQuestionTimer()
+  }
+
+  function currentQuestionDurationSeconds(): number {
+    const activeMilliseconds = questionTimerStartedAt ? Math.max(0, Date.now() - questionTimerStartedAt) : 0
+    return Math.min(2 * 60 * 60, Math.max(1, Math.round((questionElapsedMilliseconds + activeMilliseconds) / 1000)))
+  }
+
+  function handleQuestionVisibilityChange(): void {
+    if (document.visibilityState === 'hidden') pauseQuestionTimer()
+    else resumeQuestionTimer()
+  }
+
   const resolveNextIndex = () => {
     restoredPositionLabel.value = ''
     if (questions.value.length === 0) {
@@ -1405,7 +1437,7 @@
         selectedOption: payload.selectedOption,
         userAnswer: payload.userAnswer,
         correct: payload.correct,
-        durationSeconds: 45
+        durationSeconds: currentQuestionDurationSeconds()
       })
 
       const correct = result.correct === true
@@ -1983,6 +2015,12 @@
   )
 
   watch(
+    () => Number(currentQuestion.value?.id || 0),
+    (questionId) => resetQuestionTimer(questionId),
+    { immediate: true }
+  )
+
+  watch(
     () => [
       bankId.value,
       bankDetail.value?.id,
@@ -2015,6 +2053,9 @@
 
   onMounted(() => {
     window.addEventListener('keydown', handlePracticeKeydown)
+    window.addEventListener('focus', resumeQuestionTimer)
+    window.addEventListener('blur', pauseQuestionTimer)
+    document.addEventListener('visibilitychange', handleQuestionVisibilityChange)
   })
 
   onActivated(() => {
@@ -2029,9 +2070,11 @@
       }
     }
     syncAiPracticeContext()
+    resumeQuestionTimer()
   })
 
   onDeactivated(() => {
+    pauseQuestionTimer()
     practiceViewActive.value = false
     wasPracticeViewDeactivated = true
     mittBus.emit('setAiPracticeContext', undefined)
@@ -2045,6 +2088,7 @@
   })
 
   onBeforeRouteLeave(() => {
+    pauseQuestionTimer()
     saveCurrentQuestionState()
     persistCurrentPracticePosition(false)
     practiceViewActive.value = false
@@ -2052,6 +2096,10 @@
 
   onUnmounted(() => {
     window.removeEventListener('keydown', handlePracticeKeydown)
+    window.removeEventListener('focus', resumeQuestionTimer)
+    window.removeEventListener('blur', pauseQuestionTimer)
+    document.removeEventListener('visibilitychange', handleQuestionVisibilityChange)
+    pauseQuestionTimer()
     saveCurrentQuestionState()
     persistCurrentPracticePosition(false)
     clearAutoNextTimer()

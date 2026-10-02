@@ -163,18 +163,28 @@ func buildPaperHTMLPDF(bankName string, chapterName string, questions []dto.Bank
 		paperFileURL(htmlPath),
 	)
 	configurePaperChromeProcess(command)
-	var output bytes.Buffer
-	command.Stdout = &output
-	command.Stderr = &output
-	if runErr := command.Run(); runErr != nil {
+	chromeLogPath := filepath.Join(tempDir, "chrome.log")
+	chromeLog, err := os.OpenFile(chromeLogPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("创建 Chrome 渲染日志失败: %w", err)
+	}
+	command.Stdout = chromeLog
+	command.Stderr = chromeLog
+	runErr := command.Run()
+	closeErr := chromeLog.Close()
+	if runErr != nil {
 		if ctx.Err() != nil {
 			return nil, errors.New("HTML 试卷渲染超时")
 		}
-		message := strings.TrimSpace(output.String())
+		output, _ := os.ReadFile(chromeLogPath)
+		message := strings.TrimSpace(string(output))
 		if len(message) > 500 {
 			message = message[:500]
 		}
 		return nil, fmt.Errorf("Chrome 生成 PDF 失败: %w (%s)", runErr, message)
+	}
+	if closeErr != nil {
+		return nil, fmt.Errorf("关闭 Chrome 渲染日志失败: %w", closeErr)
 	}
 	data, err := os.ReadFile(pdfPath)
 	if err != nil {

@@ -22,9 +22,8 @@
           data-shortcut-recorder="true"
           :class="{ 'is-capturing': capturingAction === binding.action }"
           :aria-label="`配置${binding.label}`"
-          @focus="capturingAction = binding.action"
-          @blur="capturingAction = ''"
-          @keydown="captureShortcut($event, binding)"
+          @click="beginCapture(binding.action)"
+          @focus="beginCapture(binding.action)"
         >
           <kbd>{{ formatShortcutForPlatform(binding.shortcut, isMac) }}</kbd>
           <span>{{
@@ -84,13 +83,32 @@
     }
   }
 
+  function beginCapture(action: string): void {
+    capturingAction.value = action
+  }
+
+  function finishCapture(action?: string): void {
+    if (action && capturingAction.value !== action) return
+    capturingAction.value = ''
+  }
+
+  function blurActiveRecorder(): void {
+    const active = document.activeElement
+    if (active instanceof HTMLElement && active.dataset.shortcutRecorder === 'true') {
+      active.blur()
+    }
+  }
+
   function captureShortcut(event: KeyboardEvent, binding: Api.Bigo.ShortcutBinding): void {
-    if (event.key === 'Tab') return
+    if (event.key === 'Tab') {
+      finishCapture()
+      return
+    }
     if (event.key === 'Escape') {
       event.preventDefault()
       event.stopPropagation()
-      capturingAction.value = ''
-      ;(event.currentTarget as HTMLElement | null)?.blur()
+      finishCapture()
+      blurActiveRecorder()
       return
     }
     if (['Control', 'Alt', 'Shift', 'Meta'].includes(event.key)) {
@@ -108,8 +126,24 @@
       return
     }
     binding.shortcut = shortcut
-    capturingAction.value = ''
-    ;(event.currentTarget as HTMLElement | null)?.blur()
+    finishCapture()
+    blurActiveRecorder()
+  }
+
+  function handleRecorderKeydown(event: KeyboardEvent): void {
+    if (!capturingAction.value) return
+    const binding = bindings.value.find((item) => item.action === capturingAction.value)
+    if (!binding) {
+      finishCapture()
+      return
+    }
+    captureShortcut(event, binding)
+  }
+
+  function handleCapturePointerDown(event: PointerEvent): void {
+    if (!capturingAction.value) return
+    const target = event.target instanceof Element ? event.target : undefined
+    if (!target?.closest('[data-shortcut-recorder="true"]')) finishCapture()
   }
 
   function restoreDefault(binding: Api.Bigo.ShortcutBinding): void {
@@ -143,7 +177,15 @@
     }
   }
 
-  onMounted(() => void load())
+  onMounted(() => {
+    window.addEventListener('keydown', handleRecorderKeydown, true)
+    window.addEventListener('pointerdown', handleCapturePointerDown, true)
+    void load()
+  })
+  onBeforeUnmount(() => {
+    window.removeEventListener('keydown', handleRecorderKeydown, true)
+    window.removeEventListener('pointerdown', handleCapturePointerDown, true)
+  })
 </script>
 
 <style lang="scss" scoped>

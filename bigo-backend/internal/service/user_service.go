@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"bigo-backend-go/internal/model"
 	"bigo-backend-go/internal/model/dto"
@@ -17,6 +18,7 @@ import (
 type UserService struct{}
 
 var DefaultUserService = &UserService{}
+var userStudyLocation = time.FixedZone("Asia/Shanghai", 8*60*60)
 
 type statsQuestionAggregate struct {
 	Completed int64
@@ -30,9 +32,20 @@ type statsQuestionTypeAggregate struct {
 }
 
 func (s *UserService) GetHomeStats(userID int64) (*dto.HomeStatsVO, error) {
-	var latestDaily model.UserStudyDaily
-	err := repository.DB.Where("user_id = ?", userID).Order("study_date desc").First(&latestDaily).Error
-	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+	var todaySummary struct {
+		DefeatRate     float64
+		QuestionsCount int
+		StudySeconds   int
+	}
+	studyDate := studyDateFor(time.Now())
+	if err := repository.DB.Model(&model.UserStudyDaily{}).
+		Where("user_id = ? AND study_date = ?", userID, studyDate.Format("2006-01-02")).
+		Select(`
+			COALESCE(MAX(defeat_rate), 0) AS defeat_rate,
+			COALESCE(SUM(questions_count), 0) AS questions_count,
+			COALESCE(SUM(CASE WHEN study_seconds > 0 THEN study_seconds ELSE ROUND(study_hours * 3600) END), 0) AS study_seconds
+		`).
+		Scan(&todaySummary).Error; err != nil {
 		return nil, err
 	}
 
@@ -55,10 +68,119 @@ func (s *UserService) GetHomeStats(userID int64) (*dto.HomeStatsVO, error) {
 	}
 
 	return &dto.HomeStatsVO{
-		DefeatRate:      latestDaily.DefeatRate,
-		QuestionsToday:  latestDaily.QuestionsCount,
-		StudyHoursToday: latestDaily.StudyHours,
-		RecentBank:      recentBankVO,
+		DefeatRate:        todaySummary.DefeatRate,
+		QuestionsToday:    todaySummary.QuestionsCount,
+		StudyHoursToday:   float64(todaySummary.StudySeconds) / 3600,
+		StudySecondsToday: todaySummary.StudySeconds,
+		RecentBank:        recentBankVO,
+	}, nil
+}
+
+func normalizeStudyTimeDuration(seconds int) int {
+	if seconds <= 0 {
+		return 0
+	}
+	if seconds > 120 {
+		return 120
+	}
+	return seconds
+}
+
+func capStudyTimeDuration(durationSeconds int, now time.Time, lastHeartbeat *time.Time) int {
+	durationSeconds = normalizeStudyTimeDuration(durationSeconds)
+	if durationSeconds == 0 || lastHeartbeat == nil || lastHeartbeat.IsZero() {
+		return durationSeconds
+	}
+	elapsedSeconds := int(math.Round(now.Sub(*lastHeartbeat).Seconds()))
+	if elapsedSeconds <= 0 {
+		return 0
+	}
+	if elapsedSeconds < durationSeconds {
+		return elapsedSeconds
+	}
+	return durationSeconds
+}
+
+func studyDateFor(value time.Time) time.Time {
+	local := value.In(userStudyLocation)
+	return time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, userStudyLocation)
+}
+
+func studySecondsForDaily(daily model.UserStudyDaily) int {
+	if daily.StudySeconds > 0 {
+		return daily.StudySeconds
+	}
+	legacySeconds := int(math.Round(daily.StudyHours * 3600))
+	if legacySeconds < 0 {
+		return 0
+	}
+	return legacySeconds
+}
+
+func (s *UserService) RecordStudyTime(userID int64, durationSeconds int) (*dto.StudyTimeVO, error) {
+	durationSeconds = normalizeStudyTimeDuration(durationSeconds)
+	if userID <= 0 || durationSeconds == 0 {
+		return nil, errors.New("学习时长参数错误")
+	}
+
+	now := time.Now().In(userStudyLocation)
+	studyDate := studyDateFor(now)
+	var daily model.UserStudyDaily
+	if err := repository.DB.Transaction(func(tx *gorm.DB) error {
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("user_id = ? AND study_date = ?", userID, studyDate.Format("2006-01-02")).
+			First(&daily).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			daily = model.UserStudyDaily{
+				UserID:           userID,
+				StudyDate:        studyDate,
+				StudySeconds:     durationSeconds,
+				StudyHeartbeatAt: &now,
+			}
+			return tx.Create(&daily).Error
+		}
+		if err != nil {
+			return err
+		}
+
+		recordedSeconds := capStudyTimeDuration(durationSeconds, now, daily.StudyHeartbeatAt)
+		if recordedSeconds == 0 {
+			return nil
+		}
+		if err := tx.Model(&model.UserStudyDaily{}).
+			Where("id = ?", daily.ID).
+			Updates(map[string]interface{}{
+				"study_seconds": gorm.Expr(
+					"CASE WHEN study_seconds = 0 AND study_hours > 0 THEN ROUND(study_hours * 3600) + ? ELSE study_seconds + ? END",
+					recordedSeconds,
+					recordedSeconds,
+				),
+				"study_heartbeat_at": now,
+			}).Error; err != nil {
+			return err
+		}
+		return tx.First(&daily, daily.ID).Error
+	}); err != nil {
+		return nil, err
+	}
+
+	var studyDays int64
+	if err := repository.DB.Model(&model.UserStudyDaily{}).
+		Where("user_id = ? AND (questions_count > 0 OR study_seconds > 0 OR study_hours > 0)", userID).
+		Distinct("study_date").
+		Count(&studyDays).Error; err != nil {
+		return nil, err
+	}
+	if err := repository.DB.Model(&model.UserAccount{}).
+		Where("id = ?", userID).
+		Update("study_days", int(studyDays)).Error; err != nil {
+		return nil, err
+	}
+
+	seconds := studySecondsForDaily(daily)
+	return &dto.StudyTimeVO{
+		StudySecondsToday: seconds,
+		StudyHoursToday:   float64(seconds) / 3600,
 	}, nil
 }
 
@@ -205,10 +327,6 @@ func (s *UserService) GetStatsAnalysis(userID int64) (*dto.StatsAnalysisVO, erro
 	if err != nil {
 		return nil, err
 	}
-	if totalHours == 0 && totalCompleted > 0 {
-		totalHours = int(math.Ceil(float64(totalCompleted) * 1.5 / 60))
-	}
-
 	radarChart, err := s.buildStatsRadarChart(userID, now.AddDate(0, 0, -30))
 	if err != nil {
 		return nil, err
@@ -256,7 +374,7 @@ func (s *UserService) totalStudyHours(userID int64) (int, error) {
 	var total float64
 	if err := repository.DB.Model(&model.UserStudyDaily{}).
 		Where("user_id = ?", userID).
-		Select("COALESCE(SUM(study_hours), 0)").
+		Select("COALESCE(SUM(CASE WHEN study_seconds > 0 THEN study_seconds / 3600.0 ELSE study_hours END), 0)").
 		Scan(&total).Error; err != nil {
 		return 0, err
 	}

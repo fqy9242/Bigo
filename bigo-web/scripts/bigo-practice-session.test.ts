@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {
+  buildPracticeResumeQuery,
   buildPracticeModeQuery,
   buildPracticeBankSessionKey,
   clearPracticeBankSessions,
@@ -99,6 +100,11 @@ assert.equal(readPracticeSessionQuestionId(storage, userTwoScope), 13)
 assert.equal(buildPracticeBankSessionKey(1, 8), 'bigo.practice.last-position.v1:user=1:bank=8')
 writePracticeBankQuestionId(storage, 1, 8, 13)
 assert.equal(readPracticeBankQuestionId(storage, 1, 8), 13)
+assert.deepEqual(buildPracticeResumeQuery(storage, 1, 8), {
+  mode: 'sequential',
+  questionId: '13'
+})
+assert.deepEqual(buildPracticeResumeQuery(storage, 1, 99), { mode: 'sequential' })
 assert.equal(pickSavedPracticeQuestionId(questions, 999, 13), 13)
 assert.equal(pickSavedPracticeQuestionId(questions, 12, 13), 12)
 

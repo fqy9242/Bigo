@@ -134,7 +134,7 @@
 
     <section class="stats-strip" aria-label="学习数据">
       <div><span>今日刷题</span><strong>{{ homeStats?.questionsToday ?? 0 }}</strong></div>
-      <div><span>学习时长</span><strong>{{ formatNumber(homeStats?.studyHoursToday ?? 0, 1) }}<small> h</small></strong></div>
+      <div><span>学习时长</span><strong>{{ todayStudyDuration }}</strong></div>
       <div><span>正确率</span><strong>{{ formatNumber(profile?.accuracyRate ?? 0, 1) }}<small>%</small></strong></div>
       <div><span>学习天数</span><strong>{{ profile?.studyDays ?? 0 }}</strong></div>
     </section>
@@ -230,6 +230,7 @@
   import { useMediaQuery } from '@vueuse/core'
   import { ArrowRight, Calendar, Check, Collection, DataAnalysis, EditPen, List, Notebook, Refresh, Setting, Timer, Warning } from '@element-plus/icons-vue'
   import BigoTodoCenter from '@/components/business/bigo-todo-center/index.vue'
+  import { useUserStore } from '@/store/modules/user'
   import {
     fetchBankDetail,
     fetchBankList,
@@ -246,10 +247,13 @@
     fetchWrongBooks
   } from '@/api/bigo'
   import { renderQuestionMarkdown } from '@/utils/bigo/markdown'
+  import { buildPracticeResumeQuery } from '@/utils/bigo/practice-session'
+  import { formatStudyDuration, STUDY_TIME_RECORDED_EVENT } from '@/utils/bigo/study-time'
 
   defineOptions({ name: 'BigoUserHome' })
 
   const router = useRouter()
+  const userStore = useUserStore()
   const isCompact = useMediaQuery('(max-width: 720px)')
   const loading = ref(false)
   const homeStats = ref<Api.Bigo.HomeStats>()
@@ -281,6 +285,7 @@
   const historyVisible = ref(false)
   const historyLoading = ref(false)
   const historyItems = ref<Api.Bigo.DailyQuestionAssignment[]>([])
+  let homeActivated = false
 
   const drawerSize = computed(() => (isCompact.value ? '100%' : '720px'))
   const todayLabel = computed(() => new Date().toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' }))
@@ -308,6 +313,10 @@
     const assignment = dailyToday.value?.assignment
     return assignment?.totalCount ? Math.round((assignment.completedCount / assignment.totalCount) * 100) : 0
   })
+  const todayStudyDuration = computed(() => formatStudyDuration(
+    Number(homeStats.value?.studySecondsToday || 0) ||
+      Math.round(Number(homeStats.value?.studyHoursToday || 0) * 3600)
+  ))
   const configSummary = computed(() => {
     const bankCount = configDraft.bankIds.length
     const dayCount = configDraft.weekdays.length
@@ -452,7 +461,17 @@
   }
 
   function goPractice(bankId: number): void {
-    router.push({ name: 'UserPractice', params: { bankId: String(bankId) }, query: { mode: 'sequential' } })
+    let storage: Storage | undefined
+    try {
+      storage = typeof window === 'undefined' ? undefined : window.localStorage
+    } catch {
+      storage = undefined
+    }
+    router.push({
+      name: 'UserPractice',
+      params: { bankId: String(bankId) },
+      query: buildPracticeResumeQuery(storage, Number(userStore.info?.userId || 0), bankId)
+    })
   }
 
   function goWrongBook(): void { router.push({ name: 'UserWrongBook' }) }
@@ -510,7 +529,24 @@
 
   function formatNumber(value: number, digits: number): string { return Number(value || 0).toFixed(digits) }
 
-  onMounted(refreshAll)
+  function handleStudyTimeRecorded(event: Event): void {
+    const detail = (event as CustomEvent<Api.Bigo.StudyTime>).detail
+    if (!detail || !homeStats.value) return
+    homeStats.value.studySecondsToday = detail.studySecondsToday
+    homeStats.value.studyHoursToday = detail.studyHoursToday
+  }
+
+  onMounted(() => {
+    window.addEventListener(STUDY_TIME_RECORDED_EVENT, handleStudyTimeRecorded)
+    void refreshAll()
+  })
+  onActivated(() => {
+    if (homeActivated) void refreshAll()
+    homeActivated = true
+  })
+  onUnmounted(() => {
+    window.removeEventListener(STUDY_TIME_RECORDED_EVENT, handleStudyTimeRecorded)
+  })
 </script>
 
 <style scoped lang="scss">

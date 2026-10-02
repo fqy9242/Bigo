@@ -67,7 +67,7 @@
 
         <section
           v-if="detail"
-          v-loading="detailLoading || regradingSaved"
+          v-loading="regradingSaved"
           element-loading-text="正在重新阅卷，请稍候…"
           class="result-panel"
         >

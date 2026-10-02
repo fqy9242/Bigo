@@ -73,9 +73,30 @@
           @click="openQuestionSearch"
         />
 
-        <!-- 搜索 -->
+        <!-- 题目搜索 -->
+        <form
+          v-if="shouldShowGlobalSearch && canSearchQuestions"
+          class="header-question-search max-md:!hidden"
+          role="search"
+          @submit.prevent="submitQuestionSearch"
+        >
+          <ArtSvgIcon icon="ri:search-line" class="search-icon" />
+          <input
+            ref="questionSearchInput"
+            v-model="questionSearchKeyword"
+            type="search"
+            maxlength="100"
+            autocomplete="off"
+            aria-label="搜索题目"
+            placeholder="搜索题目"
+          />
+          <button type="submit" aria-label="提交题目搜索">
+            <span>{{ isWindows ? 'Ctrl K' : '⌘ K' }}</span>
+          </button>
+        </form>
+
         <div
-          v-if="shouldShowGlobalSearch"
+          v-else-if="shouldShowGlobalSearch"
           class="flex-cb w-40 h-9 px-2.5 c-p border border-g-400 rounded-custom-sm max-md:!hidden"
           @click="openSearchDialog"
         >
@@ -235,6 +256,8 @@
 
   const showNotice = ref(false)
   const notice = ref(null)
+  const questionSearchKeyword = ref('')
+  const questionSearchInput = ref<HTMLInputElement>()
 
   // 菜单类型判断
   const isLeftMenu = computed(() => menuType.value === MenuTypeEnum.LEFT)
@@ -248,10 +271,12 @@
   onMounted(() => {
     initLanguage()
     document.addEventListener('click', bodyCloseNotice)
+    window.addEventListener('keydown', handleQuestionSearchShortcut, true)
   })
 
   onUnmounted(() => {
     document.removeEventListener('click', bodyCloseNotice)
+    window.removeEventListener('keydown', handleQuestionSearchShortcut, true)
   })
 
   /**
@@ -329,6 +354,31 @@
     router.push({ name: 'UserQuestionSearch' })
   }
 
+  const submitQuestionSearch = (): void => {
+    const keyword = questionSearchKeyword.value.trim()
+    router.push({
+      name: 'UserQuestionSearch',
+      query: { q: keyword || undefined }
+    })
+  }
+
+  function handleQuestionSearchShortcut(event: KeyboardEvent): void {
+    if (
+      !canSearchQuestions.value ||
+      !shouldShowGlobalSearch.value ||
+      event.altKey ||
+      event.shiftKey ||
+      !(event.ctrlKey || event.metaKey) ||
+      event.key.toLowerCase() !== 'k'
+    ) {
+      return
+    }
+    event.preventDefault()
+    event.stopPropagation()
+    questionSearchInput.value?.focus()
+    questionSearchInput.value?.select()
+  }
+
   /**
    * 点击页面其他区域关闭通知面板
    * @param {Event} e - 点击事件对象
@@ -381,6 +431,63 @@
 
   .question-search-button {
     flex: 0 0 auto;
+  }
+
+  .header-question-search {
+    display: flex;
+    align-items: center;
+    width: 190px;
+    height: 36px;
+    padding: 0 7px 0 10px;
+    background: var(--el-bg-color);
+    border: 1px solid var(--el-border-color);
+    border-radius: 8px;
+    transition:
+      border-color 0.16s ease,
+      box-shadow 0.16s ease;
+
+    &:focus-within {
+      border-color: var(--el-color-primary-light-3);
+      box-shadow: 0 0 0 2px var(--el-color-primary-light-9);
+    }
+
+    .search-icon {
+      flex: 0 0 auto;
+      color: var(--el-text-color-placeholder);
+      font-size: 14px;
+    }
+
+    input {
+      flex: 1;
+      min-width: 0;
+      height: 100%;
+      padding: 0 7px;
+      color: var(--el-text-color-primary);
+      font-size: 12px;
+      background: transparent;
+      border: 0;
+      outline: 0;
+
+      &::placeholder {
+        color: var(--el-text-color-placeholder);
+      }
+
+      &::-webkit-search-cancel-button {
+        display: none;
+      }
+    }
+
+    button {
+      flex: 0 0 auto;
+      padding: 2px 5px;
+      color: var(--el-text-color-placeholder);
+      font-size: 10px;
+      line-height: 16px;
+      cursor: pointer;
+      background: var(--el-fill-color-light);
+      border: 1px solid var(--el-border-color-lighter);
+      border-radius: 4px;
+    }
   }
 
   /* Custom animations */

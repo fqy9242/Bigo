@@ -1,6 +1,7 @@
 <!-- 布局容器 -->
 <template>
   <div class="app-layout">
+    <BigoStudyTimeTracker />
     <aside id="app-sidebar">
       <ArtSidebarMenu />
     </aside>
@@ -21,6 +22,8 @@
 </template>
 
 <script setup lang="ts">
+  import BigoStudyTimeTracker from '@/components/business/bigo-study-time-tracker/index.vue'
+
   defineOptions({ name: 'AppLayout' })
 </script>
 

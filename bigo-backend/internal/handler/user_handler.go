@@ -22,10 +22,30 @@ func (h *UserHandler) RegisterRoutes(r *gin.RouterGroup) {
 	userGroup := r.Group("/user")
 	{
 		userGroup.GET("/home/stats", h.HomeStats)
+		userGroup.POST("/study-time", h.RecordStudyTime)
 		userGroup.GET("/profile", h.Profile)
 		userGroup.PUT("/profile", h.UpdateProfile)
 		userGroup.GET("/stats/analysis", h.StatsAnalysis)
 	}
+}
+
+func (h *UserHandler) RecordStudyTime(c *gin.Context) {
+	userID := c.GetInt64("userID")
+	var req dto.RecordStudyTimeRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Error(c, 400, "学习时长参数错误")
+		return
+	}
+	if req.DurationSeconds <= 0 {
+		response.Error(c, 400, "学习时长参数错误")
+		return
+	}
+	res, err := h.userService.RecordStudyTime(userID, req.DurationSeconds)
+	if err != nil {
+		response.Error(c, 500, err.Error())
+		return
+	}
+	response.Success(c, res)
 }
 
 func (h *UserHandler) HomeStats(c *gin.Context) {

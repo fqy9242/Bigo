@@ -25,4 +25,9 @@ const desktopClockStyles = clockSource.slice(
 assert.doesNotMatch(desktopClockStyles, /position:\s*absolute/)
 assert.doesNotMatch(desktopClockStyles, /transform:\s*translate\(-50%,\s*-50%\)/)
 
+assert.match(headerSource, /class="[^"]*header-question-search[^"]*"/)
+assert.match(headerSource, /v-model="questionSearchKeyword"/)
+assert.match(headerSource, /@submit\.prevent="submitQuestionSearch"/)
+assert.match(headerSource, /query:\s*\{\s*q:/)
+
 console.log('Bigo header utility layout tests passed')

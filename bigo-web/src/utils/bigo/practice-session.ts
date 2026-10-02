@@ -82,6 +82,18 @@ export function readPracticeBankQuestionId(
   }
 }
 
+export function buildPracticeResumeQuery(
+  storage: Pick<Storage, 'getItem'> | undefined,
+  userId: number | string,
+  bankId: number
+): LocationQueryRaw {
+  const questionId = storage ? readPracticeBankQuestionId(storage, userId, bankId) : undefined
+  return {
+    mode: 'sequential',
+    ...(questionId ? { questionId: String(questionId) } : {})
+  }
+}
+
 export function writePracticeBankQuestionId(
   storage: Pick<Storage, 'setItem' | 'removeItem'>,
   userId: number | string,

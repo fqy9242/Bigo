@@ -21,6 +21,7 @@
     "test:bigo:shortcuts": "tsx scripts/bigo-shortcut.test.ts",
     "test:bigo:header-layout": "tsx scripts/bigo-header-tools-layout.test.ts",
     "test:bigo:translation": "tsx scripts/bigo-translation-result.test.ts",
+    "test:bigo:study-time": "tsx scripts/bigo-study-time.test.ts",
     "serve": "vite preview",
     "lint": "eslint",
     "fix": "eslint --fix",

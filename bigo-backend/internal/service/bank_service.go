@@ -1379,7 +1379,7 @@ func (s *BankService) SubmitQuestion(
 	if err := DefaultWrongBookService.RecordQuestionResult(userID, bankID, questionID, correct); err != nil {
 		return nil, err
 	}
-	if err := s.refreshUserPracticeStats(userID, req.DurationSeconds, !wasCompleted); err != nil {
+	if err := s.refreshUserPracticeStats(userID, !wasCompleted); err != nil {
 		return nil, err
 	}
 	return &dto.SubmitQuestionResultVO{
@@ -1485,7 +1485,7 @@ func (s *BankService) refreshBankPracticeStats(bankID int64) error {
 		}).Error
 }
 
-func (s *BankService) refreshUserPracticeStats(userID int64, durationSeconds int, countQuestion bool) error {
+func (s *BankService) refreshUserPracticeStats(userID int64, countQuestion bool) error {
 	today := time.Now()
 	studyDate := time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, today.Location())
 
@@ -1504,13 +1504,9 @@ func (s *BankService) refreshUserPracticeStats(userID int64, durationSeconds int
 		}
 	}
 
-	durationSeconds = clampStudyDuration(durationSeconds)
 	updates := map[string]interface{}{}
 	if countQuestion {
 		updates["questions_count"] = gorm.Expr("questions_count + ?", 1)
-	}
-	if durationSeconds > 0 {
-		updates["study_hours"] = gorm.Expr("study_hours + ?", float64(durationSeconds)/3600)
 	}
 	if len(updates) > 0 {
 		if err := repository.DB.Model(&model.UserStudyDaily{}).
@@ -1542,7 +1538,8 @@ func (s *BankService) recalculateUserPracticeSummary(userID int64, studyDate tim
 
 	var studyDays int64
 	if err := repository.DB.Model(&model.UserStudyDaily{}).
-		Where("user_id = ? AND questions_count > ?", userID, 0).
+		Where("user_id = ? AND (questions_count > 0 OR study_seconds > 0 OR study_hours > 0)", userID).
+		Distinct("study_date").
 		Count(&studyDays).Error; err != nil {
 		return err
 	}

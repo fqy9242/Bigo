@@ -291,6 +291,27 @@
       await loadResults()
     }
   })
+
+  watch(
+    () => route.query.q,
+    async (value) => {
+      const nextKeyword = String(Array.isArray(value) ? value[0] || '' : value || '').trim()
+      if (!nextKeyword) {
+        keyword.value = ''
+        submittedKeyword.value = ''
+        results.value = []
+        total.value = 0
+        searched.value = false
+        currentPage.value = 1
+        return
+      }
+      if (nextKeyword === submittedKeyword.value) return
+      keyword.value = nextKeyword
+      submittedKeyword.value = nextKeyword
+      currentPage.value = 1
+      await loadResults()
+    }
+  )
 </script>
 
 <style lang="scss" scoped>

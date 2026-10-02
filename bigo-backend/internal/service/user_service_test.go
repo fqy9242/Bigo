@@ -2,6 +2,7 @@ package service
 
 import (
 	"testing"
+	"time"
 
 	"bigo-backend-go/internal/model"
 	"bigo-backend-go/internal/model/dto"
@@ -72,5 +73,46 @@ func TestGrowthPercentHandlesNewActivity(t *testing.T) {
 	}
 	if got := growthPercent(6, 4); got != 50 {
 		t.Fatalf("expected growth 50, got %d", got)
+	}
+}
+
+func TestNormalizeStudyTimeDuration(t *testing.T) {
+	for _, test := range []struct {
+		input int
+		want  int
+	}{
+		{input: -1, want: 0},
+		{input: 0, want: 0},
+		{input: 60, want: 60},
+		{input: 121, want: 120},
+	} {
+		if got := normalizeStudyTimeDuration(test.input); got != test.want {
+			t.Fatalf("normalizeStudyTimeDuration(%d) = %d, want %d", test.input, got, test.want)
+		}
+	}
+}
+
+func TestStudySecondsForDailyPrefersExactSeconds(t *testing.T) {
+	if got := studySecondsForDaily(model.UserStudyDaily{StudySeconds: 95, StudyHours: 8}); got != 95 {
+		t.Fatalf("expected exact seconds, got %d", got)
+	}
+	if got := studySecondsForDaily(model.UserStudyDaily{StudyHours: 0.5}); got != 1800 {
+		t.Fatalf("expected legacy hours fallback, got %d", got)
+	}
+}
+
+func TestCapStudyTimeDurationAvoidsCountingParallelTabsTwice(t *testing.T) {
+	now := time.Date(2026, 10, 2, 12, 0, 0, 0, time.UTC)
+	oneSecondAgo := now.Add(-time.Second)
+	oneMinuteAgo := now.Add(-time.Minute)
+
+	if got := capStudyTimeDuration(60, now, nil); got != 60 {
+		t.Fatalf("expected first heartbeat to record 60 seconds, got %d", got)
+	}
+	if got := capStudyTimeDuration(60, now, &oneSecondAgo); got != 1 {
+		t.Fatalf("expected overlapping tab heartbeat to record one second, got %d", got)
+	}
+	if got := capStudyTimeDuration(60, now, &oneMinuteAgo); got != 60 {
+		t.Fatalf("expected regular heartbeat to record 60 seconds, got %d", got)
 	}
 }

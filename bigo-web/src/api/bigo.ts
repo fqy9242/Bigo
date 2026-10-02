@@ -8,6 +8,14 @@ export function fetchHomeStats() {
   })
 }
 
+export function fetchRecordStudyTime(durationSeconds: number) {
+  return request.post<Api.Bigo.StudyTime>({
+    url: '/user/study-time',
+    params: { durationSeconds },
+    showErrorMessage: false
+  })
+}
+
 export function fetchProfile() {
   return request.get<Api.Bigo.Profile>({
     url: '/user/profile'
