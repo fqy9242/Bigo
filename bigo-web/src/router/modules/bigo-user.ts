@@ -168,8 +168,9 @@ export const bigoUserRoutes: AppRouteRecord[] = [
       title: '刷题练习',
       icon: 'ri:edit-2-line',
       isHide: true,
-      isHideTab: true,
+      keepAlive: true,
       activePath: '/user-banks',
+      parentPath: '/user-banks',
       roles: ['R_USER']
     }
   }

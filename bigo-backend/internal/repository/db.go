@@ -88,6 +88,7 @@ func autoMigrate() {
 		&model.SystemAIUsageSetting{},
 		&model.SystemDriveSetting{},
 		&model.SystemTranslationSetting{},
+		&model.SystemShortcutSetting{},
 		&model.QuestionNote{},
 		&model.PaperExam{},
 		&model.GradingRule{},

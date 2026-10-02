@@ -1,7 +1,11 @@
 <template>
   <div
     class="daily-note-workspace"
-    :class="{ 'navigator-open': navigatorOpen, 'navigator-resizing': navigatorDragging }"
+    :class="{
+      'navigator-open': navigatorOpen,
+      'navigator-resizing': navigatorDragging,
+      'paper-resizing': paperDragging
+    }"
   >
     <header class="workspace-bar">
       <div class="workspace-identity">
@@ -150,47 +154,67 @@
         <span aria-hidden="true" />
       </button>
 
-      <main class="note-canvas">
-        <article class="note-paper">
-          <div class="note-meta-row">
-            <ElDatePicker
-              v-model="draft.noteDate"
-              class="note-date-picker"
-              type="date"
-              value-format="YYYY-MM-DD"
-              format="YYYY 年 MM 月 DD 日"
-              :clearable="false"
-              :teleported="false"
-              aria-label="笔记日期"
-            />
-            <div class="note-meta-actions">
-              <span v-if="activeNote" class="last-edit-time">
-                {{ formatUpdatedLabel(activeNote.updatedAt) }}
-              </span>
-              <ElTooltip v-if="editingId" content="删除这篇笔记" placement="bottom">
-                <ElButton text circle type="danger" :disabled="saving" @click="deleteNote">
-                  <ElIcon><Delete /></ElIcon>
-                </ElButton>
-              </ElTooltip>
+      <main ref="noteCanvasRef" class="note-canvas">
+        <div class="note-paper-stage">
+          <article class="note-paper">
+            <div class="note-meta-row">
+              <ElDatePicker
+                v-model="draft.noteDate"
+                class="note-date-picker"
+                type="date"
+                value-format="YYYY-MM-DD"
+                format="YYYY 年 MM 月 DD 日"
+                :clearable="false"
+                :teleported="false"
+                aria-label="笔记日期"
+              />
+              <div class="note-meta-actions">
+                <span v-if="activeNote" class="last-edit-time">
+                  {{ formatUpdatedLabel(activeNote.updatedAt) }}
+                </span>
+                <ElTooltip v-if="editingId" content="删除这篇笔记" placement="bottom">
+                  <ElButton text circle type="danger" :disabled="saving" @click="deleteNote">
+                    <ElIcon><Delete /></ElIcon>
+                  </ElButton>
+                </ElTooltip>
+              </div>
             </div>
-          </div>
 
-          <input
-            v-model="draft.title"
-            class="note-title-input"
-            maxlength="128"
-            placeholder="无标题笔记"
-            aria-label="笔记标题"
-          />
+            <input
+              v-model="draft.title"
+              class="note-title-input"
+              maxlength="128"
+              placeholder="无标题笔记"
+              aria-label="笔记标题"
+            />
 
-          <BigoMarkdownEditor
-            v-model="draft.content"
-            experience="immersive"
-            :min-height="560"
-            :upload-image="uploadImage"
-            placeholder="从今天最想记住的一件事开始……"
-          />
-        </article>
+            <BigoMarkdownEditor
+              v-model="draft.content"
+              experience="immersive"
+              :min-height="560"
+              :upload-image="uploadImage"
+              placeholder="从今天最想记住的一件事开始……"
+            />
+          </article>
+
+          <button
+            v-if="!isCompact"
+            type="button"
+            class="paper-resizer"
+            role="separator"
+            aria-label="调整笔记纸张宽度"
+            aria-orientation="vertical"
+            :aria-valuemin="Math.min(notePaperWidthMinimum, paperAvailableWidth)"
+            :aria-valuemax="Math.min(notePaperWidthMaximum, paperAvailableWidth)"
+            :aria-valuenow="Math.round(effectivePaperWidth)"
+            title="拖动调整纸张宽度，双击恢复默认"
+            @pointerdown="startPaperResize"
+            @keydown="handlePaperResizeKeydown"
+            @dblclick="resetPaperWidth"
+          >
+            <span aria-hidden="true" />
+          </button>
+        </div>
       </main>
     </div>
   </div>
@@ -214,6 +238,15 @@
   import { onBeforeRouteLeave } from 'vue-router'
   import { useUserStore } from '@/store/modules/user'
   import {
+    NOTE_PAPER_WIDTH_DEFAULT,
+    NOTE_PAPER_WIDTH_MAXIMUM,
+    NOTE_PAPER_WIDTH_MINIMUM,
+    clampNotePaperWidth,
+    notePaperWidthFromPointer,
+    parseStoredLayoutDimension,
+    type HorizontalContentBounds
+  } from '@/utils/bigo/note-layout'
+  import {
     fetchCreateDailyNote,
     fetchDailyNotes,
     fetchDeleteDailyNote,
@@ -234,11 +267,21 @@
   const isCompact = useMediaQuery('(max-width: 900px)')
   const navigatorOpen = ref(!isCompact.value)
   const workspaceBodyRef = ref<HTMLElement>()
+  const noteCanvasRef = ref<HTMLElement>()
   const navigatorWidth = ref(288)
   const navigatorDragging = ref(false)
-  const navigatorWidthMinimum = 224
-  const navigatorWidthMaximum = 420
+  const navigatorWidthMinimum = 180
+  const navigatorWidthMaximum = 560
   const navigatorWidthStorageKey = 'bigo.daily-note.navigator-width'
+  const paperWidth = ref(NOTE_PAPER_WIDTH_DEFAULT)
+  const paperAvailableWidth = ref(NOTE_PAPER_WIDTH_DEFAULT)
+  const paperDragging = ref(false)
+  const notePaperWidthMinimum = NOTE_PAPER_WIDTH_MINIMUM
+  const notePaperWidthMaximum = NOTE_PAPER_WIDTH_MAXIMUM
+  const paperWidthStorageKey = computed(
+    () => `bigo.daily-note.paper-width.${userStore.info?.userId || 'current'}`
+  )
+  let paperResizeObserver: ResizeObserver | undefined
   let previousBodyCursor = ''
   let previousBodyUserSelect = ''
   const loading = ref(false)
@@ -266,8 +309,12 @@
   let lastSavedSnapshot = ''
 
   const activeNote = computed(() => notes.value.find((note) => note.id === editingId.value))
+  const effectivePaperWidth = computed(() =>
+    clampNotePaperWidth(paperWidth.value, paperAvailableWidth.value)
+  )
   const workspaceBodyStyle = computed<Record<string, string>>(() => ({
-    '--note-navigator-width': `${navigatorWidth.value}px`
+    '--note-navigator-width': `min(${navigatorWidth.value}px, 46%)`,
+    '--note-paper-width': `${effectivePaperWidth.value}px`
   }))
   const saveStatusText = computed(() => {
     const labels: Record<SaveState, string> = {
@@ -716,10 +763,115 @@
 
   function restoreNavigatorWidth(): void {
     try {
-      const stored = Number(localStorage.getItem(navigatorWidthStorageKey))
-      if (Number.isFinite(stored)) navigatorWidth.value = clampNavigatorWidth(stored)
+      const stored = parseStoredLayoutDimension(
+        localStorage.getItem(navigatorWidthStorageKey),
+        navigatorWidth.value
+      )
+      navigatorWidth.value = clampNavigatorWidth(stored)
     } catch {
       // The default width remains usable without browser storage.
+    }
+  }
+
+  function canvasContentBounds(): HorizontalContentBounds | undefined {
+    const canvas = noteCanvasRef.value
+    if (!canvas) return undefined
+    const bounds = canvas.getBoundingClientRect()
+    const styles = window.getComputedStyle(canvas)
+    const paddingLeft = Number.parseFloat(styles.paddingLeft) || 0
+    const paddingRight = Number.parseFloat(styles.paddingRight) || 0
+    return {
+      left: bounds.left + paddingLeft,
+      width: Math.max(0, bounds.width - paddingLeft - paddingRight)
+    }
+  }
+
+  function updatePaperAvailableWidth(): void {
+    const bounds = canvasContentBounds()
+    if (bounds) paperAvailableWidth.value = bounds.width
+  }
+
+  function updatePaperWidth(clientX: number): void {
+    const bounds = canvasContentBounds()
+    if (!bounds) return
+    paperAvailableWidth.value = bounds.width
+    paperWidth.value = notePaperWidthFromPointer(clientX, bounds)
+  }
+
+  function startPaperResize(event: PointerEvent): void {
+    if (event.button !== 0) return
+    event.preventDefault()
+    paperDragging.value = true
+    updatePaperWidth(event.clientX)
+    previousBodyCursor = document.body.style.cursor
+    previousBodyUserSelect = document.body.style.userSelect
+    document.body.style.cursor = 'col-resize'
+    document.body.style.userSelect = 'none'
+    window.addEventListener('pointermove', handlePaperResizeMove)
+    window.addEventListener('pointerup', stopPaperResize, { once: true })
+    window.addEventListener('pointercancel', stopPaperResize, { once: true })
+  }
+
+  function handlePaperResizeMove(event: PointerEvent): void {
+    if (paperDragging.value) updatePaperWidth(event.clientX)
+  }
+
+  function stopPaperResize(): void {
+    if (!paperDragging.value) return
+    paperDragging.value = false
+    document.body.style.cursor = previousBodyCursor
+    document.body.style.userSelect = previousBodyUserSelect
+    window.removeEventListener('pointermove', handlePaperResizeMove)
+    window.removeEventListener('pointerup', stopPaperResize)
+    window.removeEventListener('pointercancel', stopPaperResize)
+    persistPaperWidth()
+  }
+
+  function handlePaperResizeKeydown(event: KeyboardEvent): void {
+    const step = event.shiftKey ? 64 : 16
+    if (event.key === 'ArrowLeft') {
+      paperWidth.value = clampNotePaperWidth(
+        effectivePaperWidth.value - step,
+        paperAvailableWidth.value
+      )
+    } else if (event.key === 'ArrowRight') {
+      paperWidth.value = clampNotePaperWidth(
+        effectivePaperWidth.value + step,
+        paperAvailableWidth.value
+      )
+    } else if (event.key === 'Home') {
+      paperWidth.value = clampNotePaperWidth(notePaperWidthMinimum, paperAvailableWidth.value)
+    } else if (event.key === 'End') {
+      paperWidth.value = clampNotePaperWidth(notePaperWidthMaximum, paperAvailableWidth.value)
+    } else {
+      return
+    }
+    event.preventDefault()
+    persistPaperWidth()
+  }
+
+  function resetPaperWidth(): void {
+    paperWidth.value = NOTE_PAPER_WIDTH_DEFAULT
+    persistPaperWidth()
+  }
+
+  function persistPaperWidth(): void {
+    try {
+      localStorage.setItem(paperWidthStorageKey.value, String(Math.round(paperWidth.value)))
+    } catch {
+      // Keep the current width when browser storage is unavailable.
+    }
+  }
+
+  function restorePaperWidth(): void {
+    try {
+      const stored = parseStoredLayoutDimension(
+        localStorage.getItem(paperWidthStorageKey.value),
+        paperWidth.value
+      )
+      paperWidth.value = Math.min(notePaperWidthMaximum, Math.max(notePaperWidthMinimum, stored))
+    } catch {
+      // The default paper width remains usable without browser storage.
     }
   }
 
@@ -735,12 +887,22 @@
   )
 
   watch(isCompact, (compact) => {
-    if (compact) stopNavigatorResize()
+    if (compact) {
+      stopNavigatorResize()
+      stopPaperResize()
+    }
     navigatorOpen.value = !compact
   })
 
   onMounted(async () => {
     restoreNavigatorWidth()
+    restorePaperWidth()
+    await nextTick()
+    updatePaperAvailableWidth()
+    if (noteCanvasRef.value) {
+      paperResizeObserver = new ResizeObserver(updatePaperAvailableWidth)
+      paperResizeObserver.observe(noteCanvasRef.value)
+    }
     const recovered = restoreLocalDraft()
     await loadNotes()
     if (recovered) return
@@ -757,6 +919,8 @@
   onDeactivated(() => void flushPendingSave())
   onBeforeUnmount(() => {
     stopNavigatorResize()
+    stopPaperResize()
+    paperResizeObserver?.disconnect()
     clearSaveTimer()
     if (saveState.value !== 'saved') persistLocalDraft()
   })
@@ -1084,14 +1248,78 @@
     background: var(--el-fill-color-lighter);
   }
 
-  .note-paper {
-    width: min(1080px, 100%);
+  .note-paper-stage {
+    position: relative;
+    width: min(var(--note-paper-width), 100%);
     min-height: 100%;
     margin: 0 auto;
+  }
+
+  .note-paper {
+    width: 100%;
+    min-height: 100%;
     padding: clamp(22px, 4vw, 54px) clamp(18px, 6vw, 76px);
     background: var(--el-bg-color);
     border: 1px solid var(--note-border);
     border-radius: 8px;
+  }
+
+  .paper-resizer {
+    position: absolute;
+    z-index: 3;
+    top: 0;
+    right: -6px;
+    bottom: 0;
+    width: 12px;
+    padding: 0;
+    cursor: col-resize;
+    touch-action: none;
+    background: transparent;
+    border: 0;
+    outline: none;
+
+    &::before {
+      position: absolute;
+      top: 12px;
+      right: 5px;
+      bottom: 12px;
+      width: 1px;
+      content: '';
+      background: var(--note-border);
+      transition:
+        width 0.15s ease,
+        background-color 0.15s ease;
+    }
+
+    span {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 3px;
+      height: 42px;
+      background: var(--el-border-color);
+      border-radius: 999px;
+      opacity: 0.35;
+      transform: translate(-50%, -50%);
+      transition: opacity 0.15s ease;
+    }
+
+    &:hover::before,
+    &:focus-visible::before,
+    .paper-resizing &::before {
+      width: 3px;
+      background: var(--el-color-primary-light-5);
+    }
+
+    &:hover span,
+    &:focus-visible span,
+    .paper-resizing & span {
+      opacity: 1;
+    }
+
+    &:focus-visible {
+      box-shadow: inset 0 0 0 2px var(--el-color-primary-light-7);
+    }
   }
 
   .note-meta-row {
@@ -1190,6 +1418,14 @@
       padding: 22px 14px;
     }
 
+    .note-paper-stage {
+      width: 100%;
+    }
+
+    .paper-resizer {
+      display: none;
+    }
+
     .workspace-actions {
       gap: 5px;
     }
@@ -1207,7 +1443,8 @@
   @media (prefers-reduced-motion: reduce) {
     .workspace-body,
     .notes-navigator,
-    .note-list-item {
+    .note-list-item,
+    .paper-resizer {
       transition: none;
     }
   }

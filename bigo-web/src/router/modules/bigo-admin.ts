@@ -97,6 +97,17 @@ export const bigoAdminRoutes: AppRouteRecord = {
         keepAlive: true,
         roles: ['R_ADMIN', 'R_SUPER']
       }
+    },
+    {
+      path: 'shortcut-settings',
+      name: 'AdminShortcutSettings',
+      component: '/bigo/admin/shortcut-settings',
+      meta: {
+        title: '快捷键配置',
+        icon: 'ri:keyboard-box-line',
+        keepAlive: true,
+        roles: ['R_ADMIN', 'R_SUPER']
+      }
     }
   ]
 }

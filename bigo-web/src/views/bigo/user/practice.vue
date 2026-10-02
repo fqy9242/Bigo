@@ -1,5 +1,12 @@
 <template>
   <div class="practice-page p-4">
+    <ElBreadcrumb separator="/" class="practice-breadcrumb mb-3">
+      <ElBreadcrumbItem>
+        <button type="button" class="practice-breadcrumb-link" @click="goToBanks">我的题库</button>
+      </ElBreadcrumbItem>
+      <ElBreadcrumbItem>{{ bankDetail?.name || `题库 #${bankId}` }}</ElBreadcrumbItem>
+      <ElBreadcrumbItem v-if="questions.length">第 {{ currentIndex + 1 }} 题</ElBreadcrumbItem>
+    </ElBreadcrumb>
     <ElCard>
       <template #header>
         <div class="practice-header flex items-center justify-between gap-4">
@@ -377,8 +384,18 @@
     fetchUploadImage
   } from '@/api/bigo'
   import BigoMarkdownEditor from '@/components/business/bigo-markdown-editor/index.vue'
+  import { useUserStore } from '@/store/modules/user'
   import '@/assets/styles/core/md.scss'
   import { renderQuestionMarkdown } from '@/utils/bigo/markdown'
+  import {
+    buildPracticeModeQuery,
+    clearPracticeBankSessions,
+    mergePracticeQuestionQuery,
+    readPracticeSessionQuestionId,
+    resolvePracticePosition,
+    writePracticeSessionQuestionId,
+    type PracticeSessionScope
+  } from '@/utils/bigo/practice-session'
   import { mittBus } from '@/utils/sys'
   import type { AiPracticeContextPayload } from '@/utils/sys/mittBus'
   import {
@@ -392,8 +409,9 @@
   } from '@/utils/bigo/practice-answer'
   import { ArrowLeft, ArrowRight } from '@element-plus/icons-vue'
   import { ElMessageBox } from 'element-plus'
+  import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 
-  defineOptions({ name: 'BigoUserPractice' })
+  defineOptions({ name: 'UserPractice' })
 
   type PracticeMode = 'sequential' | 'random' | 'chapter' | 'type' | 'wrong' | 'daily'
 
@@ -427,6 +445,8 @@
   }
 
   const route = useRoute()
+  const router = useRouter()
+  const userStore = useUserStore()
   const bankId = computed(() => Number(route.params.bankId || 0))
   const dailyQuestionIds = computed(() => {
     const rawValue = route.query.dailyQuestionIds
@@ -460,6 +480,19 @@
   const practiceMode = ref<PracticeMode>('sequential')
   const typeFilter = ref<string>()
   const chapterFilter = ref<string>()
+  const practiceSessionScope = computed<PracticeSessionScope>(() => ({
+    userId: Number(userStore.info?.userId || 0),
+    bankId: bankId.value,
+    mode: practiceMode.value,
+    type: practiceMode.value === 'type' ? typeFilter.value : undefined,
+    chapter: practiceMode.value === 'chapter' ? chapterFilter.value : undefined,
+    dailyAssignmentId:
+      practiceMode.value === 'daily'
+        ? Array.isArray(route.query.dailyAssignmentId)
+          ? route.query.dailyAssignmentId[0] || undefined
+          : route.query.dailyAssignmentId || undefined
+        : undefined
+  }))
 
   const selectedOptions = ref<string[]>([])
   const correctOptions = ref<string[]>([])
@@ -500,6 +533,9 @@
   const draftChapter = ref<string>()
 
   const answerSheetVisible = ref(false)
+  const resettingPracticeSession = ref(false)
+  const practiceViewActive = ref(true)
+  let wasPracticeViewDeactivated = false
   const answerStateCache = ref<Record<string, PracticeAnswerState>>({})
   const optionOrderCache = ref<Record<string, number[]>>({})
 
@@ -966,10 +1002,46 @@
       currentIndex.value = index
       restoreCurrentQuestionState()
     }
+    persistCurrentPracticePosition()
     if (options.closeAnswerSheet) {
       answerSheetVisible.value = false
     }
     return true
+  }
+
+  const getPracticeStorage = (): Storage | undefined => {
+    if (typeof window === 'undefined') return undefined
+    try {
+      return window.localStorage
+    } catch {
+      return undefined
+    }
+  }
+
+  const syncPracticeQuestionQuery = (questionId: number) => {
+    if (
+      !questionId ||
+      route.name !== 'UserPractice' ||
+      Number(route.params.bankId || 0) !== bankId.value ||
+      Number(route.query.questionId || 0) === questionId
+    ) {
+      return
+    }
+    void router
+      .replace({
+        name: 'UserPractice',
+        params: { bankId: String(bankId.value) },
+        query: mergePracticeQuestionQuery(route.query, questionId)
+      })
+      .catch((error) => console.warn('同步刷题位置失败:', error))
+  }
+
+  const persistCurrentPracticePosition = (syncQuery = true) => {
+    const questionId = Number(currentQuestion.value?.id || 0)
+    if (!questionId) return
+    const storage = getPracticeStorage()
+    if (storage) writePracticeSessionQuestionId(storage, practiceSessionScope.value, questionId)
+    if (syncQuery) syncPracticeQuestionQuery(questionId)
   }
 
   const resolveNextIndex = () => {
@@ -978,23 +1050,22 @@
       return
     }
 
-    const requestedQuestionID = Number(route.query.questionId || 0)
-    if (requestedQuestionID > 0) {
-      const requestedIndex = questions.value.findIndex((item) => item.id === requestedQuestionID)
-      if (requestedIndex >= 0) {
-        currentIndex.value = requestedIndex
-        return
-      }
+    const storage = getPracticeStorage()
+    const resolved = resolvePracticePosition({
+      questions: questions.value,
+      explicitQuestionId: Number(route.query.questionId || 0),
+      savedQuestionId: storage
+        ? readPracticeSessionQuestionId(storage, practiceSessionScope.value)
+        : undefined,
+      allowCompletedPractice: allowCompletedPractice.value
+    })
+    currentIndex.value = resolved.index
+    if (resolved.questionId && storage) {
+      writePracticeSessionQuestionId(storage, practiceSessionScope.value, resolved.questionId)
     }
-
-    if (!allowCompletedPractice.value) {
-      const index = questions.value.findIndex((item) => item.completed !== true)
-      if (index >= 0) {
-        currentIndex.value = index
-        return
-      }
+    if (resolved.questionId && resolved.shouldSyncQuery) {
+      syncPracticeQuestionQuery(resolved.questionId)
     }
-    currentIndex.value = 0
   }
 
   const arrangeQuestionsForMode = (source: Api.Bigo.QuestionItem[]) => {
@@ -1082,26 +1153,31 @@
     resolveNextIndex()
   }
 
+  let bankDetailLoadVersion = 0
   const loadBankDetail = async (options: { preserveState?: boolean } = {}) => {
-    if (!bankId.value) {
+    const requestedBankId = bankId.value
+    const loadVersion = ++bankDetailLoadVersion
+    if (!requestedBankId) {
       return
     }
 
     if (options.preserveState !== false) {
       saveCurrentQuestionState()
     }
-    const detail = await fetchBankDetail(bankId.value)
+    const detail = await fetchBankDetail(requestedBankId)
+    if (loadVersion !== bankDetailLoadVersion || bankId.value !== requestedBankId) return
     bankDetail.value = detail
     allQuestions.value = detail.questions || []
     dailyAssignmentQuestions.value = []
     dailyAssignmentQuestionIds.value = []
     if (practiceMode.value === 'daily') {
       const today = await fetchDailyQuestionToday()
+      if (loadVersion !== bankDetailLoadVersion || bankId.value !== requestedBankId) return
       const requestedAssignmentID = Number(route.query.dailyAssignmentId || 0)
       if (
         today.assignment &&
         (!requestedAssignmentID || today.assignment.id === requestedAssignmentID) &&
-        today.assignment.bankId === bankId.value
+        today.assignment.bankId === requestedBankId
       ) {
         dailyAssignmentQuestionIds.value = [...(today.assignment.questionIds || [])]
         dailyAssignmentQuestions.value = (today.assignment.questions || []).map((item) => ({
@@ -1514,7 +1590,7 @@
     await loadQuestionNotes()
   }
 
-  const jumpToNoteQuestion = (note: Api.Bigo.QuestionNote) => {
+  const jumpToNoteQuestion = async (note: Api.Bigo.QuestionNote) => {
     const questionId = Number(note.questionId || 0)
     if (!questionId) {
       return
@@ -1522,11 +1598,22 @@
 
     let index = questions.value.findIndex((item) => item.id === questionId)
     if (index < 0) {
+      saveCurrentQuestionState()
       practiceMode.value = 'sequential'
       typeFilter.value = undefined
       chapterFilter.value = undefined
       allowCompletedPractice.value = true
       questions.value = arrangeQuestionsForMode(allQuestions.value)
+      index = questions.value.findIndex((item) => item.id === questionId)
+
+      await router.replace({
+        name: 'UserPractice',
+        params: { bankId: String(bankId.value) },
+        query: buildPracticeModeQuery(route.query, {
+          mode: 'sequential',
+          questionId
+        })
+      })
       index = questions.value.findIndex((item) => item.id === questionId)
     }
 
@@ -1598,6 +1685,7 @@
   }
 
   const handlePracticeKeydown = (event: KeyboardEvent) => {
+    if (!practiceViewActive.value || route.name !== 'UserPractice') return
     if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
       return
     }
@@ -1642,10 +1730,28 @@
       type: 'warning'
     })
 
-    await fetchResetPractice(bankId.value)
-    clearCurrentBankAnswerStates()
-    await loadBankDetail({ preserveState: false })
-    answerSheetVisible.value = false
+    resettingPracticeSession.value = true
+    try {
+      await fetchResetPractice(bankId.value)
+      clearCurrentBankAnswerStates()
+      const storage = getPracticeStorage()
+      if (storage) {
+        clearPracticeBankSessions(storage, userStore.info?.userId || 0, bankId.value)
+      }
+      await router.replace({
+        name: 'UserPractice',
+        params: { bankId: String(bankId.value) },
+        query: buildPracticeModeQuery(route.query, {
+          mode: practiceMode.value,
+          type: typeFilter.value,
+          chapter: chapterFilter.value
+        })
+      })
+      await loadBankDetail({ preserveState: false })
+      answerSheetVisible.value = false
+    } finally {
+      resettingPracticeSession.value = false
+    }
   }
 
   const loadQuestionAnswerRecords = async () => {
@@ -1747,7 +1853,7 @@
     modeDialogVisible.value = true
   }
 
-  const applyModeChange = () => {
+  const applyModeChange = async () => {
     if (draftMode.value === 'type' && !draftType.value && availableTypes.value.length > 0) {
       draftType.value = availableTypes.value[0]
     }
@@ -1758,40 +1864,61 @@
 
     modeDialogVisible.value = false
     saveCurrentQuestionState()
+    await router.replace({
+      name: 'UserPractice',
+      params: { bankId: String(bankId.value) },
+      query: buildPracticeModeQuery(route.query, {
+        mode: practiceMode.value,
+        type: typeFilter.value,
+        chapter: chapterFilter.value
+      })
+    })
     refreshQuestions()
     restoreCurrentQuestionState()
+  }
+
+  const goToBanks = () => {
+    persistCurrentPracticePosition(false)
+    router.push({ name: 'UserBanks' })
   }
 
   const openAnswerSheet = () => {
     answerSheetVisible.value = true
   }
 
+  const applyPracticeRouteQuery = (query: typeof route.query) => {
+    const mode = normalizeMode(query.mode)
+    const type = String(query.type || '').trim()
+    const chapter = String(query.chapter || '').trim()
+
+    practiceMode.value = mode
+    typeFilter.value = type || undefined
+    chapterFilter.value = chapter || undefined
+
+    if (resettingPracticeSession.value) return
+    if (allQuestions.value.length > 0) {
+      saveCurrentQuestionState()
+      refreshQuestions()
+      restoreCurrentQuestionState()
+    }
+  }
+
   watch(
     () => route.query,
     (query) => {
-      const mode = normalizeMode(query.mode)
-      const type = String(query.type || '').trim()
-      const chapter = String(query.chapter || '').trim()
-
-      practiceMode.value = mode
-      typeFilter.value = type || undefined
-      chapterFilter.value = chapter || undefined
-
-      if (allQuestions.value.length > 0) {
-        saveCurrentQuestionState()
-        refreshQuestions()
-        restoreCurrentQuestionState()
-      }
+      if (!practiceViewActive.value || route.name !== 'UserPractice') return
+      applyPracticeRouteQuery(query)
     },
     { immediate: true }
   )
 
   watch(
-    () => route.params.bankId,
+    () => [route.name, route.params.bankId],
     () => {
+      if (!practiceViewActive.value || route.name !== 'UserPractice') return
       loadBankDetail()
     },
-    { immediate: true }
+    { immediate: true, flush: 'post' }
   )
 
   watch(memorizeMode, (value) => {
@@ -1801,8 +1928,15 @@
   })
 
   watch(
-    () => [bankId.value, currentQuestion.value?.id],
+    () => [bankId.value, bankDetail.value?.id, currentQuestion.value?.id],
     () => {
+      if (
+        !practiceViewActive.value ||
+        route.name !== 'UserPractice' ||
+        Number(bankDetail.value?.id || 0) !== bankId.value
+      ) {
+        return
+      }
       answerRecords.value = []
       loadQuestionAnswerRecords()
     },
@@ -1812,6 +1946,7 @@
   watch(
     () => [
       bankId.value,
+      bankDetail.value?.id,
       bankDetail.value?.name,
       currentQuestion.value?.id,
       currentQuestion.value?.title,
@@ -1827,6 +1962,13 @@
       visibleAnswerAnalysis.value
     ],
     () => {
+      if (
+        !practiceViewActive.value ||
+        route.name !== 'UserPractice' ||
+        Number(bankDetail.value?.id || 0) !== bankId.value
+      ) {
+        return
+      }
       syncAiPracticeContext()
     },
     { immediate: true }
@@ -1837,22 +1979,64 @@
   })
 
   onActivated(() => {
+    practiceViewActive.value = true
+    if (wasPracticeViewDeactivated && route.name === 'UserPractice') {
+      wasPracticeViewDeactivated = false
+      applyPracticeRouteQuery(route.query)
+      if (practiceMode.value === 'daily' || Number(bankDetail.value?.id || 0) !== bankId.value) {
+        void loadBankDetail()
+      } else {
+        void loadQuestionAnswerRecords()
+      }
+    }
     syncAiPracticeContext()
   })
 
   onDeactivated(() => {
+    practiceViewActive.value = false
+    wasPracticeViewDeactivated = true
     mittBus.emit('setAiPracticeContext', undefined)
+  })
+
+  onBeforeRouteUpdate((to, from) => {
+    if (Number(to.params.bankId || 0) === Number(from.params.bankId || 0)) return
+    saveCurrentQuestionState()
+    persistCurrentPracticePosition(false)
+    practiceViewActive.value = false
+  })
+
+  onBeforeRouteLeave(() => {
+    saveCurrentQuestionState()
+    persistCurrentPracticePosition(false)
+    practiceViewActive.value = false
   })
 
   onUnmounted(() => {
     window.removeEventListener('keydown', handlePracticeKeydown)
     saveCurrentQuestionState()
+    persistCurrentPracticePosition(false)
     clearAutoNextTimer()
     mittBus.emit('setAiPracticeContext', undefined)
   })
 </script>
 
 <style scoped>
+  .practice-breadcrumb {
+    padding: 0 2px;
+  }
+
+  .practice-breadcrumb-link {
+    padding: 0;
+    color: var(--art-gray-600);
+    cursor: pointer;
+    background: transparent;
+    border: 0;
+
+    &:hover {
+      color: var(--main-color);
+    }
+  }
+
   .question-card {
     border-radius: 12px;
   }

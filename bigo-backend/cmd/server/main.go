@@ -116,6 +116,9 @@ func main() {
 			translationHandler := handler.NewTranslationHandler()
 			translationHandler.RegisterRoutes(protectedV1)
 
+			shortcutSettingsHandler := handler.NewShortcutSettingsHandler()
+			shortcutSettingsHandler.RegisterRoutes(protectedV1)
+
 			emailSettingsHandler := handler.NewEmailSettingsHandler()
 			emailSettingsHandler.RegisterRoutes(protectedV1)
 

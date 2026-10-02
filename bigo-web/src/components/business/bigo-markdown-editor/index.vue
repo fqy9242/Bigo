@@ -599,8 +599,11 @@
 
   onMounted(() => {
     try {
-      const stored = Number(localStorage.getItem(splitRatioStorageKey))
-      if (Number.isFinite(stored)) splitRatio.value = clampSplitRatio(stored)
+      const rawStored = localStorage.getItem(splitRatioStorageKey)
+      if (rawStored !== null && rawStored.trim() !== '') {
+        const stored = Number(rawStored)
+        if (Number.isFinite(stored)) splitRatio.value = clampSplitRatio(stored)
+      }
     } catch {
       // Keep the balanced default when browser storage is unavailable.
     }

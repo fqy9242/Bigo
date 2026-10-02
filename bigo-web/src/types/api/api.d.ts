@@ -416,6 +416,23 @@ declare namespace Api {
       clearApiSecret: boolean
     }
 
+    interface ShortcutBinding {
+      action: string
+      label: string
+      description: string
+      shortcut: string
+      defaultShortcut: string
+      source: 'default' | 'database'
+    }
+
+    interface ShortcutSettings {
+      bindings: ShortcutBinding[]
+    }
+
+    interface SaveShortcutSettingsPayload {
+      bindings: Array<Pick<ShortcutBinding, 'action' | 'shortcut'>>
+    }
+
     interface AIProviderSetting {
       model: string
       baseUrl: string

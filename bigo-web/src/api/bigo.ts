@@ -1261,6 +1261,21 @@ export function fetchTestTranslationSetting() {
   })
 }
 
+export function fetchShortcutSettings() {
+  return request.get<Api.Bigo.ShortcutSettings>({ url: '/shortcut-settings' })
+}
+
+export function fetchAdminShortcutSettings() {
+  return request.get<Api.Bigo.ShortcutSettings>({ url: '/admin/shortcut-settings' })
+}
+
+export function fetchSaveShortcutSettings(payload: Api.Bigo.SaveShortcutSettingsPayload) {
+  return request.put<Api.Bigo.ShortcutSettings>({
+    url: '/admin/shortcut-settings',
+    params: payload
+  })
+}
+
 export function fetchAiCurrentSession(contextBankId?: number) {
   return request.get<Api.Bigo.AiChatSession | null>({
     url: '/ai/chat/current',

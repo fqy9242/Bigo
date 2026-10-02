@@ -37,6 +37,7 @@
   import { useRouter, useRoute } from 'vue-router'
   import type { RouteLocationMatched, RouteRecordRaw } from 'vue-router'
   import { formatMenuTitle } from '@/utils/router'
+  import { resolveParentBreadcrumb } from '@/utils/bigo/breadcrumb'
 
   defineOptions({ name: 'ArtBreadcrumb' })
 
@@ -77,6 +78,11 @@
     // IFrame 页面特殊处理：如果过滤后只剩一个 iframe 页面，或者所有项都是包裹容器，则仅展示当前页
     if (currentRouteMeta?.isIframe && (items.length === 1 || items.every(isWrapperContainer))) {
       return [createBreadcrumbItem(currentRoute)]
+    }
+
+    const logicalParent = resolveParentBreadcrumb(currentRouteMeta?.parentPath, router.getRoutes())
+    if (logicalParent && !items.some((item) => item.path === logicalParent.path)) {
+      items.unshift({ path: logicalParent.path, meta: logicalParent.meta })
     }
 
     return items

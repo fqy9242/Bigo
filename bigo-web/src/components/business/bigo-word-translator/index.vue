@@ -1,6 +1,6 @@
 <template>
   <div class="word-translator">
-    <ElTooltip content="查单词 / 翻译" placement="bottom">
+    <ElTooltip :content="`查单词 / 翻译（${shortcut}）`" placement="bottom">
       <ArtIconButton icon="ri:book-2-line" class="translator-trigger" @click="open" />
     </ElTooltip>
 
@@ -9,7 +9,10 @@
       title=""
       width="min(480px, calc(100vw - 28px))"
       class="translator-dialog"
+      modal-class="translator-overlay"
       append-to-body
+      align-center
+      :z-index="dialogZIndex"
       destroy-on-close
       @closed="resetTransientState"
     >
@@ -33,7 +36,12 @@
           @keydown.enter.exact.prevent="translate"
         />
         <div class="compose-footer">
-          <ElSelect v-model="targetLanguage" class="target-select" aria-label="目标语言">
+          <ElSelect
+            v-model="targetLanguage"
+            class="target-select"
+            aria-label="目标语言"
+            :teleported="false"
+          >
             <ElOption label="自动中英互译" value="auto" />
             <ElOption label="译为中文" value="zh-CHS" />
             <ElOption label="译为英文" value="en" />
@@ -85,8 +93,15 @@
 </template>
 
 <script setup lang="ts">
-  import type { InputInstance } from 'element-plus'
-  import { fetchTranslateText } from '@/api/bigo'
+  import { useZIndex, type InputInstance } from 'element-plus'
+  import { fetchShortcutSettings, fetchTranslateText } from '@/api/bigo'
+  import {
+    DEFAULT_TRANSLATOR_SHORTCUT,
+    SHORTCUTS_UPDATED_EVENT,
+    TRANSLATOR_TOGGLE_ACTION,
+    eventMatchesShortcut,
+    normalizeShortcut
+  } from '@/utils/bigo/shortcut'
 
   defineOptions({ name: 'BigoWordTranslator' })
 
@@ -97,12 +112,57 @@
   const result = ref<Api.Bigo.TranslationResult | null>(null)
   const errorMessage = ref('')
   const inputRef = ref<InputInstance>()
+  const shortcut = ref(DEFAULT_TRANSLATOR_SHORTCUT)
+  const dialogZIndex = ref<number>()
+  const { nextZIndex } = useZIndex()
 
   function open(): void {
+    dialogZIndex.value = nextZIndex()
     const selectedText = window.getSelection()?.toString().trim() || ''
     if (selectedText && selectedText.length <= 500) query.value = selectedText
     visible.value = true
     nextTick(() => inputRef.value?.focus())
+  }
+
+  function toggle(): void {
+    if (visible.value) {
+      visible.value = false
+      return
+    }
+    open()
+  }
+
+  function applyShortcutSettings(settings?: Api.Bigo.ShortcutSettings): void {
+    const configured = settings?.bindings?.find(
+      (binding) => binding.action === TRANSLATOR_TOGGLE_ACTION
+    )?.shortcut
+    shortcut.value = normalizeShortcut(configured) || DEFAULT_TRANSLATOR_SHORTCUT
+  }
+
+  async function loadShortcut(): Promise<void> {
+    try {
+      applyShortcutSettings(await fetchShortcutSettings())
+    } catch {
+      shortcut.value = DEFAULT_TRANSLATOR_SHORTCUT
+    }
+  }
+
+  function handleGlobalShortcut(event: KeyboardEvent): void {
+    if (
+      event.target instanceof Element &&
+      event.target.closest('[data-shortcut-recorder="true"]')
+    ) {
+      return
+    }
+    if (event.repeat || !eventMatchesShortcut(event, shortcut.value)) return
+    event.preventDefault()
+    event.stopPropagation()
+    toggle()
+  }
+
+  function handleShortcutUpdate(event: Event): void {
+    const detail = (event as CustomEvent<Api.Bigo.ShortcutSettings>).detail
+    applyShortcutSettings(detail)
   }
 
   async function translate(): Promise<void> {
@@ -131,10 +191,25 @@
     loading.value = false
     errorMessage.value = ''
   }
+
+  onMounted(() => {
+    void loadShortcut()
+    window.addEventListener('keydown', handleGlobalShortcut, true)
+    window.addEventListener(SHORTCUTS_UPDATED_EVENT, handleShortcutUpdate)
+  })
+
+  onBeforeUnmount(() => {
+    window.removeEventListener('keydown', handleGlobalShortcut, true)
+    window.removeEventListener(SHORTCUTS_UPDATED_EVENT, handleShortcutUpdate)
+  })
 </script>
 
 <style lang="scss">
   .translator-dialog {
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100dvh - 32px);
+    margin: auto !important;
     overflow: hidden;
     border-radius: 18px;
 
@@ -143,7 +218,19 @@
     }
 
     .el-dialog__body {
-      padding: 24px;
+      min-height: 0;
+      padding: 24px !important;
+      overflow-y: auto;
+    }
+  }
+
+  .translator-overlay {
+    .el-overlay-dialog {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      overflow: auto;
     }
   }
 </style>
