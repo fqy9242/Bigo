@@ -723,7 +723,7 @@
       height: 36px;
       background: var(--el-border-color);
       border-radius: 999px;
-      opacity: 0;
+      opacity: 0.38;
       transform: translate(-50%, -50%);
       transition: opacity 0.15s ease;
     }

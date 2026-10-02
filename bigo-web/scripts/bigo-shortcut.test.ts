@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import {
   eventMatchesShortcut,
+  formatShortcutForPlatform,
   normalizeShortcut,
   shortcutFromKeyboardEvent
 } from '../src/utils/bigo/shortcut'
@@ -34,5 +35,8 @@ const ctrlShiftOne = {
   metaKey: false
 } as KeyboardEvent
 assert.equal(shortcutFromKeyboardEvent(ctrlShiftOne), 'Ctrl+Shift+1')
+assert.equal(formatShortcutForPlatform('Alt+T', true), '⌥ T')
+assert.equal(formatShortcutForPlatform('Meta+Shift+Y', true), '⌘ ⇧ Y')
+assert.equal(formatShortcutForPlatform('Ctrl+Shift+Y', false), 'Ctrl + Shift + Y')
 
 console.log('Bigo shortcut tests passed')

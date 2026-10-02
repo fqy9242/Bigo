@@ -29,6 +29,7 @@ export interface PracticeSessionScope {
 }
 
 const PRACTICE_SESSION_PREFIX = 'bigo.practice.position.v1'
+const PRACTICE_BANK_POSITION_PREFIX = 'bigo.practice.last-position.v1'
 
 function normalizeScopePart(value: unknown): string {
   return encodeURIComponent(String(value ?? '').trim())
@@ -50,6 +51,66 @@ export function buildPracticeSessionKey(scope: PracticeSessionScope): string {
     `chapter=${normalizeScopePart(scope.chapter)}`,
     `daily=${normalizeScopePart(scope.dailyAssignmentId)}`
   ].join(':')
+}
+
+export function buildPracticeBankSessionKey(userId: number | string, bankId: number): string {
+  const normalizedUserId = Number(userId)
+  const normalizedBankId = Number(bankId)
+  if (
+    !Number.isInteger(normalizedUserId) ||
+    normalizedUserId <= 0 ||
+    !Number.isInteger(normalizedBankId) ||
+    normalizedBankId <= 0
+  ) {
+    return ''
+  }
+  return `${PRACTICE_BANK_POSITION_PREFIX}:user=${normalizedUserId}:bank=${normalizedBankId}`
+}
+
+export function readPracticeBankQuestionId(
+  storage: Pick<Storage, 'getItem'>,
+  userId: number | string,
+  bankId: number
+): number | undefined {
+  const key = buildPracticeBankSessionKey(userId, bankId)
+  if (!key) return undefined
+  try {
+    const questionId = Number(storage.getItem(key) || 0)
+    return Number.isInteger(questionId) && questionId > 0 ? questionId : undefined
+  } catch {
+    return undefined
+  }
+}
+
+export function writePracticeBankQuestionId(
+  storage: Pick<Storage, 'setItem' | 'removeItem'>,
+  userId: number | string,
+  bankId: number,
+  questionId?: number
+): void {
+  const key = buildPracticeBankSessionKey(userId, bankId)
+  if (!key) return
+  try {
+    if (!Number.isInteger(questionId) || Number(questionId) <= 0) {
+      storage.removeItem(key)
+      return
+    }
+    storage.setItem(key, String(questionId))
+  } catch {
+    // URL state remains available when browser storage is restricted.
+  }
+}
+
+export function pickSavedPracticeQuestionId(
+  questions: PracticePositionQuestion[],
+  ...candidates: Array<number | undefined>
+): number | undefined {
+  return candidates.find(
+    (candidate) =>
+      Number.isInteger(candidate) &&
+      Number(candidate) > 0 &&
+      questions.some((question) => Number(question.id) === candidate)
+  )
 }
 
 export function readPracticeSessionQuestionId(
@@ -144,6 +205,7 @@ export function clearPracticeBankSessions(
   }
 
   const prefix = `${PRACTICE_SESSION_PREFIX}:user=${normalizedUserId}:bank=${normalizedBankId}:`
+  const bankPositionKey = buildPracticeBankSessionKey(normalizedUserId, normalizedBankId)
   try {
     const keys: string[] = []
     for (let index = 0; index < storage.length; index += 1) {
@@ -151,6 +213,7 @@ export function clearPracticeBankSessions(
       if (key?.startsWith(prefix)) keys.push(key)
     }
     keys.forEach((key) => storage.removeItem(key))
+    if (bankPositionKey) storage.removeItem(bankPositionKey)
   } catch {
     // Ignore unavailable storage; reset still clears server-side practice progress.
   }

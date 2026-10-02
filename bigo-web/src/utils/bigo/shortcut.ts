@@ -1,6 +1,7 @@
 export const TRANSLATOR_TOGGLE_ACTION = 'translator.toggle'
 export const DEFAULT_TRANSLATOR_SHORTCUT = 'Alt+T'
 export const SHORTCUTS_UPDATED_EVENT = 'bigo:shortcuts-updated'
+export const TRANSLATOR_TOGGLE_EVENT = 'bigo:translator-toggle'
 
 const modifierOrder = ['Ctrl', 'Alt', 'Meta', 'Shift'] as const
 const unsafeShortcuts = new Set([
@@ -108,4 +109,22 @@ export function shortcutFromKeyboardEvent(event: ShortcutKeyboardEvent): string 
 export function eventMatchesShortcut(event: ShortcutKeyboardEvent, shortcut: unknown): boolean {
   const expected = normalizeShortcut(shortcut)
   return Boolean(expected && shortcutFromKeyboardEvent(event) === expected)
+}
+
+export function formatShortcutForPlatform(shortcut: unknown, isMac: boolean): string {
+  const normalized = normalizeShortcut(shortcut) || String(shortcut || '').trim()
+  if (!normalized) return ''
+
+  const labels: Record<string, string> = isMac
+    ? { Ctrl: '⌃', Alt: '⌥', Meta: '⌘', Shift: '⇧' }
+    : { Ctrl: 'Ctrl', Alt: 'Alt', Meta: 'Meta', Shift: 'Shift' }
+  return normalized
+    .split('+')
+    .map((part) => labels[part] || part)
+    .join(isMac ? ' ' : ' + ')
+}
+
+export function isApplePlatform(): boolean {
+  if (typeof navigator === 'undefined') return false
+  return /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent)
 }

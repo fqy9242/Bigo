@@ -1,4 +1,5 @@
 import request from '@/utils/http'
+import { normalizeTranslationResult } from '@/utils/bigo/translation'
 import { useUserStore } from '@/store/modules/user'
 
 export function fetchHomeStats() {
@@ -1233,13 +1234,14 @@ export function fetchSaveDriveSetting(payload: Api.Bigo.SaveDriveSettingPayload)
   })
 }
 
-export function fetchTranslateText(text: string, targetLanguage = 'auto') {
-  return request.post<Api.Bigo.TranslationResult>({
+export async function fetchTranslateText(text: string, targetLanguage = 'auto') {
+  const result = await request.post<Api.Bigo.TranslationResult>({
     url: '/translate',
     params: { text, targetLanguage },
     timeout: 20000,
     showErrorMessage: false
   })
+  return normalizeTranslationResult(result)
 }
 
 export function fetchTranslationSetting() {
@@ -1253,12 +1255,13 @@ export function fetchSaveTranslationSetting(payload: Api.Bigo.SaveTranslationSet
   })
 }
 
-export function fetchTestTranslationSetting() {
-  return request.post<Api.Bigo.TranslationResult>({
+export async function fetchTestTranslationSetting() {
+  const result = await request.post<Api.Bigo.TranslationResult>({
     url: '/admin/translation-settings/test',
     timeout: 20000,
     showErrorMessage: false
   })
+  return normalizeTranslationResult(result)
 }
 
 export function fetchShortcutSettings() {

@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict'
 import {
   buildPracticeModeQuery,
+  buildPracticeBankSessionKey,
   clearPracticeBankSessions,
   mergePracticeQuestionQuery,
+  pickSavedPracticeQuestionId,
+  readPracticeBankQuestionId,
   readPracticeSessionQuestionId,
   resolvePracticePosition,
+  writePracticeBankQuestionId,
   writePracticeSessionQuestionId
 } from '../src/utils/bigo/practice-session'
 
@@ -92,6 +96,12 @@ writePracticeSessionQuestionId(storage, userTwoScope, 13)
 assert.equal(readPracticeSessionQuestionId(storage, userOneScope), 12)
 assert.equal(readPracticeSessionQuestionId(storage, userTwoScope), 13)
 
+assert.equal(buildPracticeBankSessionKey(1, 8), 'bigo.practice.last-position.v1:user=1:bank=8')
+writePracticeBankQuestionId(storage, 1, 8, 13)
+assert.equal(readPracticeBankQuestionId(storage, 1, 8), 13)
+assert.equal(pickSavedPracticeQuestionId(questions, 999, 13), 13)
+assert.equal(pickSavedPracticeQuestionId(questions, 12, 13), 12)
+
 assert.deepEqual(
   mergePracticeQuestionQuery(
     {
@@ -146,6 +156,7 @@ clearPracticeBankSessions(storage, 1, 8)
 assert.equal(readPracticeSessionQuestionId(storage, userOneScope), undefined)
 assert.equal(readPracticeSessionQuestionId(storage, chapterScope), undefined)
 assert.equal(readPracticeSessionQuestionId(storage, dailyScope), undefined)
+assert.equal(readPracticeBankQuestionId(storage, 1, 8), undefined)
 assert.equal(readPracticeSessionQuestionId(storage, userTwoScope), 13)
 assert.equal(readPracticeSessionQuestionId(storage, otherBankScope), 31)
 

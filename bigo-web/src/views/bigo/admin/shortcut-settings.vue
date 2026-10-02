@@ -26,18 +26,23 @@
           @blur="capturingAction = ''"
           @keydown="captureShortcut($event, binding)"
         >
-          <kbd>{{ binding.shortcut }}</kbd>
+          <kbd>{{ formatShortcutForPlatform(binding.shortcut, isMac) }}</kbd>
           <span>{{
             capturingAction === binding.action ? '请按下新的组合键' : '点击后直接按组合键'
           }}</span>
         </button>
 
-        <ElButton text @click="restoreDefault(binding)">恢复默认</ElButton>
+        <div class="shortcut-actions">
+          <ElButton text type="primary" @click="testBinding(binding)">立即测试</ElButton>
+          <ElButton text @click="restoreDefault(binding)">恢复默认</ElButton>
+        </div>
       </section>
 
       <ElAlert type="info" :closable="false" show-icon>
         快捷键必须包含 Ctrl、Alt 或 Meta（可附加 Shift），并搭配一个字母、数字或
-        F1-F12；浏览器常用组合键不可占用。
+        F1-F12；浏览器常用组合键不可占用。<span v-if="isMac">
+          Mac 上 ⌥ 代表 Option，⌘ 代表 Command。</span
+        >
       </ElAlert>
 
       <footer class="form-actions">
@@ -52,7 +57,14 @@
 
 <script setup lang="ts">
   import { fetchAdminShortcutSettings, fetchSaveShortcutSettings } from '@/api/bigo'
-  import { SHORTCUTS_UPDATED_EVENT, shortcutFromKeyboardEvent } from '@/utils/bigo/shortcut'
+  import {
+    SHORTCUTS_UPDATED_EVENT,
+    TRANSLATOR_TOGGLE_ACTION,
+    TRANSLATOR_TOGGLE_EVENT,
+    formatShortcutForPlatform,
+    isApplePlatform,
+    shortcutFromKeyboardEvent
+  } from '@/utils/bigo/shortcut'
 
   defineOptions({ name: 'AdminShortcutSettings' })
 
@@ -60,6 +72,7 @@
   const saving = ref(false)
   const capturingAction = ref('')
   const bindings = ref<Api.Bigo.ShortcutBinding[]>([])
+  const isMac = isApplePlatform()
 
   async function load(): Promise<void> {
     loading.value = true
@@ -101,6 +114,17 @@
 
   function restoreDefault(binding: Api.Bigo.ShortcutBinding): void {
     binding.shortcut = binding.defaultShortcut
+  }
+
+  function testBinding(binding: Api.Bigo.ShortcutBinding): void {
+    window.dispatchEvent(
+      new CustomEvent(SHORTCUTS_UPDATED_EVENT, { detail: { bindings: bindings.value } })
+    )
+    if (binding.action === TRANSLATOR_TOGGLE_ACTION) {
+      window.dispatchEvent(new Event(TRANSLATOR_TOGGLE_EVENT))
+      return
+    }
+    ElMessage.info('该功能暂无可视化测试动作')
   }
 
   async function save(): Promise<void> {
@@ -179,6 +203,12 @@
     & + & {
       border-top: 1px solid var(--el-border-color-lighter);
     }
+  }
+
+  .shortcut-actions {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
   }
 
   .shortcut-copy {
@@ -261,8 +291,14 @@
     }
 
     .shortcut-recorder,
+    .shortcut-actions,
     .form-actions .el-button {
       width: 100%;
+    }
+
+    .shortcut-actions {
+      flex-direction: row;
+      justify-content: flex-end;
     }
   }
 </style>

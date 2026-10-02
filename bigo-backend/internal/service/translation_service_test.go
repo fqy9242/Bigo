@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -69,6 +70,41 @@ func TestTranslateYoudaoBuildsSignedRequestAndParsesDictionary(t *testing.T) {
 	if result.SourceLanguage != "en" || result.USPhonetic == "" || len(result.Explains) != 2 {
 		t.Fatalf("dictionary details missing: %#v", result)
 	}
+}
+
+func TestTranslateYoudaoReturnsArraysForPlainTextTranslation(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"errorCode":"0","translation":["这是一个句子"],"l":"en2zh-CHS"}`))
+	}))
+	defer server.Close()
+
+	service := NewTranslationService()
+	service.endpoint = server.URL
+	result, err := service.translateYoudao(
+		context.Background(),
+		"test-app",
+		"test-secret",
+		"This is a sentence.",
+		"zh-CHS",
+	)
+	if err != nil {
+		t.Fatalf("translate plain text: %v", err)
+	}
+	if result.Translations == nil || result.Explains == nil {
+		t.Fatalf("translation collections must be JSON arrays: %#v", result)
+	}
+	encoded, err := json.Marshal(result)
+	if err != nil {
+		t.Fatalf("marshal result: %v", err)
+	}
+	if string(encoded) == "" || containsJSONNullCollection(string(encoded)) {
+		t.Fatalf("translation response contains a null collection: %s", encoded)
+	}
+}
+
+func containsJSONNullCollection(value string) bool {
+	return strings.Contains(value, `"translations":null`) || strings.Contains(value, `"explains":null`)
 }
 
 func TestNormalizeTranslationTarget(t *testing.T) {

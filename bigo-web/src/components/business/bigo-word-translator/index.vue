@@ -1,7 +1,10 @@
 <template>
   <div class="word-translator">
-    <ElTooltip :content="`查单词 / 翻译（${shortcut}）`" placement="bottom">
-      <ArtIconButton icon="ri:book-2-line" class="translator-trigger" @click="open" />
+    <ElTooltip :content="`查单词 / 翻译（${displayShortcut}）`" placement="bottom">
+      <button type="button" class="translator-trigger" aria-label="打开单词翻译" @click="open">
+        <ArtSvgIcon icon="ri:book-2-line" />
+        <span>翻译</span>
+      </button>
     </ElTooltip>
 
     <ElDialog
@@ -73,7 +76,7 @@
             <ArtSvgIcon icon="ri:file-copy-line" />
           </ElButton>
         </div>
-        <div class="translation-lines">
+        <div v-if="result.translations.length" class="translation-lines">
           <strong v-for="line in result.translations" :key="line">{{ line }}</strong>
         </div>
         <ul v-if="result.explains.length" class="explain-list">
@@ -99,7 +102,10 @@
     DEFAULT_TRANSLATOR_SHORTCUT,
     SHORTCUTS_UPDATED_EVENT,
     TRANSLATOR_TOGGLE_ACTION,
+    TRANSLATOR_TOGGLE_EVENT,
     eventMatchesShortcut,
+    formatShortcutForPlatform,
+    isApplePlatform,
     normalizeShortcut
   } from '@/utils/bigo/shortcut'
 
@@ -115,6 +121,9 @@
   const shortcut = ref(DEFAULT_TRANSLATOR_SHORTCUT)
   const dialogZIndex = ref<number>()
   const { nextZIndex } = useZIndex()
+  const displayShortcut = computed(() =>
+    formatShortcutForPlatform(shortcut.value, isApplePlatform())
+  )
 
   function open(): void {
     dialogZIndex.value = nextZIndex()
@@ -165,13 +174,23 @@
     applyShortcutSettings(detail)
   }
 
+  function handleToggleRequest(): void {
+    toggle()
+  }
+
   async function translate(): Promise<void> {
     const text = query.value.trim()
     if (!text || loading.value) return
     loading.value = true
     errorMessage.value = ''
     try {
-      result.value = await fetchTranslateText(text, targetLanguage.value)
+      const translated = await fetchTranslateText(text, targetLanguage.value)
+      if (!translated.translations.length && !translated.explains.length) {
+        result.value = null
+        errorMessage.value = '翻译服务未返回可用结果，请换一个词或稍后重试'
+        return
+      }
+      result.value = translated
     } catch (error) {
       result.value = null
       errorMessage.value = error instanceof Error ? error.message : '查询失败，请稍后重试'
@@ -196,11 +215,13 @@
     void loadShortcut()
     window.addEventListener('keydown', handleGlobalShortcut, true)
     window.addEventListener(SHORTCUTS_UPDATED_EVENT, handleShortcutUpdate)
+    window.addEventListener(TRANSLATOR_TOGGLE_EVENT, handleToggleRequest)
   })
 
   onBeforeUnmount(() => {
     window.removeEventListener('keydown', handleGlobalShortcut, true)
     window.removeEventListener(SHORTCUTS_UPDATED_EVENT, handleShortcutUpdate)
+    window.removeEventListener(TRANSLATOR_TOGGLE_EVENT, handleToggleRequest)
   })
 </script>
 
@@ -236,6 +257,35 @@
 </style>
 
 <style lang="scss" scoped>
+  .word-translator {
+    flex: 0 0 auto;
+  }
+
+  .translator-trigger {
+    display: inline-flex;
+    gap: 5px;
+    align-items: center;
+    justify-content: center;
+    min-width: 58px;
+    height: 34px;
+    padding: 0 10px;
+    color: var(--art-text-gray-700);
+    font-size: 12px;
+    cursor: pointer;
+    background: transparent;
+    border: 1px solid var(--art-card-border);
+    border-radius: 9px;
+    transition: 0.18s ease;
+
+    &:hover,
+    &:focus-visible {
+      color: var(--el-color-primary);
+      background: var(--el-color-primary-light-9);
+      border-color: var(--el-color-primary-light-7);
+      outline: none;
+    }
+  }
+
   .translator-heading {
     display: flex;
     gap: 12px;
@@ -397,6 +447,16 @@
   }
 
   @media (max-width: 640px) {
+    .translator-trigger {
+      width: 34px;
+      min-width: 34px;
+      padding: 0;
+
+      span {
+        display: none;
+      }
+    }
+
     .translator-dialog .el-dialog__body {
       padding: 19px;
     }

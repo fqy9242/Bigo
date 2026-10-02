@@ -13,6 +13,9 @@
           <div class="truncate">
             <div class="text-base font-semibold">{{ bankDetail?.name || `题库 #${bankId}` }}</div>
             <div class="text-xs text-gray-500 mt-1">{{ modeLabel(practiceMode) }} · {{ modeDetailText }}</div>
+            <ElTag v-if="restoredPositionLabel" class="mt-2" size="small" type="success" effect="plain">
+              {{ restoredPositionLabel }}
+            </ElTag>
           </div>
           <ElSpace class="practice-header-actions" wrap>
             <ElButton @click="openAnswerSheet">答题卡</ElButton>
@@ -391,8 +394,11 @@
     buildPracticeModeQuery,
     clearPracticeBankSessions,
     mergePracticeQuestionQuery,
+    pickSavedPracticeQuestionId,
+    readPracticeBankQuestionId,
     readPracticeSessionQuestionId,
     resolvePracticePosition,
+    writePracticeBankQuestionId,
     writePracticeSessionQuestionId,
     type PracticeSessionScope
   } from '@/utils/bigo/practice-session'
@@ -534,6 +540,7 @@
 
   const answerSheetVisible = ref(false)
   const resettingPracticeSession = ref(false)
+  const restoredPositionLabel = ref('')
   const practiceViewActive = ref(true)
   let wasPracticeViewDeactivated = false
   const answerStateCache = ref<Record<string, PracticeAnswerState>>({})
@@ -1001,6 +1008,7 @@
       saveCurrentQuestionState()
       currentIndex.value = index
       restoreCurrentQuestionState()
+      restoredPositionLabel.value = ''
     }
     persistCurrentPracticePosition()
     if (options.closeAnswerSheet) {
@@ -1040,28 +1048,58 @@
     const questionId = Number(currentQuestion.value?.id || 0)
     if (!questionId) return
     const storage = getPracticeStorage()
-    if (storage) writePracticeSessionQuestionId(storage, practiceSessionScope.value, questionId)
+    if (storage) {
+      writePracticeSessionQuestionId(storage, practiceSessionScope.value, questionId)
+      writePracticeBankQuestionId(
+        storage,
+        Number(userStore.info?.userId || 0),
+        bankId.value,
+        questionId
+      )
+    }
     if (syncQuery) syncPracticeQuestionQuery(questionId)
   }
 
   const resolveNextIndex = () => {
+    restoredPositionLabel.value = ''
     if (questions.value.length === 0) {
       currentIndex.value = 0
       return
     }
 
     const storage = getPracticeStorage()
+    const scopedQuestionId = storage
+      ? readPracticeSessionQuestionId(storage, practiceSessionScope.value)
+      : undefined
+    const bankQuestionId = storage
+      ? readPracticeBankQuestionId(
+          storage,
+          Number(userStore.info?.userId || 0),
+          bankId.value
+        )
+      : undefined
     const resolved = resolvePracticePosition({
       questions: questions.value,
       explicitQuestionId: Number(route.query.questionId || 0),
-      savedQuestionId: storage
-        ? readPracticeSessionQuestionId(storage, practiceSessionScope.value)
-        : undefined,
+      savedQuestionId: pickSavedPracticeQuestionId(
+        questions.value,
+        scopedQuestionId,
+        bankQuestionId
+      ),
       allowCompletedPractice: allowCompletedPractice.value
     })
     currentIndex.value = resolved.index
     if (resolved.questionId && storage) {
       writePracticeSessionQuestionId(storage, practiceSessionScope.value, resolved.questionId)
+      writePracticeBankQuestionId(
+        storage,
+        Number(userStore.info?.userId || 0),
+        bankId.value,
+        resolved.questionId
+      )
+    }
+    if (resolved.source === 'saved') {
+      restoredPositionLabel.value = `已回到上次练习的第 ${resolved.index + 1} 题`
     }
     if (resolved.questionId && resolved.shouldSyncQuery) {
       syncPracticeQuestionQuery(resolved.questionId)
@@ -1733,6 +1771,7 @@
     resettingPracticeSession.value = true
     try {
       await fetchResetPractice(bankId.value)
+      restoredPositionLabel.value = ''
       clearCurrentBankAnswerStates()
       const storage = getPracticeStorage()
       if (storage) {

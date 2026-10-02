@@ -28,6 +28,7 @@
       </div>
 
       <div class="workspace-actions">
+        <span v-if="!isCompact" class="layout-tip">拖动分隔线可调整布局</span>
         <button
           v-if="saveState === 'error'"
           type="button"
@@ -986,6 +987,13 @@
     gap: 12px;
   }
 
+  .layout-tip {
+    margin-right: 4px;
+    color: var(--el-text-color-secondary);
+    font-size: 11px;
+    white-space: nowrap;
+  }
+
   .save-status {
     gap: 6px;
     color: var(--el-text-color-secondary);
@@ -1075,7 +1083,7 @@
       height: 36px;
       background: var(--el-border-color);
       border-radius: 999px;
-      opacity: 0;
+      opacity: 0.38;
       transform: translate(-50%, -50%);
       transition: opacity 0.15s ease;
     }

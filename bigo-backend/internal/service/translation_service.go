@@ -159,12 +159,13 @@ func (s *TranslationService) Translate(ctx context.Context, text, targetLanguage
 	cacheKey := setting.AppKey + "\x00" + targetLanguage + "\x00" + text
 	if cached, ok := s.getCached(cacheKey); ok {
 		copy := cached
-		return &copy, nil
+		return normalizeTranslationCollections(&copy), nil
 	}
 	result, err := s.translateYoudao(ctx, setting.AppKey, secret, text, targetLanguage)
 	if err != nil {
 		return nil, err
 	}
+	result = normalizeTranslationCollections(result)
 	s.setCached(cacheKey, *result)
 	return result, nil
 }
@@ -227,7 +228,7 @@ func (s *TranslationService) translateYoudao(ctx context.Context, appKey, secret
 	if parts := strings.SplitN(payload.Language, "2", 2); len(parts) == 2 && parts[0] != "" {
 		sourceLanguage = parts[0]
 	}
-	return &dto.TranslationResultVO{
+	return normalizeTranslationCollections(&dto.TranslationResultVO{
 		SourceText:          text,
 		SourceLanguage:      sourceLanguage,
 		TargetLanguage:      targetLanguage,
@@ -238,7 +239,20 @@ func (s *TranslationService) translateYoudao(ctx context.Context, appKey, secret
 		Explains:            payload.Basic.Explains,
 		Provider:            translationProviderYoudao,
 		ProviderAttribution: "翻译结果由有道智云提供",
-	}, nil
+	}), nil
+}
+
+func normalizeTranslationCollections(result *dto.TranslationResultVO) *dto.TranslationResultVO {
+	if result == nil {
+		return result
+	}
+	if result.Translations == nil {
+		result.Translations = []string{}
+	}
+	if result.Explains == nil {
+		result.Explains = []string{}
+	}
+	return result
 }
 
 func normalizeTranslationTarget(text, target string) (string, error) {
