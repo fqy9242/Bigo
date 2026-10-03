@@ -31,9 +31,13 @@ type ReminderService struct {
 }
 
 const (
-	wrongBookReminderHour   = 6
-	wrongBookReminderMinute = 30
+	wrongBookReminderHour       = 6
+	wrongBookReminderMinute     = 30
+	wrongBookReminderRetryDelay = 30 * time.Minute
+	mailConnectionDeadline      = 5 * time.Minute
 )
+
+var wrongBookReminderMailRetryDelays = []time.Duration{5 * time.Second, 20 * time.Second}
 
 var DefaultReminderService = &ReminderService{}
 
@@ -68,15 +72,24 @@ func (s *ReminderService) Start() {
 		log.Println("Wrong-book email reminders disabled: SMTP is not configured.")
 	}
 	go func() {
+		nextRun := initialReminderWorkerRun(time.Now())
 		for {
-			timer := time.NewTimer(time.Until(nextDailyReminderRun(time.Now())))
+			delay := time.Until(nextRun)
+			if delay < 0 {
+				delay = 0
+			}
+			timer := time.NewTimer(delay)
 			<-timer.C
+			var runErr error
 			if !s.currentConfig().Enabled() {
+				nextRun = nextReminderWorkerRun(time.Now(), false)
 				continue
 			}
-			if err := s.SendDueReminders(); err != nil {
-				log.Printf("wrong-book reminder scan failed: %v", err)
+			runErr = s.SendDueReminders()
+			if runErr != nil {
+				log.Printf("wrong-book reminder scan failed and will retry at %s: %v", nextReminderWorkerRun(time.Now(), true).Format(time.RFC3339), runErr)
 			}
+			nextRun = nextReminderWorkerRun(time.Now(), runErr != nil)
 		}
 	}()
 }
@@ -152,19 +165,45 @@ func (s *ReminderService) SendDueReminders() error {
 		bookIDs = append(bookIDs, bookID)
 	}
 	sort.Slice(bookIDs, func(i, j int) bool { return bookIDs[i] < bookIDs[j] })
+	var deliveryErrors []error
 	for _, bookID := range bookIDs {
 		group := groups[bookID]
 		if err := s.sendGroup(*group); err != nil {
 			log.Printf("wrong-book reminder email failed for book %d: %v", bookID, err)
+			deliveryErrors = append(deliveryErrors, fmt.Errorf("错题本 %d: %w", bookID, err))
 			continue
 		}
 		if err := repository.DB.Model(&model.WrongBookItem{}).
 			Where("id IN ?", group.ItemIDs).
 			Update("reminder_sent_at", now).Error; err != nil {
-			return err
+			deliveryErrors = append(deliveryErrors, fmt.Errorf("更新错题本 %d 发送状态: %w", bookID, err))
 		}
 	}
-	return nil
+	return errors.Join(deliveryErrors...)
+}
+
+func initialReminderWorkerRun(now time.Time) time.Time {
+	todayRun := time.Date(
+		now.Year(),
+		now.Month(),
+		now.Day(),
+		wrongBookReminderHour,
+		wrongBookReminderMinute,
+		0,
+		0,
+		now.Location(),
+	)
+	if now.Before(todayRun) {
+		return todayRun
+	}
+	return now
+}
+
+func nextReminderWorkerRun(now time.Time, failed bool) time.Time {
+	if failed {
+		return now.Add(wrongBookReminderRetryDelay)
+	}
+	return nextDailyReminderRun(now)
 }
 
 func nextDailyReminderRun(now time.Time) time.Time {
@@ -231,7 +270,7 @@ func (s *ReminderService) sendGroup(group dueReminderGroup) error {
 	if len(group.ItemIDs) > len(group.Questions) {
 		lines = append(lines, fmt.Sprintf("……另有 %d 道题", len(group.ItemIDs)-len(group.Questions)))
 	}
-	pdfData, paperCode, _, err := DefaultWrongBookService.createReviewPaper(
+	pdfData, paperCode, paperID, err := DefaultWrongBookService.createReviewPaper(
 		group.Book.UserID,
 		group.Book,
 		group.Items,
@@ -248,12 +287,59 @@ func (s *ReminderService) sendGroup(group dueReminderGroup) error {
 		"答对后进入下一复习阶段；答错后会重置为第一阶段，并从第 1 天重新开始。低置信度结果请人工核对。",
 	)
 	filename := paperExportFilename(group.Book.Name+"-due-review", paperCode, time.Now())
-	return s.sendMailWithAttachment(
-		group.Book.ReminderEmail,
-		fmt.Sprintf("[Bigo] %s 有 %d 道错题待复习", group.Book.Name, questionCount),
-		strings.Join(lines, "\n"),
-		&mailAttachment{Filename: filename, ContentType: "application/pdf", Data: pdfData},
+	mailErr := retryMailSend(
+		func() error {
+			return s.sendMailWithAttachment(
+				group.Book.ReminderEmail,
+				fmt.Sprintf("[Bigo] %s 有 %d 道错题待复习", group.Book.Name, questionCount),
+				strings.Join(lines, "\n"),
+				&mailAttachment{Filename: filename, ContentType: "application/pdf", Data: pdfData},
+			)
+		},
+		time.Sleep,
+		wrongBookReminderMailRetryDelays,
 	)
+	if mailErr == nil {
+		log.Printf("wrong-book reminder email delivered for book %d: paper=%s questions=%d attachment_bytes=%d", group.Book.ID, paperCode, questionCount, len(pdfData))
+		return nil
+	}
+	cleanupErr := DefaultWrongBookService.DeletePaper(group.Book.UserID, group.Book.ID, paperID)
+	if cleanupErr != nil {
+		return errors.Join(mailErr, fmt.Errorf("清理未发送试卷 %s 失败: %w", paperCode, cleanupErr))
+	}
+	return mailErr
+}
+
+func retryMailSend(
+	send func() error,
+	sleep func(time.Duration),
+	delays []time.Duration,
+) error {
+	err := send()
+	for attempt, delay := range delays {
+		if err == nil || !isRetryableMailError(err) {
+			return err
+		}
+		log.Printf("mail delivery transient failure, retrying attempt %d/%d after %s: %v", attempt+2, len(delays)+1, delay, err)
+		sleep(delay)
+		err = send()
+	}
+	return err
+}
+
+func isRetryableMailError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, os.ErrDeadlineExceeded) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	var networkError net.Error
+	if errors.As(err, &networkError) {
+		return networkError.Timeout() || networkError.Temporary()
+	}
+	var protocolError *textproto.Error
+	return errors.As(err, &protocolError) && protocolError.Code >= 400 && protocolError.Code < 500
 }
 
 func (s *ReminderService) sendMail(to, subject, body string) error {
@@ -315,7 +401,7 @@ func (s *ReminderService) sendMailWithAttachment(to, subject, body string, attac
 	if err != nil {
 		return err
 	}
-	if err := connection.SetDeadline(time.Now().Add(90 * time.Second)); err != nil {
+	if err := connection.SetDeadline(time.Now().Add(mailConnectionDeadline)); err != nil {
 		_ = connection.Close()
 		return err
 	}

@@ -1345,13 +1345,6 @@
     questions.value = questions.value.map(patchNote)
   }
 
-  const updateLocalQuestionWrongBook = (questionId: number) => {
-    const patchWrongBook = (item: PracticeQuestion) =>
-      item.id === questionId ? { ...item, inWrongBook: true } : item
-    allQuestions.value = allQuestions.value.map(patchWrongBook)
-    questions.value = questions.value.map(patchWrongBook)
-  }
-
   const buildCorrectAnswerText = (correctAnswer: string) => {
     if (isBlankQuestion(currentQuestionType.value) || isOpenQuestion(currentQuestionType.value)) {
       return correctAnswer || '-'
@@ -1571,8 +1564,45 @@
     try {
       const result = await fetchAddQuestionToWrongBook(bankId.value, questionId)
       if (result.inWrongBook) {
-        updateLocalQuestionWrongBook(questionId)
-        ElMessage.success(result.wrongBookName ? `已加入“${result.wrongBookName}”` : '已加入错题本')
+        const selectedAnswer = String(result.selectedOption || '').trim()
+        const correctAnswer = String(result.correctAnswer || currentQuestion.value.answer || '').trim()
+        questionAnswered.value = true
+        answerCorrect.value = false
+        answerText.value = buildCorrectAnswerText(correctAnswer)
+        answerAnalysis.value = String(currentQuestion.value.analysis || '').trim()
+        aiScore.value = undefined
+        aiFeedback.value = ''
+        selectedOptions.value = []
+        correctOptions.value =
+          isBlankQuestion(currentQuestionType.value) || isOpenQuestion(currentQuestionType.value)
+            ? []
+            : originalLabelsToDisplayLabels(resolveChoiceAnswerLabels(correctAnswer))
+        blankAnswer.value = isBlankQuestion(currentQuestionType.value) ? selectedAnswer : ''
+        if (isOpenQuestion(currentQuestionType.value)) {
+          const firstSlot = openAnswerSlots.value[0]
+          openSubAnswers.value = firstSlot ? { [firstSlot.key]: selectedAnswer } : {}
+        }
+        updateLocalQuestionResult(questionId, {
+          correct: false,
+          selectedOption: selectedAnswer,
+          correctAnswer,
+          analysis: answerAnalysis.value,
+          inWrongBook: true
+        })
+        saveCurrentQuestionState()
+        if (result.record) {
+          answerRecords.value = [
+            result.record,
+            ...answerRecords.value.filter((record) => record.id !== result.record?.id)
+          ].slice(0, 20)
+        } else {
+          await loadQuestionAnswerRecords()
+        }
+        ElMessage.success(
+          result.wrongBookName
+            ? `已记为作答错误并加入“${result.wrongBookName}”`
+            : '已记为作答错误并加入错题本'
+        )
       }
     } finally {
       wrongBookAdding.value = false

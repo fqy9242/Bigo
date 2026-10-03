@@ -4,7 +4,7 @@
       <div><h2>自定义错题本</h2></div>
       <div class="manager-actions">
         <label class="default-import-setting">
-          <span>默认导入</span>
+          <span>AI/图片录入默认</span>
           <ElSelect
             :model-value="defaultImportBookId"
             :loading="defaultImportSaving"
@@ -38,7 +38,7 @@
               {{ book.name }}
               <ElTag v-if="book.isDefault" size="small" effect="plain">系统</ElTag>
               <ElTag v-if="book.isImportDefault" size="small" type="success" effect="plain">
-                默认导入
+                录入默认
               </ElTag>
             </strong>
             <small>{{ book.itemCount }} 道待巩固 · {{ book.dueCount }} 道到期</small>
@@ -53,7 +53,7 @@
             <div class="title-row"
               ><h3>{{ selectedBook.name }}</h3
               ><ElTag v-if="selectedBook.isImportDefault" type="success" effect="plain"
-                >默认导入</ElTag
+                >录入默认</ElTag
               ><ElTag :type="selectedBook.reminderEnabled ? 'success' : 'info'" effect="plain">{{
                 selectedBook.reminderEnabled ? '定期复习已开启' : '未开启提醒'
               }}</ElTag></div

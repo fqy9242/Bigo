@@ -1,6 +1,10 @@
 package service
 
-import "testing"
+import (
+	"testing"
+
+	"bigo-backend-go/internal/model"
+)
 
 func TestNormalizeQuestionSearchInput(t *testing.T) {
 	page, size, keyword := normalizeQuestionSearchInput(-2, 500, "  TCP 三次握手  ")
@@ -93,5 +97,32 @@ func TestNormalizeAnswerRecordLimit(t *testing.T) {
 		if got := normalizeAnswerRecordLimit(test.input); got != test.want {
 			t.Fatalf("normalizeAnswerRecordLimit(%d): expected %d, got %d", test.input, test.want, got)
 		}
+	}
+}
+
+func TestMarkQuestionManuallyWrongCreatesProgressAndHistory(t *testing.T) {
+	progress := model.UserQuestionProgress{ID: 7, Completed: false}
+	question := model.QuestionItem{
+		ID:            23,
+		BankID:        11,
+		CorrectAnswer: "B",
+	}
+
+	record := markQuestionManuallyWrong(&progress, 3, question)
+
+	if !progress.Completed || progress.CorrectFlag == nil || *progress.CorrectFlag {
+		t.Fatalf("manual wrong-book capture must mark the question completed and wrong: %+v", progress)
+	}
+	if progress.UserID != 3 || progress.BankID != 11 || progress.QuestionID != 23 {
+		t.Fatalf("unexpected progress ownership: %+v", progress)
+	}
+	if progress.SelectedAnswer != manualWrongAnswerLabel {
+		t.Fatalf("expected an explicit offline-answer marker, got %q", progress.SelectedAnswer)
+	}
+	if record.UserID != 3 || record.BankID != 11 || record.QuestionID != 23 || record.Correct {
+		t.Fatalf("unexpected manual answer history: %+v", record)
+	}
+	if record.UserAnswer != manualWrongAnswerLabel || record.CorrectAnswer != "B" {
+		t.Fatalf("manual answer history must remain understandable: %+v", record)
 	}
 }

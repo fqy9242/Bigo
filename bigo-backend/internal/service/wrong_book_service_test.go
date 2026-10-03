@@ -23,6 +23,18 @@ func TestNormalizeReminderDaysSortsAndDeduplicates(t *testing.T) {
 	}
 }
 
+func TestBankQuestionCapturesUseSystemWrongBook(t *testing.T) {
+	if !wrongBookCaptureUsesSystemBook(wrongBookSourceAutomatic) {
+		t.Fatal("automatic practice mistakes must use the system wrong book")
+	}
+	if !wrongBookCaptureUsesSystemBook(wrongBookSourceManual) {
+		t.Fatal("manual practice captures must use the system wrong book")
+	}
+	if wrongBookCaptureUsesSystemBook(wrongBookSourceAI) {
+		t.Fatal("AI/image imports must keep using the user-selected import-default book")
+	}
+}
+
 func TestWrongBookReviewDateRangeUsesNaturalDays(t *testing.T) {
 	now := time.Date(2026, time.September, 16, 23, 45, 0, 0, time.Local)
 	tomorrow := time.Date(2026, time.September, 17, 0, 0, 0, 0, time.Local)

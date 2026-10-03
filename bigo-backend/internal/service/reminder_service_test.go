@@ -3,6 +3,8 @@ package service
 import (
 	"bytes"
 	"encoding/base64"
+	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -103,5 +105,74 @@ func TestReminderDueDayEndIncludesWholeCalendarDay(t *testing.T) {
 	want := time.Date(2026, time.September, 15, 0, 0, 0, 0, location)
 	if got := reminderDueDayEnd(now); !got.Equal(want) {
 		t.Fatalf("expected due day end %v, got %v", want, got)
+	}
+}
+
+func TestInitialReminderWorkerRunCatchesUpAfterSixThirty(t *testing.T) {
+	location := time.FixedZone("CST", 8*60*60)
+	before := time.Date(2026, time.October, 3, 6, 20, 0, 0, location)
+	after := time.Date(2026, time.October, 3, 9, 30, 0, 0, location)
+
+	if got, want := initialReminderWorkerRun(before), time.Date(2026, time.October, 3, 6, 30, 0, 0, location); !got.Equal(want) {
+		t.Fatalf("expected first run %v, got %v", want, got)
+	}
+	if got := initialReminderWorkerRun(after); !got.Equal(after) {
+		t.Fatalf("startup after 06:30 must immediately recover unsent reminders, got %v", got)
+	}
+}
+
+func TestNextReminderWorkerRunRetriesFailures(t *testing.T) {
+	location := time.FixedZone("CST", 8*60*60)
+	now := time.Date(2026, time.October, 3, 6, 32, 0, 0, location)
+
+	if got, want := nextReminderWorkerRun(now, true), now.Add(wrongBookReminderRetryDelay); !got.Equal(want) {
+		t.Fatalf("expected failed scan retry at %v, got %v", want, got)
+	}
+	if got, want := nextReminderWorkerRun(now, false), time.Date(2026, time.October, 4, 6, 30, 0, 0, location); !got.Equal(want) {
+		t.Fatalf("expected successful scan next day at %v, got %v", want, got)
+	}
+}
+
+type temporaryTimeoutError struct{}
+
+func (temporaryTimeoutError) Error() string   { return "temporary timeout" }
+func (temporaryTimeoutError) Timeout() bool   { return true }
+func (temporaryTimeoutError) Temporary() bool { return true }
+
+func TestRetryMailSendRetriesTransientNetworkFailure(t *testing.T) {
+	attempts := 0
+	var slept []time.Duration
+	err := retryMailSend(
+		func() error {
+			attempts++
+			if attempts < 3 {
+				return &net.OpError{Op: "write", Net: "tcp", Err: temporaryTimeoutError{}}
+			}
+			return nil
+		},
+		func(delay time.Duration) { slept = append(slept, delay) },
+		[]time.Duration{time.Second, 2 * time.Second},
+	)
+	if err != nil || attempts != 3 {
+		t.Fatalf("expected transient send to succeed on third attempt, attempts=%d err=%v", attempts, err)
+	}
+	if len(slept) != 2 || slept[0] != time.Second || slept[1] != 2*time.Second {
+		t.Fatalf("unexpected retry delays: %v", slept)
+	}
+}
+
+func TestRetryMailSendDoesNotRetryPermanentFailure(t *testing.T) {
+	attempts := 0
+	want := errors.New("authentication failed")
+	err := retryMailSend(
+		func() error {
+			attempts++
+			return want
+		},
+		func(time.Duration) { t.Fatal("permanent failure must not sleep") },
+		[]time.Duration{time.Second, 2 * time.Second},
+	)
+	if !errors.Is(err, want) || attempts != 1 {
+		t.Fatalf("expected one permanent-failure attempt, attempts=%d err=%v", attempts, err)
 	}
 }

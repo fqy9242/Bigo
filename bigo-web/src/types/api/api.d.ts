@@ -196,6 +196,11 @@ declare namespace Api {
       inWrongBook: boolean
       wrongBookId: number
       wrongBookName: string
+      completed: boolean
+      correct: boolean
+      selectedOption: string
+      correctAnswer: string
+      record?: QuestionAnswerRecord
     }
 
     interface WrongBook {

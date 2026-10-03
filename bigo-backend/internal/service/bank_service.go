@@ -48,10 +48,11 @@ type BankService struct{}
 var DefaultBankService = &BankService{}
 
 const (
-	maxAIImportFileSize  = 8 << 20
-	maxAIAnswerFillBatch = 50
-	maxPaperImageSize    = 12 << 20
-	maxPaperImagePixels  = 40_000_000
+	maxAIImportFileSize    = 8 << 20
+	maxAIAnswerFillBatch   = 50
+	maxPaperImageSize      = 12 << 20
+	maxPaperImagePixels    = 40_000_000
+	manualWrongAnswerLabel = "未在系统作答（手动标记为错题）"
 )
 
 type bigoQuestionExportPayload struct {
@@ -1070,31 +1071,122 @@ func (s *BankService) AddQuestionToWrongBook(userID int64, bankID int64, questio
 	if _, err := s.ensureBankReadable(userID, bankID); err != nil {
 		return nil, err
 	}
-	if _, err := s.getBankQuestion(bankID, questionID); err != nil {
+	question, err := s.getBankQuestion(bankID, questionID)
+	if err != nil {
 		return nil, err
 	}
-
-	bookmark := model.UserWrongQuestionBookmark{
-		UserID:     userID,
-		BankID:     bankID,
-		QuestionID: questionID,
-	}
-	if err := repository.DB.
-		Where("user_id = ? AND bank_id = ? AND question_id = ?", userID, bankID, questionID).
-		FirstOrCreate(&bookmark).Error; err != nil {
-		return nil, err
-	}
-	targetBook, err := DefaultWrongBookService.AddQuestionToImportBook(userID, bankID, questionID)
+	targetBook, err := DefaultWrongBookService.ensureCaptureBook(userID, wrongBookSourceManual)
 	if err != nil {
 		return nil, err
 	}
 
+	wasCompleted := false
+	markedWrong := false
+	var createdRecord *model.UserQuestionAnswerRecord
+	if err := repository.DB.Transaction(func(tx *gorm.DB) error {
+		bookmark := model.UserWrongQuestionBookmark{
+			UserID:     userID,
+			BankID:     bankID,
+			QuestionID: questionID,
+		}
+		bookmarkResult := tx.
+			Where("user_id = ? AND bank_id = ? AND question_id = ?", userID, bankID, questionID).
+			FirstOrCreate(&bookmark)
+		if bookmarkResult.Error != nil {
+			return bookmarkResult.Error
+		}
+
+		var progress model.UserQuestionProgress
+		progressErr := tx.
+			Where("user_id = ? AND bank_id = ? AND question_id = ?", userID, bankID, questionID).
+			First(&progress).Error
+		if progressErr != nil && !errors.Is(progressErr, gorm.ErrRecordNotFound) {
+			return progressErr
+		}
+		wasCompleted = progressErr == nil && progress.Completed
+		alreadyMarkedWrong := bookmarkResult.RowsAffected == 0 &&
+			progressErr == nil &&
+			progress.Completed &&
+			progress.CorrectFlag != nil &&
+			!*progress.CorrectFlag &&
+			progress.SelectedAnswer == manualWrongAnswerLabel
+		markedWrong = !alreadyMarkedWrong
+		if markedWrong {
+			answerRecord := markQuestionManuallyWrong(&progress, userID, question)
+			if errors.Is(progressErr, gorm.ErrRecordNotFound) {
+				if err := tx.Create(&progress).Error; err != nil {
+					return err
+				}
+			} else if err := tx.Save(&progress).Error; err != nil {
+				return err
+			}
+			if err := tx.Create(&answerRecord).Error; err != nil {
+				return err
+			}
+			createdRecord = &answerRecord
+			if err := DefaultDailyQuestionService.MarkProgressIfAssigned(tx, userID, bankID, questionID); err != nil {
+				return err
+			}
+		}
+
+		_, err := DefaultWrongBookService.upsertLinkedQuestion(
+			tx,
+			userID,
+			*targetBook,
+			question,
+			wrongBookSourceManual,
+			markedWrong,
+		)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	if markedWrong {
+		if err := s.refreshUserPracticeStats(userID, !wasCompleted); err != nil {
+			return nil, err
+		}
+	}
+
 	return &dto.WrongBookStatusVO{
-		QuestionID:    questionID,
-		InWrongBook:   true,
-		WrongBookID:   targetBook.ID,
-		WrongBookName: targetBook.Name,
+		QuestionID:     questionID,
+		InWrongBook:    true,
+		WrongBookID:    targetBook.ID,
+		WrongBookName:  targetBook.Name,
+		Completed:      true,
+		Correct:        false,
+		SelectedOption: manualWrongAnswerLabel,
+		CorrectAnswer:  question.CorrectAnswer,
+		Record:         toQuestionAnswerRecordVOOrNil(createdRecord),
 	}, nil
+}
+
+func toQuestionAnswerRecordVOOrNil(record *model.UserQuestionAnswerRecord) *dto.QuestionAnswerRecordVO {
+	if record == nil {
+		return nil
+	}
+	return toQuestionAnswerRecordVO(*record)
+}
+
+func markQuestionManuallyWrong(
+	progress *model.UserQuestionProgress,
+	userID int64,
+	question model.QuestionItem,
+) model.UserQuestionAnswerRecord {
+	wrong := false
+	progress.UserID = userID
+	progress.BankID = question.BankID
+	progress.QuestionID = question.ID
+	progress.Completed = true
+	progress.CorrectFlag = &wrong
+	progress.SelectedAnswer = manualWrongAnswerLabel
+	return model.UserQuestionAnswerRecord{
+		UserID:        userID,
+		BankID:        question.BankID,
+		QuestionID:    question.ID,
+		UserAnswer:    manualWrongAnswerLabel,
+		Correct:       false,
+		CorrectAnswer: question.CorrectAnswer,
+	}
 }
 
 func (s *BankService) ImportQuestions(userID int64, bankID int64, file *multipart.FileHeader) (*dto.QuestionImportResultVO, error) {

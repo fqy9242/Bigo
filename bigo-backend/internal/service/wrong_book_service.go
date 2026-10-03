@@ -920,7 +920,7 @@ func (s *WrongBookService) ReviewItem(userID, bookID, itemID int64, correct bool
 func (s *WrongBookService) RecordQuestionResult(userID, bankID, questionID int64, correct bool) error {
 	now := time.Now()
 	if !correct {
-		book, err := s.ensureDefaultImportBook(userID)
+		book, err := s.ensureCaptureBook(userID, wrongBookSourceAutomatic)
 		if err != nil {
 			return err
 		}
@@ -951,22 +951,6 @@ func (s *WrongBookService) RecordQuestionResult(userID, bankID, questionID int64
 	}
 	return nil
 }
-
-func (s *WrongBookService) AddQuestionToImportBook(userID, bankID, questionID int64) (*model.WrongBook, error) {
-	book, err := s.ensureDefaultImportBook(userID)
-	if err != nil {
-		return nil, err
-	}
-	question, err := DefaultBankService.getBankQuestion(bankID, questionID)
-	if err != nil {
-		return nil, err
-	}
-	if _, err = s.upsertLinkedQuestion(repository.DB, userID, *book, question, wrongBookSourceManual, true); err != nil {
-		return nil, err
-	}
-	return book, nil
-}
-
 func (s *WrongBookService) AIHistory(userID, bookID int64) ([]dto.WrongBookAIMessageVO, error) {
 	if _, err := s.ensureBookOwner(userID, bookID); err != nil {
 		return nil, err
@@ -1295,6 +1279,17 @@ func (s *WrongBookService) ensureDefaultImportBook(userID int64) (*model.WrongBo
 	}
 	defaultBook.IsImportDefault = true
 	return defaultBook, nil
+}
+
+func (s *WrongBookService) ensureCaptureBook(userID int64, source string) (*model.WrongBook, error) {
+	if wrongBookCaptureUsesSystemBook(source) {
+		return s.ensureDefaultBook(userID)
+	}
+	return s.ensureDefaultImportBook(userID)
+}
+
+func wrongBookCaptureUsesSystemBook(source string) bool {
+	return source == wrongBookSourceAutomatic || source == wrongBookSourceManual
 }
 
 func setDefaultImportBook(db *gorm.DB, userID, bookID int64) error {
