@@ -132,8 +132,18 @@
           </div>
 
           <div class="practice-actions mt-4">
-            <ElCheckbox v-model="memorizeMode">背题模式</ElCheckbox>
-            <ElCheckbox v-model="autoNextOnCorrect">答对自动下一题</ElCheckbox>
+            <div class="practice-preferences">
+              <ElCheckbox v-model="memorizeMode">背题模式</ElCheckbox>
+              <ElCheckbox
+                :model-value="shuffleOptions"
+                :disabled="answering"
+                title="关闭后按题库原始顺序显示选项"
+                @change="setShuffleOptions"
+              >
+                打乱选项
+              </ElCheckbox>
+              <ElCheckbox v-model="autoNextOnCorrect">答对自动下一题</ElCheckbox>
+            </div>
             <div class="practice-nav">
               <ElButton :disabled="answering || !canGoPreviousQuestion" @click="goPreviousQuestion">
                 <ElIcon><ArrowLeft /></ElIcon>
@@ -428,6 +438,7 @@
   }
 
   interface PracticeAnswerState {
+    // Keep cached choice labels in the original question order across preference changes.
     selectedOptions: string[]
     correctOptions: string[]
     blankAnswer: string
@@ -518,6 +529,10 @@
   const answerRecords = ref<Api.Bigo.QuestionAnswerRecord[]>([])
   const answerHistoryExpanded = ref<string[]>([])
   const autoNextOnCorrect = ref(true)
+  const shuffleOptions = ref(true)
+  const shuffleStorageKey = computed(
+    () => `bigo.practice.shuffleOptions:user=${Number(userStore.info?.userId || 0)}`
+  )
   const memorizeStorageKey = 'bigo.practice.memorizeMode'
   const memorizeMode = ref(
     typeof window !== 'undefined' && window.localStorage.getItem(memorizeStorageKey) === 'true'
@@ -726,6 +741,9 @@
   }
 
   const optionOrderFor = (question: PracticeQuestion, optionCount: number) => {
+    if (!shuffleOptions.value) {
+      return Array.from({ length: optionCount }, (_, index) => index)
+    }
     const key = `${questionStateKey(question) || question.id || 'unknown'}:${optionCount}`
     const cached = optionOrderCache.value[key]
     if (cached && cached.length === optionCount) {
@@ -898,8 +916,8 @@
   }
 
   const captureQuestionState = (): PracticeAnswerState => ({
-    selectedOptions: [...selectedOptions.value],
-    correctOptions: [...correctOptions.value],
+    selectedOptions: displayLabelsToOriginalLabels(selectedOptions.value),
+    correctOptions: displayLabelsToOriginalLabels(correctOptions.value),
     blankAnswer: blankAnswer.value,
     openSubAnswers: { ...openSubAnswers.value },
     questionAnswered: questionAnswered.value,
@@ -923,10 +941,10 @@
     const choiceLabels =
       isBlankQuestion(type) || isOpenQuestion(type)
         ? []
-        : originalLabelsToDisplayLabels(resolveChoiceAnswerLabels(correctAnswer))
+        : resolveChoiceAnswerLabels(correctAnswer)
 
     return {
-      selectedOptions: selectedAnswer ? originalLabelsToDisplayLabels(parseOptionLabels(selectedAnswer)) : [],
+      selectedOptions: selectedAnswer ? parseOptionLabels(selectedAnswer) : [],
       correctOptions: choiceLabels,
       blankAnswer: isBlankQuestion(type) ? selectedAnswer : '',
       openSubAnswers: {},
@@ -975,13 +993,20 @@
       return
     }
 
-    selectedOptions.value = [...state.selectedOptions]
-    correctOptions.value = [...state.correctOptions]
+    selectedOptions.value = originalLabelsToDisplayLabels(state.selectedOptions)
+    correctOptions.value = originalLabelsToDisplayLabels(state.correctOptions)
     blankAnswer.value = state.blankAnswer
     openSubAnswers.value = { ...state.openSubAnswers }
     questionAnswered.value = state.questionAnswered
     answerCorrect.value = state.answerCorrect
-    answerText.value = state.answerText
+    answerText.value =
+      state.questionAnswered && isChoiceQuestion(currentQuestionType.value)
+        ? buildCorrectAnswerText(
+            state.correctOptions.length
+              ? joinOptionLabels(state.correctOptions)
+              : String(currentQuestion.value.correctAnswer || currentQuestion.value.answer || '').trim()
+          )
+        : state.answerText
     answerAnalysis.value = state.answerAnalysis
     aiScore.value = state.aiScore
     aiFeedback.value = state.aiFeedback
@@ -1026,6 +1051,23 @@
       return window.localStorage
     } catch {
       return undefined
+    }
+  }
+
+  const setShuffleOptions = (value: string | number | boolean, persist = true) => {
+    if (answering.value) return
+    const enabled = value === true
+    if (enabled !== shuffleOptions.value) {
+      saveCurrentQuestionState()
+      shuffleOptions.value = enabled
+      restoreCurrentQuestionState()
+    }
+    if (persist) {
+      try {
+        getPracticeStorage()?.setItem(shuffleStorageKey.value, String(enabled))
+      } catch {
+        // The preference still applies for this session when storage is unavailable.
+      }
     }
   }
 
@@ -2005,6 +2047,18 @@
   }
 
   watch(
+    shuffleStorageKey,
+    (key) => {
+      try {
+        setShuffleOptions(getPracticeStorage()?.getItem(key) !== 'false', false)
+      } catch {
+        setShuffleOptions(true, false)
+      }
+    },
+    { immediate: true }
+  )
+
+  watch(
     () => route.query,
     (query) => {
       if (!practiceViewActive.value || route.name !== 'UserPractice') return
@@ -2330,6 +2384,7 @@
 
   .practice-actions {
     display: flex;
+    flex-wrap: wrap;
     gap: 12px;
     align-items: center;
     justify-content: space-between;
@@ -2337,6 +2392,17 @@
     border: 1px solid var(--art-border-color);
     border-radius: 10px;
     background: #f8fafc;
+  }
+
+  .practice-preferences {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    align-items: center;
+  }
+
+  .practice-preferences :deep(.el-checkbox) {
+    margin-right: 0;
   }
 
   .practice-nav {
