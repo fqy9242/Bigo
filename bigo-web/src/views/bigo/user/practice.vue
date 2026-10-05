@@ -20,8 +20,15 @@
           <ElSpace class="practice-header-actions" wrap>
             <ElButton @click="openAnswerSheet">答题卡</ElButton>
             <ElButton @click="openNotesDrawer">我的笔记</ElButton>
-            <ElButton @click="openModeDialog">刷题模式</ElButton>
-            <ElButton type="danger" plain @click="resetPractice">从头再来</ElButton>
+            <ElButton :disabled="answering" @click="openModeDialog">刷题模式</ElButton>
+            <ElButton
+              :type="practiceMode === 'wrong' ? 'primary' : 'danger'"
+              plain
+              :disabled="answering"
+              @click="resetPractice"
+            >
+              {{ practiceMode === 'wrong' ? '重练本轮错题' : '从头再来' }}
+            </ElButton>
           </ElSpace>
         </div>
       </template>
@@ -44,6 +51,15 @@
                 <ElTag effect="plain" type="info">{{ questionChapter(currentQuestion) }}</ElTag>
               </div>
               <div class="flex items-center gap-1">
+                <ElButton
+                  v-if="questionAnswered"
+                  link
+                  type="primary"
+                  :disabled="answering"
+                  @click="retryCurrentQuestion"
+                >
+                  重新作答
+                </ElButton>
                 <ElButton
                   link
                   type="warning"
@@ -625,6 +641,7 @@
   })
 
   const modeDetailText = computed(() => {
+    if (practiceMode.value === 'wrong') return '本轮重做，保留历史记录'
     if (practiceMode.value === 'type' && typeFilter.value) {
       return questionTypeLabel(typeFilter.value)
     }
@@ -634,10 +651,25 @@
     return ''
   })
 
+  const getPracticeQuestionResult = (question: PracticeQuestion) => {
+    if (practiceMode.value !== 'wrong') {
+      return { completed: question.completed === true, correct: question.correct }
+    }
+    if (question.id === currentQuestion.value.id && questionAnswered.value) {
+      return { completed: true, correct: answerCorrect.value }
+    }
+    const state = answerStateCache.value[questionStateKey(question)]
+    return {
+      completed: state?.questionAnswered === true,
+      correct: state?.questionAnswered ? state.answerCorrect : undefined
+    }
+  }
+
   const practiceStats = computed(() => {
     const total = questions.value.length
-    const correct = questions.value.filter((item) => item.correct === true).length
-    const wrong = questions.value.filter((item) => item.correct === false).length
+    const results = questions.value.map(getPracticeQuestionResult)
+    const correct = results.filter((item) => item.correct === true).length
+    const wrong = results.filter((item) => item.correct === false).length
     const answered = correct + wrong
     const remaining = Math.max(total - answered, 0)
     const accuracy = answered > 0 ? (correct / answered) * 100 : 0
@@ -657,7 +689,9 @@
   const canGoPreviousQuestion = computed(() => currentIndex.value > 0)
 
   const nextUnansweredIndex = computed(() => {
-    return questions.value.findIndex((item, index) => index !== currentIndex.value && item.completed !== true)
+    return questions.value.findIndex(
+      (item, index) => index !== currentIndex.value && !getPracticeQuestionResult(item).completed
+    )
   })
 
   const canGoForwardQuestion = computed(() => {
@@ -926,7 +960,7 @@
     if (!bankId.value || !questionId) {
       return ''
     }
-    return `${bankId.value}:${questionId}`
+    return `${bankId.value}:${questionId}${practiceMode.value === 'wrong' ? ':wrong' : ''}`
   }
 
   const captureQuestionState = (): PracticeAnswerState => ({
@@ -992,7 +1026,7 @@
 
     const state = captureQuestionState()
     const nextCache = { ...answerStateCache.value }
-    if (hasQuestionStateContent(state)) {
+    if (hasQuestionStateContent(state) || Object.hasOwn(nextCache, key)) {
       nextCache[key] = state
     } else {
       delete nextCache[key]
@@ -1031,7 +1065,41 @@
   const restoreCurrentQuestionState = () => {
     const key = questionStateKey()
     const cachedState = key ? answerStateCache.value[key] : undefined
-    restoreQuestionState(cachedState || buildCompletedQuestionState(currentQuestion.value))
+    const completedState =
+      practiceMode.value === 'wrong' ? undefined : buildCompletedQuestionState(currentQuestion.value)
+    restoreQuestionState(cachedState || completedState)
+  }
+
+  const retryCurrentQuestion = () => {
+    const key = questionStateKey()
+    if (!key || answering.value || resettingPracticeSession.value) return
+    resetQuestionState()
+    memorizeMode.value = false
+    answerHistoryExpanded.value = []
+    // An explicit blank attempt must survive navigation without restoring the last saved result.
+    answerStateCache.value = { ...answerStateCache.value, [key]: captureQuestionState() }
+    pauseQuestionTimer()
+    timedQuestionId = 0
+    resetQuestionTimer(Number(currentQuestion.value.id))
+    persistCurrentPracticePosition()
+  }
+
+  const startWrongReviewRound = (options: { discardDrafts?: boolean } = {}) => {
+    if (practiceMode.value !== 'wrong') return
+    answerHistoryExpanded.value = []
+    const prefix = `${bankId.value}:`
+    answerStateCache.value = Object.fromEntries(
+      Object.entries(answerStateCache.value).filter(([key, state]) => {
+        const isCurrentReview = key.startsWith(prefix) && key.endsWith(':wrong')
+        return !isCurrentReview || (!options.discardDrafts && !state.questionAnswered)
+      })
+    )
+    if (questionAnswered.value || options.discardDrafts) {
+      resetQuestionState()
+      pauseQuestionTimer()
+      timedQuestionId = 0
+      resetQuestionTimer(Number(currentQuestion.value.id || 0))
+    }
   }
 
   const clearCurrentBankAnswerStates = () => {
@@ -1871,17 +1939,34 @@
     if (index === currentIndex.value) {
       return 'is-current'
     }
-    if (item.correct === true) {
+    const result = getPracticeQuestionResult(item)
+    if (result.correct === true) {
       return 'is-correct'
     }
-    if (item.correct === false) {
+    if (result.correct === false) {
       return 'is-wrong'
     }
     return 'is-default'
   }
 
   const resetPractice = async () => {
-    if (!bankId.value) {
+    if (!bankId.value || answering.value || resettingPracticeSession.value) {
+      return
+    }
+
+    if (practiceMode.value === 'wrong') {
+      resettingPracticeSession.value = true
+      try {
+        startWrongReviewRound({ discardDrafts: true })
+        memorizeMode.value = false
+        await loadBankDetail({ preserveState: false })
+        currentIndex.value = 0
+        restoreCurrentQuestionState()
+        persistCurrentPracticePosition()
+        answerSheetVisible.value = false
+      } finally {
+        resettingPracticeSession.value = false
+      }
       return
     }
 
@@ -2018,19 +2103,14 @@
       draftType.value = availableTypes.value[0]
     }
 
-    practiceMode.value = draftMode.value
-    typeFilter.value = draftMode.value === 'type' ? draftType.value : undefined
-    chapterFilter.value = draftMode.value === 'chapter' ? draftChapter.value : undefined
-
     modeDialogVisible.value = false
-    saveCurrentQuestionState()
     await router.replace({
       name: 'UserPractice',
       params: { bankId: String(bankId.value) },
       query: buildPracticeModeQuery(route.query, {
-        mode: practiceMode.value,
-        type: typeFilter.value,
-        chapter: chapterFilter.value
+        mode: draftMode.value,
+        type: draftMode.value === 'type' ? draftType.value : undefined,
+        chapter: draftMode.value === 'chapter' ? draftChapter.value : undefined
       })
     })
     refreshQuestions()
@@ -2051,13 +2131,16 @@
     const type = String(query.type || '').trim()
     const chapter = String(query.chapter || '').trim()
 
+    // Save under the outgoing mode before changing the cache scope.
+    if (!resettingPracticeSession.value && allQuestions.value.length > 0) saveCurrentQuestionState()
+    const enteringWrongReview = mode === 'wrong' && practiceMode.value !== 'wrong'
     practiceMode.value = mode
     typeFilter.value = type || undefined
     chapterFilter.value = chapter || undefined
 
     if (resettingPracticeSession.value) return
+    if (enteringWrongReview) startWrongReviewRound()
     if (allQuestions.value.length > 0) {
-      saveCurrentQuestionState()
       refreshQuestions()
       restoreCurrentQuestionState()
     }
@@ -2164,7 +2247,11 @@
     if (wasPracticeViewDeactivated && route.name === 'UserPractice') {
       wasPracticeViewDeactivated = false
       applyPracticeRouteQuery(route.query)
-      if (practiceMode.value === 'daily' || Number(bankDetail.value?.id || 0) !== bankId.value) {
+      if (practiceMode.value === 'wrong') {
+        startWrongReviewRound()
+        restoreCurrentQuestionState()
+        void loadBankDetail()
+      } else if (practiceMode.value === 'daily' || Number(bankDetail.value?.id || 0) !== bankId.value) {
         void loadBankDetail()
       } else {
         void loadQuestionAnswerRecords()

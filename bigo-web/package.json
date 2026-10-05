@@ -19,6 +19,7 @@
     "test:bigo:paper-center": "tsx scripts/bigo-paper-center.test.ts",
     "test:bigo:practice-route": "tsx scripts/bigo-practice-route.test.ts",
     "test:bigo:practice-submit": "tsx scripts/bigo-practice-submit.test.ts",
+    "test:bigo:practice-retry": "tsx scripts/bigo-practice-retry.test.ts",
     "test:bigo:shortcuts": "tsx scripts/bigo-shortcut.test.ts",
     "test:bigo:header-layout": "tsx scripts/bigo-header-tools-layout.test.ts",
     "test:bigo:translation": "tsx scripts/bigo-translation-result.test.ts",
