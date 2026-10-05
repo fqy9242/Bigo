@@ -80,10 +80,14 @@ export function handleError(error: AxiosError<ErrorResponse>): never {
   }
 
   if (error.code === 'ECONNABORTED' || error.code === 'ETIMEDOUT') {
-    throw new HttpError($t('httpMsg.requestTimeout'), ApiStatus.requestTimeout, {
-      url: error.config?.url,
-      method: error.config?.method?.toUpperCase()
-    })
+    throw new HttpError(
+      error.config?.timeoutErrorMessage || $t('httpMsg.requestTimeout'),
+      ApiStatus.requestTimeout,
+      {
+        url: error.config?.url,
+        method: error.config?.method?.toUpperCase()
+      }
+    )
   }
 
   const statusCode = error.response?.status

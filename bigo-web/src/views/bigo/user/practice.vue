@@ -127,8 +127,11 @@
               :disabled="answering || questionAnswered || memorizeMode"
               @click="submitOpenAnswer"
             >
-              提交 AI 判分
+              {{ answering ? 'AI 正在判分，请稍候' : '提交 AI 判分' }}
             </ElButton>
+            <p v-if="answering" class="mt-2 text-sm text-[var(--el-text-color-secondary)]">
+              AI 判分可能需要一些时间，请勿重复提交。
+            </p>
           </div>
 
           <div class="practice-actions mt-4">
@@ -155,6 +158,15 @@
               </ElButton>
             </div>
           </div>
+
+          <ElAlert
+            v-if="submitError"
+            class="mt-4"
+            type="error"
+            :title="submitError"
+            :closable="false"
+            show-icon
+          />
 
           <div v-if="questionAnswered || memorizeMode" class="answer-result mt-4">
             <ElAlert
@@ -525,6 +537,7 @@
   const aiScore = ref<number>()
   const aiFeedback = ref('')
   const answering = ref(false)
+  const submitError = ref('')
   const answerRecordsLoading = ref(false)
   const answerRecords = ref<Api.Bigo.QuestionAnswerRecord[]>([])
   const answerHistoryExpanded = ref<string[]>([])
@@ -898,6 +911,7 @@
     blankAnswer.value = ''
     openSubAnswers.value = {}
     questionAnswered.value = false
+    submitError.value = ''
     answerCorrect.value = false
     answerText.value = ''
     answerAnalysis.value = ''
@@ -1467,6 +1481,7 @@
     }
 
     answering.value = true
+    submitError.value = ''
     try {
       const result = await fetchSubmitQuestion(bankId.value, currentQuestion.value.id, {
         selectedOption: payload.selectedOption,
@@ -1520,6 +1535,8 @@
           goNextQuestion({ fromQuestionId: answeredQuestionId, silent: true })
         }, 500)
       }
+    } catch (error) {
+      submitError.value = error instanceof Error ? error.message : '提交失败，请稍后重试。'
     } finally {
       answering.value = false
     }

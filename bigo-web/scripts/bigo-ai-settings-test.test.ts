@@ -11,7 +11,7 @@ const viewSource = fs.readFileSync(
 )
 
 const testRequest = apiSource.match(
-  /export function fetchTestAIProfile[\s\S]*?request\.post[\s\S]*?\n\s*}\)\n}/
+  /export function fetchTestAIProfile[\s\S]*?request\.post[\s\S]*?\r?\n\s*}\)\r?\n}/
 )?.[0]
 
 assert.ok(testRequest, '必须保留 AI 配置测试请求')
