@@ -278,4 +278,44 @@ assert.equal(returning.questionAnswered.value, false, '离开错题页再进入�
 assert.equal(bankReloads, 1, '重新进入错题页应读取最新错题列表')
 assert.equal(returning.answerRecords.value.length, 1)
 
+const syncing = createEnvironment()
+syncing.practiceMode.value = 'sequential'
+syncing.restoreCurrentQuestionState()
+syncing.aiContent.value = '已经生成的讲解'
+syncing.saveCurrentQuestionState()
+const historicalKey = syncing.questionStateKey()
+syncing.practiceMode.value = 'wrong'
+syncing.restoreCurrentQuestionState()
+syncing.questions = { value: [...syncing.allQuestions.value] }
+syncing.dailyAssignmentQuestions = { value: [] }
+syncing.updateLocalQuestionResult = loadHandler('updateLocalQuestionResult', syncing)
+syncing.updateLocalQuestionResult(11, {
+  correct: true,
+  selectedOption: 'A',
+  correctAnswer: 'A',
+  inWrongBook: false
+})
+syncing.currentQuestion.value = syncing.allQuestions.value[0]
+syncing.practiceMode.value = 'sequential'
+syncing.restoreCurrentQuestionState()
+assert.equal(syncing.answerCorrect.value, true, '错题重做后普通练习不得继续展示旧的错误结果')
+assert.equal(syncing.aiContent.value, '已经生成的讲解', '同步判分结果不得丢失已有讲解')
+syncing.retryCurrentQuestion = loadHandler('retryCurrentQuestion', syncing)
+syncing.retryCurrentQuestion()
+syncing.selectedOptions.value = ['B']
+syncing.saveCurrentQuestionState()
+syncing.practiceMode.value = 'wrong'
+syncing.updateLocalQuestionResult(11, {
+  correct: true,
+  selectedOption: 'A',
+  correctAnswer: 'A',
+  inWrongBook: false
+})
+assert.equal(syncing.answerStateCache.value[historicalKey].questionAnswered, false)
+assert.deepEqual(
+  syncing.answerStateCache.value[historicalKey].selectedOptions,
+  ['B'],
+  '不得覆盖尚未提交的普通练习草稿'
+)
+
 console.log('Bigo wrong-question retry state regression tests passed')

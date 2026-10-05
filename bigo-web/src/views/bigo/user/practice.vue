@@ -1448,6 +1448,25 @@
       }
       return item
     })
+    if (practiceMode.value === 'wrong') {
+      const normalKey = `${bankId.value}:${questionId}`
+      const previousState = answerStateCache.value[normalKey]
+      const updatedQuestion = allQuestions.value.find((item) => item.id === questionId)
+      // Keep completed history views current without overwriting an unfinished normal-mode draft.
+      if (previousState?.questionAnswered && updatedQuestion) {
+        const updatedState = buildCompletedQuestionState(updatedQuestion)
+        if (updatedState) {
+          answerStateCache.value = {
+            ...answerStateCache.value,
+            [normalKey]: {
+              ...updatedState,
+              aiContent: previousState.aiContent,
+              aiError: previousState.aiError
+            }
+          }
+        }
+      }
+    }
   }
 
   const updateLocalQuestionNote = (questionId: number, note?: Api.Bigo.QuestionNote) => {
