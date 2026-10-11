@@ -1781,7 +1781,7 @@ func buildPaperGradePrompt(questions []aiPaperQuestion) string {
 1. 必须为下列每个 questionId 返回且只返回一条结果，不得改写、编造或省略 questionId。
 2. 先依据答卷上的题号匹配作答；答卷图像按上传页码排列。不要把印刷题干误认为学生答案。
 3. 系统会优先提供扫描增强图，增强不可用或重试时会提供原图。不得把阴影、纸张纹理或增强伪影当成作答；遇到看不清或可能因增强而丢失的浅色笔迹时不要猜，应降低 confidence 并提示人工核对。
-4. single、multi、judge 有参考答案时按参考答案严格判定；open、blank 可按语义和关键步骤给部分分。
+4. single、multi、judge 有参考答案时按参考答案严格判定；选择题 recognizedAnswer 只填选项字母（如 D 或 A,C），不要附带选项内容。D 与参考答案 D. 4 表示同一个选项。open、blank 可按语义和关键步骤给部分分。
 5. 客观题参考答案标记为 [未设置] 时，必须根据题干和选项独立求解后判断学生答案；feedback 必须明确这是 AI 独立判断，不得声称学生作答符合参考答案，并建议人工核对。
 6. score 必须在 0 到该题 maxScore 之间；maxScore=0 的题不计分，score 必须为 0，但仍需识别答案。
 7. 参考答案只是开放题的评分参考，不要求逐字一致；不得引入题目以外的评分标准。

@@ -33,6 +33,8 @@
       </button>
     </section>
 
+    <PaperGradeTasks @completed="loadPapers" />
+
     <section class="paper-panel">
       <div class="toolbar">
         <ElInput
@@ -127,6 +129,7 @@
   import { Clock, Delete, Document, Download, Refresh, Search, View } from '@element-plus/icons-vue'
   import { fetchDeletePaper, fetchPaperPdf, fetchPapers } from '@/api/bigo'
   import PaperGradeHistory from '@/components/business/paper-grade-history/index.vue'
+  import PaperGradeTasks from '@/components/business/paper-grade-tasks/index.vue'
   import { buildPaperDownloadFilename } from '@/utils/bigo/wrong-book'
 
   defineOptions({ name: 'UserPapers' })

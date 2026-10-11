@@ -46,6 +46,12 @@ func main() {
 		effectiveAI.Multimodal.MaskedAPIKey(),
 	)
 	service.InitStorageService(cfg.Storage)
+	if repaired, err := service.RepairStoredObjectivePaperGrades(); err != nil {
+		log.Printf("Stored objective grade repair failed: %v", err)
+	} else {
+		log.Printf("Stored objective grades repaired: %d", repaired)
+	}
+	service.DefaultPaperGradeTaskService.Start()
 	service.InitReminderService(cfg.Email)
 	service.DefaultReminderService.Start()
 	service.DefaultTodoService.StartReminderWorker()
@@ -90,6 +96,9 @@ func main() {
 
 			paperGradeHandler := handler.NewPaperGradeHandler()
 			paperGradeHandler.RegisterRoutes(protectedV1)
+
+			paperGradeTaskHandler := handler.NewPaperGradeTaskHandler()
+			paperGradeTaskHandler.RegisterRoutes(protectedV1)
 
 			// 注册 AI 阅卷规则管理路由
 			gradingRuleHandler := handler.NewGradingRuleHandler()

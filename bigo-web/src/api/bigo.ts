@@ -1,6 +1,7 @@
 import request from '@/utils/http'
 import { normalizeTranslationResult } from '@/utils/bigo/translation'
 import { useUserStore } from '@/store/modules/user'
+import { createPaperGradeRequestKey, waitForPaperGradeTask } from '@/utils/bigo/paper-grade-task'
 
 export function fetchHomeStats() {
   return request.get<Api.Bigo.HomeStats>({
@@ -409,21 +410,91 @@ export function fetchPaperById(paperId: number) {
   })
 }
 
-export function fetchGradeUnifiedPaperImages(paperId: number, images: File[]) {
+export function fetchSubmitPaperGradeTask(
+  paperId: number,
+  images: File[],
+  requestKey = createPaperGradeRequestKey()
+) {
   const formData = new FormData()
   images.forEach((image) => {
     formData.append('answerImages', image)
   })
   formData.append('confirmExternalAI', 'true')
 
-  return request.post<Api.Bigo.PaperGradeResult>({
-    url: `/papers/${paperId}/grade`,
+  return request.post<Api.Bigo.PaperGradeTask>({
+    url: `/papers/${paperId}/grade-tasks`,
     data: formData,
-    timeout: 600000,
+    timeout: 180000,
     headers: {
-      'Content-Type': 'multipart/form-data'
+      'Content-Type': 'multipart/form-data',
+      'Idempotency-Key': requestKey
     }
   })
+}
+
+export function fetchPaperGradeTasks(params: {
+  paperId?: number
+  page?: number
+  pageSize?: number
+}) {
+  return request.get<Api.Bigo.PaperGradeTaskPage>({
+    url: '/paper-grade-tasks',
+    params,
+    showErrorMessage: false
+  })
+}
+
+export function fetchPaperGradeTask(taskId: number) {
+  return request.get<Api.Bigo.PaperGradeTask>({
+    url: `/paper-grade-tasks/${taskId}`,
+    showErrorMessage: false
+  })
+}
+
+export function fetchSubmitPaperRegradeTask(
+  gradeId: number,
+  requestKey = createPaperGradeRequestKey()
+) {
+  return request.post<Api.Bigo.PaperGradeTask>({
+    url: `/paper-grades/${gradeId}/regrade-tasks`,
+    data: { confirmExternalAI: true },
+    headers: { 'Idempotency-Key': requestKey },
+    timeout: 180000
+  })
+}
+
+export function fetchRetryPaperGradeTask(taskId: number) {
+  return request.post<Api.Bigo.PaperGradeTask>({
+    url: `/paper-grade-tasks/${taskId}/retry`,
+    data: { confirmExternalAI: true }
+  })
+}
+
+export async function fetchGradeUnifiedPaperImages(paperId: number, images: File[]) {
+  const task = await fetchSubmitPaperGradeTask(paperId, images)
+  return waitForPaperGradeTask(task, fetchPaperGradeTask, fetchPaperGradeDetail)
+}
+
+export async function fetchPaperGradeTaskImage(taskId: number, imageId: number): Promise<Blob> {
+  const userStore = useUserStore()
+  const token = userStore.accessToken || ''
+  const response = await fetch(
+    `${import.meta.env.VITE_API_URL}/paper-grade-tasks/${taskId}/images/${imageId}`,
+    {
+      headers: {
+        ...(token
+          ? { Authorization: token.startsWith('Bearer ') ? token : `Bearer ${token}` }
+          : {}),
+        ...(userStore.info?.userId ? { 'X-USER-ID': String(userStore.info.userId) } : {})
+      }
+    }
+  )
+  if ((response.headers.get('content-type') || '').includes('application/json')) {
+    const result = await response.json()
+    throw new Error(result?.message || '读取保存的答卷失败')
+  }
+  if (!response.ok) throw new Error('读取保存的答卷失败')
+  return response.blob()
 }
 
 export function fetchDeletePaper(paperId: number) {
@@ -455,21 +526,8 @@ export async function fetchPaperPdf(paperId: number): Promise<Blob> {
   return response.blob()
 }
 
-export function fetchGradePaperImages(bankId: number, paperId: number, images: File[]) {
-  const formData = new FormData()
-  images.forEach((image) => {
-    formData.append('answerImages', image)
-  })
-  formData.append('confirmExternalAI', 'true')
-
-  return request.post<Api.Bigo.PaperGradeResult>({
-    url: `/banks/${bankId}/papers/${paperId}/grade`,
-    data: formData,
-    timeout: 600000,
-    headers: {
-      'Content-Type': 'multipart/form-data'
-    }
-  })
+export function fetchGradePaperImages(_bankId: number, paperId: number, images: File[]) {
+  return fetchGradeUnifiedPaperImages(paperId, images)
 }
 
 export function fetchPaperGradeHistory(params: {
@@ -492,12 +550,9 @@ export function fetchPaperGradeDetail(gradeId: number) {
   })
 }
 
-export function fetchRegradePaperGrade(gradeId: number) {
-  return request.post<Api.Bigo.PaperGradeResult>({
-    url: `/paper-grades/${gradeId}/regrade`,
-    data: { confirmExternalAI: true },
-    timeout: 600000
-  })
+export async function fetchRegradePaperGrade(gradeId: number) {
+  const task = await fetchSubmitPaperRegradeTask(gradeId)
+  return waitForPaperGradeTask(task, fetchPaperGradeTask, fetchPaperGradeDetail)
 }
 
 export function fetchDeletePaperGrade(gradeId: number) {
@@ -846,19 +901,8 @@ export function fetchDeleteWrongBookPaper(bookId: number, paperId: number) {
   })
 }
 
-export function fetchGradeWrongBookPaperImages(bookId: number, paperId: number, images: File[]) {
-  const formData = new FormData()
-  images.forEach((image) => formData.append('answerImages', image))
-  formData.append('confirmExternalAI', 'true')
-
-  return request.post<Api.Bigo.PaperGradeResult>({
-    url: `/wrong-books/${bookId}/papers/${paperId}/grade`,
-    data: formData,
-    timeout: 600000,
-    headers: {
-      'Content-Type': 'multipart/form-data'
-    }
-  })
+export function fetchGradeWrongBookPaperImages(_bookId: number, paperId: number, images: File[]) {
+  return fetchGradeUnifiedPaperImages(paperId, images)
 }
 
 export function fetchAddQuestionToCustomWrongBook(

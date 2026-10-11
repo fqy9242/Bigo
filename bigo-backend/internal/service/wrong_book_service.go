@@ -440,8 +440,7 @@ func (s *WrongBookService) GradePaperImages(
 	if !confirmExternalAI {
 		return nil, errors.New("请先确认允许将答卷图片发送到当前配置的外部 AI 服务")
 	}
-	book, err := s.ensureBookOwner(userID, bookID)
-	if err != nil {
+	if _, err := s.ensureBookOwner(userID, bookID); err != nil {
 		return nil, err
 	}
 	var paper model.PaperExam
@@ -456,27 +455,11 @@ func (s *WrongBookService) GradePaperImages(
 		First(&paper).Error; err != nil {
 		return nil, errors.New("试卷不存在或无权限")
 	}
-	rules, err := loadGradingRulesForOwner(userID)
+	task, err := DefaultPaperGradeTaskService.Submit(userID, paper.ID, confirmExternalAI, imageHeaders, "")
 	if err != nil {
 		return nil, err
 	}
-	result, err := gradeStoredPaperImages(
-		ctx,
-		userID,
-		0,
-		paper,
-		rules,
-		book.Name,
-		book.Name,
-		imageHeaders,
-	)
-	if err != nil {
-		return nil, err
-	}
-	if err := s.applyPaperGradeToReviewSchedule(*book, result.Items); err != nil {
-		return nil, err
-	}
-	return result, nil
+	return DefaultPaperGradeTaskService.Wait(ctx, userID, task.ID)
 }
 
 func (s *WrongBookService) applyPaperGradeToReviewSchedule(
@@ -485,17 +468,21 @@ func (s *WrongBookService) applyPaperGradeToReviewSchedule(
 ) error {
 	now := time.Now()
 	return repository.DB.Transaction(func(tx *gorm.DB) error {
-		var items []model.WrongBookItem
-		if err := wrongBookItemsForOwnedBook(tx, book).Find(&items).Error; err != nil {
+		return applyPaperGradeToReviewScheduleTx(tx, book, gradeItems, now)
+	})
+}
+
+func applyPaperGradeToReviewScheduleTx(tx *gorm.DB, book model.WrongBook, gradeItems []dto.PaperGradeQuestionVO, now time.Time) error {
+	var items []model.WrongBookItem
+	if err := wrongBookItemsForOwnedBook(tx, book).Find(&items).Error; err != nil {
+		return err
+	}
+	for _, index := range applyPaperGradesToWrongBookItems(items, book, gradeItems, now) {
+		if err := tx.Save(&items[index]).Error; err != nil {
 			return err
 		}
-		for _, index := range applyPaperGradesToWrongBookItems(items, book, gradeItems, now) {
-			if err := tx.Save(&items[index]).Error; err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+	}
+	return nil
 }
 
 func applyPaperGradesToWrongBookItems(

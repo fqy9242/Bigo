@@ -691,6 +691,29 @@ declare namespace Api {
       sizeBytes: number
     }
 
+    interface PaperGradeTask {
+      id: number
+      paperId: number
+      paperCode: string
+      paperTitle: string
+      status: 'queued' | 'running' | 'succeeded' | 'failed'
+      gradeId: number
+      imageCount: number
+      errorMessage: string
+      createdAt: string
+      startedAt?: string
+      finishedAt?: string
+      images?: PaperGradeImage[]
+    }
+
+    interface PaperGradeTaskPage {
+      list: PaperGradeTask[]
+      total: number
+      activeCount: number
+      page: number
+      pageSize: number
+    }
+
     interface PaperGradeRecord {
       gradeId: number
       paperId: number

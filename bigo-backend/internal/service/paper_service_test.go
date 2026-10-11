@@ -60,6 +60,16 @@ func TestNormalizePaperGradeItemsEnforcesObjectiveAnswersAndBounds(t *testing.T)
 	}
 }
 
+func TestNormalizePaperGradeItemsAcceptsChoiceLabelsWithOptionText(t *testing.T) {
+	questions := []aiPaperQuestion{{ID: 1, Index: 1, Type: "single", ReferenceAnswer: "D. 4", MaxScore: 10}}
+	items, total := normalizePaperGradeItems(questions, []aiPaperGradeItem{{
+		QuestionID: 1, RecognizedAnswer: "D", Score: 0, Correct: false, Confidence: 95,
+	}})
+	if total != 10 || !items[0].Correct || items[0].AwardedScore != 10 || !strings.Contains(items[0].Feedback, "判定正确") {
+		t.Fatalf("matching D and D. 4 must receive full credit, total=%v item=%#v", total, items[0])
+	}
+}
+
 func TestNormalizePaperGradeItemsRewritesContradictoryObjectiveFeedback(t *testing.T) {
 	questions := []aiPaperQuestion{
 		{ID: 1, Index: 1, Type: "single", ReferenceAnswer: "A", MaxScore: 2},

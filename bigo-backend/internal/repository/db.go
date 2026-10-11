@@ -94,6 +94,7 @@ func autoMigrate() {
 		&model.GradingRule{},
 		&model.PaperGrade{},
 		&model.PaperGradeImage{},
+		&model.PaperGradeTask{},
 		&model.UserBadge{},
 		&model.UserStudyDaily{},
 	)

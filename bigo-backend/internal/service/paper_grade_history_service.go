@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"strings"
-	"time"
 
 	"gorm.io/gorm"
 
@@ -129,7 +128,6 @@ func (s *PaperGradeHistoryService) Detail(userID, gradeID int64) (*dto.PaperGrad
 	if err := json.Unmarshal([]byte(grade.ResultJSON), &result); err != nil {
 		return nil, errors.New("阅卷结果数据损坏")
 	}
-	normalizeStoredObjectivePaperFeedback(result.Items)
 	result.GradeID = grade.ID
 	result.PaperID = grade.PaperID
 	result.PaperCode = paper.PaperCode
@@ -146,6 +144,7 @@ func (s *PaperGradeHistoryService) Detail(userID, gradeID int64) (*dto.PaperGrad
 		}
 	}
 	result.HasConfiguredScores = paper.HasConfiguredScores
+	recalculateStoredObjectivePaperResult(&result)
 
 	var images []model.PaperGradeImage
 	if err := repository.DB.
@@ -192,71 +191,11 @@ func (s *PaperGradeHistoryService) Regrade(
 	userID, gradeID int64,
 	confirmExternalAI bool,
 ) (*dto.PaperGradeResultVO, error) {
-	if !confirmExternalAI {
-		return nil, errors.New("请先确认允许将已保存的答卷图片发送到当前配置的外部 AI 服务")
-	}
-	grade, paper, err := ownedPaperGrade(userID, gradeID)
+	task, err := DefaultPaperGradeTaskService.SubmitRegrade(userID, gradeID, confirmExternalAI, "")
 	if err != nil {
 		return nil, err
 	}
-	var images []model.PaperGradeImage
-	if err := repository.DB.
-		Where("grade_id = ? AND user_id = ?", gradeID, userID).
-		Order("page_index ASC, id ASC").
-		Find(&images).Error; err != nil {
-		return nil, err
-	}
-	if len(images) == 0 {
-		return nil, errors.New("该阅卷记录没有保存原答卷，请重新上传答卷图片")
-	}
-
-	startedAt := time.Now()
-	imageParts, enhancedImageParts, answerUploads, err := readStoredPaperAnswerImages(images)
-	if err != nil {
-		return nil, err
-	}
-	preparedAt := time.Now()
-
-	switch paper.SourceType {
-	case paperSourceBank:
-		bank, err := DefaultBankService.ensureBankReadable(userID, paper.BankID)
-		if err != nil {
-			return nil, err
-		}
-		rules, subjectName, err := loadGradingRulesForBank(bank)
-		if err != nil {
-			return nil, err
-		}
-		return gradePreparedPaperImages(
-			ctx, userID, paper.BankID, *paper, rules, subjectName, bank.Name,
-			imageParts, enhancedImageParts, answerUploads, startedAt, preparedAt,
-		)
-	case paperSourceWrongBook:
-		book, err := DefaultWrongBookService.ensureBookOwner(userID, paper.SourceID)
-		if err != nil {
-			return nil, err
-		}
-		rules, err := loadGradingRulesForOwner(userID)
-		if err != nil {
-			return nil, err
-		}
-		result, err := gradePreparedPaperImages(
-			ctx, userID, 0, *paper, rules, book.Name, book.Name,
-			imageParts, enhancedImageParts, answerUploads, startedAt, preparedAt,
-		)
-		if err != nil {
-			return nil, err
-		}
-		changedItems := changedReliablePaperGradeItems(grade.ResultJSON, result.Items)
-		if len(changedItems) > 0 {
-			if err := DefaultWrongBookService.applyPaperGradeToReviewSchedule(*book, changedItems); err != nil {
-				return nil, err
-			}
-		}
-		return result, nil
-	default:
-		return nil, errors.New("不支持的试卷来源")
-	}
+	return DefaultPaperGradeTaskService.Wait(ctx, userID, task.ID)
 }
 
 func readStoredPaperAnswerImages(
@@ -349,6 +288,9 @@ func (s *PaperGradeHistoryService) DeleteForPapers(userID int64, paperIDs []int6
 	if len(paperIDs) == 0 {
 		return nil
 	}
+	if err := DefaultPaperGradeTaskService.DeleteForPapers(userID, paperIDs); err != nil {
+		return err
+	}
 	var grades []model.PaperGrade
 	if err := repository.DB.
 		Where("user_id = ? AND paper_id IN ?", userID, paperIDs).
@@ -400,6 +342,9 @@ func (s *PaperGradeHistoryService) Delete(userID, gradeID int64) error {
 		}
 	}
 	return repository.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("grade_id = ? AND user_id = ?", grade.ID, userID).Delete(&model.PaperGradeTask{}).Error; err != nil {
+			return err
+		}
 		if err := tx.Where("grade_id = ? AND user_id = ?", grade.ID, userID).
 			Delete(&model.PaperGradeImage{}).Error; err != nil {
 			return err

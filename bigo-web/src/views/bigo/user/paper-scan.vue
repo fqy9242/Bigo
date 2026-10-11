@@ -48,29 +48,38 @@
             </p>
           </div>
           <div class="paper-actions">
-            <ElButton v-if="detail && !showUpload" plain @click="openUpload">
+            <ElButton v-if="detail && !showUpload" plain :disabled="activeTask" @click="openUpload">
               上传新答卷重新阅卷
             </ElButton>
             <ElButton
               v-if="detail && !showUpload && detail.images.length"
               type="primary"
               :loading="regradingSaved"
+              :disabled="activeTask"
               @click="regradeSavedAnswer"
             >
               使用原答卷重新阅卷
             </ElButton>
-            <ElButton type="danger" plain :loading="deleting" @click="deletePaper">
+            <ElButton
+              type="danger"
+              plain
+              :loading="deleting"
+              :disabled="activeTask"
+              @click="deletePaper"
+            >
               删除试卷
             </ElButton>
           </div>
         </header>
 
-        <section
-          v-if="detail"
-          v-loading="regradingSaved"
-          element-loading-text="正在重新阅卷，请稍候…"
-          class="result-panel"
-        >
+        <PaperGradeTasks
+          :paper-id="locator.paper.id"
+          :refresh-key="taskRefresh"
+          @completed="handleTaskCompleted"
+          @active-change="activeTask = $event"
+        />
+
+        <section v-if="detail" class="result-panel">
           <div class="score-overview">
             <div class="score-value">
               <strong>{{ formatScore(detail.earnedScore) }}</strong>
@@ -177,11 +186,14 @@
           <p>最近阅卷：{{ locator.paper.latestGrade.gradedAt }}</p>
         </section>
 
-        <section v-if="!detailLoading && (showUpload || !detail)" class="upload-panel">
+        <section
+          v-if="!detailLoading && !activeTask && (showUpload || !detail)"
+          class="upload-panel"
+        >
           <div class="section-heading upload-heading">
             <div>
               <h3>{{ detail ? '上传新答卷重新阅卷' : '上传答卷 AI 阅卷' }}</h3>
-              <p>按页码顺序上传打印作答后的照片，系统会直接关联当前试卷。</p>
+              <p>按页码上传照片。请等待“答卷已保存”提示后再离开，之后由服务器后台阅卷。</p>
             </div>
             <ElButton v-if="detail" text @click="closeUpload">取消</ElButton>
           </div>
@@ -225,7 +237,7 @@
               :disabled="!fileList.length || !consent"
               @click="submitGrade"
             >
-              上传并开始 AI 阅卷
+              {{ grading ? '正在保存答卷…' : '上传并开始 AI 阅卷' }}
             </ElButton>
           </div>
         </section>
@@ -246,20 +258,22 @@
   import type { UploadFile, UploadUserFile } from 'element-plus'
   import {
     fetchDeletePaper,
-    fetchGradeUnifiedPaperImages,
+    fetchSubmitPaperGradeTask,
     fetchPaperByCode,
     fetchPaperById,
     fetchPaperGradeDetail,
     fetchPaperGradeImage,
     fetchPaperPdf,
-    fetchRegradePaperGrade
+    fetchSubmitPaperRegradeTask
   } from '@/api/bigo'
   import AnswerImagePreview from '@/components/business/answer-image-preview/index.vue'
   import PaperGradeHistory from '@/components/business/paper-grade-history/index.vue'
   import PaperGradeProgress from '@/components/business/paper-grade-progress/index.vue'
+  import PaperGradeTasks from '@/components/business/paper-grade-tasks/index.vue'
   import { normalizePaperBarcodeValue } from '@/utils/bigo/paper-barcode'
   import { renderQuestionMarkdown } from '@/utils/bigo/markdown'
   import { buildPaperDownloadFilename } from '@/utils/bigo/wrong-book'
+  import { createPaperGradeRequestKey } from '@/utils/bigo/paper-grade-task'
   import '@/assets/styles/core/md.scss'
 
   const route = useRoute()
@@ -275,6 +289,9 @@
   const grading = ref(false)
   const regradingSaved = ref(false)
   const gradingError = ref('')
+  const activeTask = ref(false)
+  const taskRefresh = ref(0)
+  const uploadRequestKey = ref('')
   const historyVisible = ref(false)
   const downloading = ref(false)
   const deleting = ref(false)
@@ -341,6 +358,8 @@
     try {
       const nextDetail = await fetchPaperGradeDetail(gradeId)
       if (revision !== detailRevision) return
+      if (nextDetail.paperId !== locator.value?.paper.id)
+        throw new Error('该阅卷记录不属于当前试卷')
       detail.value = nextDetail
       const loaded: Array<readonly [number, string]> = []
       await Promise.all(
@@ -368,7 +387,12 @@
     loadError.value = ''
     locator.value = undefined
     detail.value = undefined
+    activeTask.value = false
     showUpload.value = false
+    fileList.value = []
+    uploadRequestKey.value = ''
+    consent.value = false
+    gradingError.value = ''
     detailRevision++
     revokeImageUrls()
     if (!paperId.value && !paperCode.value) {
@@ -382,7 +406,7 @@
         : await fetchPaperByCode(paperCode.value!)
       if (revision !== loadRevision) return
       locator.value = located
-      const gradeId = Number(located.paper.latestGrade?.gradeId || 0)
+      const gradeId = Number(route.query.gradeId || located.paper.latestGrade?.gradeId || 0)
       if (gradeId > 0) {
         await loadGradeDetail(gradeId)
         showUpload.value = route.query.upload === '1'
@@ -411,11 +435,13 @@
       return
     }
     fileList.value = files
+    uploadRequestKey.value = ''
     gradingError.value = ''
   }
 
   function handleFileRemove(_file: UploadFile, files: UploadUserFile[]): void {
     fileList.value = files
+    uploadRequestKey.value = ''
   }
 
   function handleFileExceed(): void {
@@ -424,6 +450,7 @@
 
   function openUpload(): void {
     fileList.value = []
+    uploadRequestKey.value = ''
     consent.value = false
     gradingError.value = ''
     showUpload.value = true
@@ -438,51 +465,61 @@
   }
 
   async function submitGrade(): Promise<void> {
+    if (grading.value || activeTask.value) return
     const current = locator.value
     if (!current) return
+    const submissionRevision = loadRevision
     const images = fileList.value.flatMap((file) => (file.raw ? [file.raw] : []))
     if (!images.length) return void ElMessage.warning('请上传答卷照片')
     if (!consent.value) return void ElMessage.warning('请先确认外部 AI 阅卷授权')
     gradingError.value = ''
     grading.value = true
     try {
-      const result = await fetchGradeUnifiedPaperImages(current.paper.id, images)
+      if (!uploadRequestKey.value) uploadRequestKey.value = createPaperGradeRequestKey()
+      await fetchSubmitPaperGradeTask(current.paper.id, images, uploadRequestKey.value)
+      ElMessage.success('答卷已保存，正在后台阅卷，可以切换页面或应用')
+      if (submissionRevision !== loadRevision) return
       showUpload.value = false
       fileList.value = []
       consent.value = false
-      await acceptGradeResult(result)
+      activeTask.value = true
+      taskRefresh.value++
+      if (route.query.gradeId) {
+        const query = { ...route.query }
+        delete query.gradeId
+        void router.replace({ query })
+      }
     } catch (error) {
+      if (submissionRevision !== loadRevision) return
       const message = error instanceof Error ? error.message : 'AI 阅卷失败，请稍后重试'
-      gradingError.value = `${message}。请勿重复提交；可重新载入页面检查是否已生成阅卷记录。`
+      taskRefresh.value++
+      gradingError.value = `${message}。如果上传已完成，请先刷新后台阅卷任务，避免重复提交。`
     } finally {
       grading.value = false
     }
   }
 
-  async function acceptGradeResult(result: Api.Bigo.PaperGradeResult): Promise<void> {
-    const current = locator.value
-    if (!current) return
-    current.paper.latestGrade = {
-      gradeId: result.gradeId,
-      earnedScore: result.earnedScore,
-      totalScore: result.totalScore,
-      percentage: result.percentage,
-      gradedAt: result.gradedAt
-    }
-    current.paper.gradeCount = Number(current.paper.gradeCount || 0) + 1
-    detail.value = {
-      ...result,
-      paperTitle: current.paper.title,
-      bankId: current.bankId,
-      sourceType: current.sourceType,
-      sourceId: current.sourceId,
-      images: []
-    }
+  async function handleTaskCompleted(
+    task: Api.Bigo.PaperGradeTask,
+    userInitiated = false
+  ): Promise<void> {
+    if (!task.gradeId || locator.value?.paper.id !== task.paperId) return
+    if (!userInitiated && route.query.gradeId && Number(route.query.gradeId) !== task.gradeId)
+      return
     try {
-      await loadGradeDetail(result.gradeId)
-      ElMessage.success('AI 阅卷完成，已打开新的评分记录')
+      await loadGradeDetail(task.gradeId)
+      const current = locator.value
+      if (!current || !detail.value) return
+      current.paper.latestGrade = {
+        gradeId: detail.value.gradeId,
+        earnedScore: detail.value.earnedScore,
+        totalScore: detail.value.totalScore,
+        percentage: detail.value.percentage,
+        gradedAt: detail.value.gradedAt
+      }
+      showUpload.value = false
     } catch {
-      ElMessage.warning('AI 阅卷已完成，详细记录暂时加载失败，可点击“重新载入”查看')
+      ElMessage.warning('阅卷已完成，结果暂时加载失败，请重新载入查看')
     }
   }
 
@@ -501,6 +538,7 @@
   }
 
   async function regradeSavedAnswer(): Promise<void> {
+    if (regradingSaved.value || activeTask.value) return
     const currentDetail = detail.value
     if (!currentDetail?.images.length) {
       return void ElMessage.warning('这次阅卷没有保存原答卷，请上传新答卷重新阅卷')
@@ -514,10 +552,20 @@
     } catch {
       return
     }
+    if (locator.value?.paper.id !== currentDetail.paperId || activeTask.value) return
+    const submissionRevision = loadRevision
     regradingSaved.value = true
     try {
-      const result = await fetchRegradePaperGrade(currentDetail.gradeId)
-      await acceptGradeResult(result)
+      await fetchSubmitPaperRegradeTask(currentDetail.gradeId)
+      ElMessage.success('原答卷已进入后台阅卷，可稍后回来查看结果')
+      if (submissionRevision !== loadRevision) return
+      activeTask.value = true
+      taskRefresh.value++
+      if (route.query.gradeId) {
+        const query = { ...route.query }
+        delete query.gradeId
+        void router.replace({ query })
+      }
     } catch (error) {
       ElMessage.error(error instanceof Error ? error.message : '重新阅卷失败，请稍后重试')
     } finally {

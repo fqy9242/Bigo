@@ -2056,8 +2056,8 @@ func (s *BankService) ToggleFavorite(userID int64, bankID int64) (bool, error) {
 func compareAnswer(correctAnswer string, userAnswer string, questionType string) bool {
 	correct := strings.TrimSpace(correctAnswer)
 	answer := strings.TrimSpace(userAnswer)
-	if normalizeQuestionType(questionType) == "multi" {
-		return normalizeChoiceAnswer(correct) == normalizeChoiceAnswer(answer)
+	if isObjectivePaperQuestion(questionType) {
+		return objectivePaperAnswerMatches(answer, correct, questionType)
 	}
 	return strings.EqualFold(correct, answer)
 }

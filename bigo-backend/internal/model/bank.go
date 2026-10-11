@@ -203,6 +203,7 @@ func (GradingRule) TableName() string {
 type PaperGrade struct {
 	BaseEntity
 	ID          int64   `gorm:"primaryKey;autoIncrement" json:"id"`
+	TaskID      *int64  `gorm:"column:task_id;uniqueIndex" json:"-"`
 	PaperID     int64   `gorm:"column:paper_id;not null;index" json:"paperId"`
 	UserID      int64   `gorm:"column:user_id;not null;index" json:"userId"`
 	BankID      int64   `gorm:"column:bank_id;not null;index" json:"bankId"`

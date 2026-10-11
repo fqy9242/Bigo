@@ -17,6 +17,7 @@
     "test:bigo:login": "tsx scripts/bigo-login-target.test.ts",
     "test:bigo:practice-session": "tsx scripts/bigo-practice-session.test.ts",
     "test:bigo:paper-center": "tsx scripts/bigo-paper-center.test.ts",
+    "test:bigo:paper-grade-task": "tsx scripts/bigo-paper-grade-task.test.ts",
     "test:bigo:practice-route": "tsx scripts/bigo-practice-route.test.ts",
     "test:bigo:practice-submit": "tsx scripts/bigo-practice-submit.test.ts",
     "test:bigo:practice-retry": "tsx scripts/bigo-practice-retry.test.ts",

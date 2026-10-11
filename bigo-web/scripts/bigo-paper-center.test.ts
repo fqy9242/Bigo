@@ -17,10 +17,20 @@ const paperDetailSource = readFileSync(
   new URL('../src/views/bigo/user/paper-scan.vue', import.meta.url),
   'utf8'
 )
+assert.doesNotMatch(
+  paperDetailSource,
+  /v-loading="regradingSaved"/,
+  '后台阅卷不能用阻塞详情的遮罩表示进度'
+)
 assert.match(
   paperDetailSource,
-  /v-loading="regradingSaved"[\s\S]*element-loading-text="正在重新阅卷，请稍候…"/,
-  '首次读取详情不能显示重新阅卷遮罩'
+  /<PaperGradeTasks[\s\S]*:paper-id="locator.paper.id"/,
+  '详情应显示可恢复的后台任务进度'
+)
+assert.match(
+  paperDetailSource,
+  /await fetchSubmitPaperGradeTask\(/,
+  '上传完成即返回任务，不再等待长连接阅卷'
 )
 assert.doesNotMatch(paperDetailSource, /v-loading="detailLoading \|\| regradingSaved"/)
 assert.equal(bigoAdminRoutes.meta?.title, '配置中心', '管理端一级标签应显示为配置中心')

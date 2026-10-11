@@ -326,8 +326,7 @@ func (s *BankService) GradePaperImages(
 	if !confirmExternalAI {
 		return nil, errors.New("请先确认允许将答卷图片发送到当前配置的外部 AI 服务")
 	}
-	bank, err := s.ensureBankReadable(userID, bankID)
-	if err != nil {
+	if _, err := s.ensureBankReadable(userID, bankID); err != nil {
 		return nil, err
 	}
 
@@ -337,20 +336,11 @@ func (s *BankService) GradePaperImages(
 		First(&paper).Error; err != nil {
 		return nil, errors.New("试卷不存在或无权限")
 	}
-	gradingRules, subjectName, err := loadGradingRulesForBank(bank)
+	task, err := DefaultPaperGradeTaskService.Submit(userID, paper.ID, confirmExternalAI, imageHeaders, "")
 	if err != nil {
 		return nil, err
 	}
-	return gradeStoredPaperImages(
-		ctx,
-		userID,
-		bankID,
-		paper,
-		gradingRules,
-		subjectName,
-		bank.Name,
-		imageHeaders,
-	)
+	return DefaultPaperGradeTaskService.Wait(ctx, userID, task.ID)
 }
 
 func gradeStoredPaperImages(
@@ -399,6 +389,22 @@ func gradePreparedPaperImages(
 	startedAt time.Time,
 	preparedAt time.Time,
 ) (*dto.PaperGradeResultVO, error) {
+	return gradePreparedPaperImagesWithOptions(ctx, userID, gradeBankID, paper, gradingRules, subjectName, bankName,
+		imageParts, enhancedImageParts, answerUploads, startedAt, preparedAt, paperGradePersistenceOptions{})
+}
+
+type paperGradePersistenceOptions struct {
+	TaskID             *int64
+	Images             []model.PaperGradeImage
+	ReviewBook         *model.WrongBook
+	PreviousResultJSON *string
+}
+
+func gradePreparedPaperImagesWithOptions(
+	ctx context.Context, userID, gradeBankID int64, paper model.PaperExam, gradingRules []model.GradingRule,
+	subjectName, bankName string, imageParts, enhancedImageParts []aiImportFilePart, answerUploads []paperAnswerUpload,
+	startedAt, preparedAt time.Time, persistence paperGradePersistenceOptions,
+) (*dto.PaperGradeResultVO, error) {
 	questions, scores, totalScore, hasConfiguredScores, err := decodePaperExam(paper)
 	if err != nil {
 		return nil, err
@@ -433,14 +439,17 @@ func gradePreparedPaperImages(
 		})
 		aiQuestions = append(aiQuestions, aiQuestion)
 	}
-	storedImages, err := uploadPaperGradeImages(userID, answerUploads)
-	if err != nil {
-		return nil, err
+	storedImages := persistence.Images
+	if persistence.TaskID == nil {
+		storedImages, err = uploadPaperGradeImages(userID, answerUploads)
+		if err != nil {
+			return nil, err
+		}
 	}
 	storedAt := time.Now()
 	committed := false
 	defer func() {
-		if !committed {
+		if !committed && persistence.TaskID == nil {
 			deleteStoredPaperGradeImages(storedImages)
 		}
 	}()
@@ -486,6 +495,7 @@ func gradePreparedPaperImages(
 		result.ScoringMode = "percentage"
 	}
 	grade := model.PaperGrade{
+		TaskID:      persistence.TaskID,
 		PaperID:     paper.ID,
 		UserID:      userID,
 		BankID:      gradeBankID,
@@ -513,7 +523,31 @@ func gradePreparedPaperImages(
 		if err != nil {
 			return err
 		}
-		return tx.Model(&grade).UpdateColumn("result_json", string(resultJSON)).Error
+		if err := tx.Model(&grade).UpdateColumn("result_json", string(resultJSON)).Error; err != nil {
+			return err
+		}
+		if persistence.ReviewBook != nil {
+			reviewItems := result.Items
+			if persistence.PreviousResultJSON != nil {
+				reviewItems = changedReliablePaperGradeItems(*persistence.PreviousResultJSON, reviewItems)
+			}
+			if err := applyPaperGradeToReviewScheduleTx(tx, *persistence.ReviewBook, reviewItems, time.Now()); err != nil {
+				return err
+			}
+		}
+		if persistence.TaskID != nil {
+			completed := tx.Model(&model.PaperGradeTask{}).
+				Where("id = ? AND user_id = ? AND status = ?", *persistence.TaskID, userID, gradeTaskRunning).
+				Updates(map[string]interface{}{"status": gradeTaskSucceeded, "grade_id": grade.ID,
+					"finished_at": time.Now(), "error_message": ""})
+			if completed.Error != nil {
+				return completed.Error
+			}
+			if completed.RowsAffected != 1 {
+				return errors.New("阅卷任务状态已改变，未保存重复评分")
+			}
+		}
+		return nil
 	}); err != nil {
 		return nil, err
 	}
@@ -686,6 +720,7 @@ func normalizePaperGradeItems(aiQuestions []aiPaperQuestion, aiItems []aiPaperGr
 		aiItem, recognized := byQuestionID[question.ID]
 		awarded := clampPaperScore(aiItem.Score, question.MaxScore)
 		correct := aiItem.Correct
+		confidence := aiItem.Confidence
 		feedback := truncateRunes(aiItem.Feedback, 500)
 		if !recognized || strings.TrimSpace(aiItem.RecognizedAnswer) == "" {
 			awarded = 0
@@ -705,8 +740,22 @@ func normalizePaperGradeItems(aiQuestions []aiPaperQuestion, aiItems []aiPaperGr
 					}
 					feedback = missingObjectiveReferenceFeedback(feedback, correct)
 				}
+			} else if recognized && strings.TrimSpace(aiItem.RecognizedAnswer) != "" && objectiveAnswerKey(aiItem.RecognizedAnswer, question.Type) == "" {
+				correct, awarded, confidence = false, 0, 0
+				feedback = "未能明确识别学生选择的选项，请人工核对；不会自动修改错题复习进度。"
+			} else if recognized && strings.TrimSpace(aiItem.RecognizedAnswer) != "" && objectiveAnswerKey(question.ReferenceAnswer, question.Type) == "" {
+				// A textual/cropped reference or an ambiguous recognition is not
+				// evidence of a wrong answer. Preserve the AI estimate for review,
+				// but never reset a review cycle on this unverified comparison.
+				if correct {
+					awarded = question.MaxScore
+				} else {
+					awarded = 0
+				}
+				confidence = minInt(confidence, 59)
+				feedback = "参考答案或识别作答未能明确对应选项字母，当前为 AI 估分，请人工核对；不会自动修改错题复习进度。"
 			} else if recognized && strings.TrimSpace(aiItem.RecognizedAnswer) != "" {
-				correct = objectivePaperAnswerMatches(aiItem.RecognizedAnswer, question.ReferenceAnswer)
+				correct = objectivePaperAnswerMatches(aiItem.RecognizedAnswer, question.ReferenceAnswer, question.Type)
 				if correct {
 					awarded = question.MaxScore
 				} else {
@@ -716,6 +765,7 @@ func normalizePaperGradeItems(aiQuestions []aiPaperQuestion, aiItems []aiPaperGr
 					aiItem.RecognizedAnswer,
 					question.ReferenceAnswer,
 					aiItem.Confidence,
+					question.Type,
 				)
 			}
 		}
@@ -725,7 +775,6 @@ func normalizePaperGradeItems(aiQuestions []aiPaperQuestion, aiItems []aiPaperGr
 		if feedback == "" {
 			feedback = "AI 已完成识别和判分。"
 		}
-		confidence := aiItem.Confidence
 		if confidence < 0 {
 			confidence = 0
 		}
@@ -792,13 +841,9 @@ func isObjectivePaperQuestion(questionType string) bool {
 	return questionType == "single" || questionType == "multi" || questionType == "judge"
 }
 
-func objectivePaperAnswerMatches(recognized string, reference string) bool {
-	return normalizeChoiceAnswer(recognized) != "" && normalizeChoiceAnswer(recognized) == normalizeChoiceAnswer(reference)
-}
-
-func objectivePaperGradeFeedback(recognized string, reference string, confidence int) string {
+func objectivePaperGradeFeedback(recognized string, reference string, confidence int, questionType string) string {
 	judgment := "判定错误。"
-	if objectivePaperAnswerMatches(recognized, reference) {
+	if objectivePaperAnswerMatches(recognized, reference, questionType) {
 		judgment = "判定正确。"
 	}
 	feedback := fmt.Sprintf(
@@ -813,7 +858,8 @@ func objectivePaperGradeFeedback(recognized string, reference string, confidence
 	return truncateRunes(feedback, 500)
 }
 
-func normalizeStoredObjectivePaperFeedback(items []dto.PaperGradeQuestionVO) {
+func normalizeStoredObjectivePaperFeedback(items []dto.PaperGradeQuestionVO) bool {
+	changed := false
 	for index := range items {
 		item := &items[index]
 		if !isObjectivePaperQuestion(item.Type) ||
@@ -821,12 +867,28 @@ func normalizeStoredObjectivePaperFeedback(items []dto.PaperGradeQuestionVO) {
 			strings.TrimSpace(item.RecognizedAnswer) == "" {
 			continue
 		}
+		if objectiveAnswerKey(item.RecognizedAnswer, item.Type) == "" || objectiveAnswerKey(item.CorrectAnswer, item.Type) == "" {
+			confidence := minInt(item.Confidence, 59)
+			changed = changed || item.Confidence != confidence
+			item.Confidence = confidence
+			item.Feedback = "参考答案或识别作答未能明确对应选项字母，当前为 AI 估分，请人工核对；不会自动修改错题复习进度。"
+			continue
+		}
+		correct := objectivePaperAnswerMatches(item.RecognizedAnswer, item.CorrectAnswer, item.Type)
+		score := 0.0
+		if correct {
+			score = item.MaxScore
+		}
+		changed = changed || item.Correct != correct || item.AwardedScore != score
+		item.Correct, item.AwardedScore = correct, score
 		item.Feedback = objectivePaperGradeFeedback(
 			item.RecognizedAnswer,
 			item.CorrectAnswer,
 			item.Confidence,
+			item.Type,
 		)
 	}
+	return changed
 }
 
 func buildPaperGradeSummary(items []dto.PaperGradeQuestionVO, percentage float64) string {
