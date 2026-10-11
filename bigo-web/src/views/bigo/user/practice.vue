@@ -50,7 +50,16 @@
                 <ElTag>{{ questionTypeLabel(currentQuestionType) }}</ElTag>
                 <ElTag effect="plain" type="info">{{ questionChapter(currentQuestion) }}</ElTag>
               </div>
-              <div class="flex items-center gap-1">
+              <div class="question-head-actions flex items-center gap-1">
+                <ElButton
+                  v-if="canEditCurrentQuestion"
+                  link
+                  type="primary"
+                  :disabled="answering || aiLoading"
+                  @click="openCurrentQuestionEditor"
+                >
+                  编辑本题
+                </ElButton>
                 <ElButton
                   v-if="questionAnswered"
                   link
@@ -304,6 +313,14 @@
       </template>
     </ElCard>
 
+    <PracticeQuestionEditor
+      v-if="canEditCurrentQuestion && editingPracticeQuestion && editingPracticeBankId === bankId"
+      v-model="questionEditorVisible"
+      :bank-id="editingPracticeBankId"
+      :question="editingPracticeQuestion"
+      @saved="applyEditedPracticeQuestion"
+    />
+
     <ElDialog v-model="modeDialogVisible" title="选择刷题模式" width="520px" destroy-on-close>
       <ElForm label-width="110px">
         <ElFormItem label="刷题模式">
@@ -425,6 +442,12 @@
     fetchUploadImage
   } from '@/api/bigo'
   import BigoMarkdownEditor from '@/components/business/bigo-markdown-editor/index.vue'
+  import PracticeQuestionEditor from '@/components/business/practice-question-editor/index.vue'
+  import {
+    canEditPracticeBank,
+    editedQuestionReference,
+    mergePracticeQuestionEdit
+  } from '@/utils/bigo/practice-question-edit'
   import { useUserStore } from '@/store/modules/user'
   import '@/assets/styles/core/md.scss'
   import { renderQuestionMarkdown } from '@/utils/bigo/markdown'
@@ -514,6 +537,9 @@
   })
 
   const bankDetail = ref<Api.Bigo.BankDetail>()
+  const questionEditorVisible = ref(false)
+  const editingPracticeQuestion = ref<Api.Bigo.QuestionItem>()
+  const editingPracticeBankId = ref(0)
   const allQuestions = ref<PracticeQuestion[]>([])
   const dailyAssignmentQuestions = ref<PracticeQuestion[]>([])
   const dailyAssignmentQuestionIds = ref<number[]>([])
@@ -601,6 +627,9 @@
   const currentNoteContent = computed(() => String(currentNote.value?.content || '').trim())
 
   const currentQuestionType = computed(() => normalizePracticeQuestionType(currentQuestion.value))
+  const canEditCurrentQuestion = computed(() =>
+    canEditPracticeBank(bankDetail.value, bankId.value) && Boolean(currentQuestion.value.id)
+  )
 
   const normalizedOptions = computed<OptionItem[]>(() => {
     const originalOptions = extractEffectiveOptions(currentQuestion.value, currentQuestionType.value)
@@ -2085,6 +2114,48 @@
     })
   }
 
+  const openCurrentQuestionEditor = () => {
+    if (!canEditCurrentQuestion.value || answering.value || aiLoading.value) return
+    const original = allQuestions.value.find((item) => item.id === currentQuestion.value.id)
+    if (!original) return void ElMessage.warning('题库原题已不存在，请重新载入题库')
+    clearAutoNextTimer()
+    editingPracticeQuestion.value = original
+    editingPracticeBankId.value = bankId.value
+    questionEditorVisible.value = true
+  }
+
+  const applyEditedPracticeQuestion = (updated: Api.Bigo.QuestionItem, requestedBankId: number) => {
+    if (!canEditPracticeBank(bankDetail.value, bankId.value) || requestedBankId !== bankId.value) return
+    const isCurrent = currentQuestion.value.id === updated.id
+    if (isCurrent) saveCurrentQuestionState()
+    const patch = (item: PracticeQuestion) => item.id === updated.id ? mergePracticeQuestionEdit(item, updated) : item
+    allQuestions.value = allQuestions.value.map(patch)
+    questions.value = questions.value.map(patch)
+    dailyAssignmentQuestions.value = dailyAssignmentQuestions.value.map(patch)
+    if (bankDetail.value) bankDetail.value.questions = bankDetail.value.questions.map(patch)
+    const reference = editedQuestionReference(updated)
+    const keys = [`${requestedBankId}:${updated.id}`, `${requestedBankId}:${updated.id}:wrong`]
+    const nextCache = { ...answerStateCache.value }
+    for (const key of keys) {
+      if (!nextCache[key]) continue
+      nextCache[key] = {
+        ...nextCache[key],
+        correctOptions: isChoiceQuestion(updated.type) ? resolveChoiceAnswerLabels(updated.answer || '') : [],
+        answerText: reference.answer,
+        answerAnalysis: reference.analysis,
+        aiContent: '',
+        aiError: ''
+      }
+    }
+    answerStateCache.value = nextCache
+    if (isCurrent) {
+      restoreCurrentQuestionState()
+      aiContent.value = ''
+      aiError.value = ''
+      persistCurrentPracticePosition(false)
+    }
+  }
+
   const buildAiPracticeContext = (): AiPracticeContextPayload | undefined => {
     const question = currentQuestion.value
     if (!question?.id) {
@@ -2661,6 +2732,15 @@
   }
 
   @media (max-width: 768px) {
+    .question-card-head {
+      align-items: flex-start;
+      flex-wrap: wrap;
+    }
+
+    .question-head-actions {
+      flex-wrap: wrap;
+    }
+
     .practice-actions {
       align-items: stretch;
       flex-direction: column;
