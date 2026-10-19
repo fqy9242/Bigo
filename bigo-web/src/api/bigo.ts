@@ -561,7 +561,11 @@ export function fetchDeletePaperGrade(gradeId: number) {
   })
 }
 
-export async function fetchPaperGradeImage(gradeId: number, imageId: number): Promise<Blob> {
+export async function fetchPaperGradeImage(
+  gradeId: number,
+  imageId: number,
+  signal?: AbortSignal
+): Promise<Blob> {
   const userStore = useUserStore()
   const accessToken = userStore.accessToken
   const normalizedToken = accessToken?.startsWith('Bearer ')
@@ -572,6 +576,7 @@ export async function fetchPaperGradeImage(gradeId: number, imageId: number): Pr
   const response = await fetch(
     `${import.meta.env.VITE_API_URL}/paper-grades/${gradeId}/images/${imageId}`,
     {
+      signal,
       headers: {
         ...(normalizedToken ? { Authorization: normalizedToken } : {}),
         ...(userStore.info?.userId ? { 'X-USER-ID': String(userStore.info.userId) } : {})

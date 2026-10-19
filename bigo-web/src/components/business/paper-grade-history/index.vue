@@ -48,7 +48,11 @@
         />
       </aside>
 
-      <main v-loading="detailLoading" class="history-detail-pane">
+      <main
+        v-loading="detailLoading"
+        element-loading-text="正在读取已保存的评分，不会重新阅卷…"
+        class="history-detail-pane"
+      >
         <template v-if="detail">
           <header class="detail-header">
             <div>
@@ -87,7 +91,10 @@
           <section class="answer-images-section">
             <div class="section-heading">
               <h4>上传的答卷</h4>
-              <span>{{ detail.images.length }} 页</span>
+              <span>{{ detail.images.length }} 页 · 图片单独加载</span>
+              <ElButton v-if="Object.keys(imageErrors).length" text @click="reloadSavedImages"
+                >重试图片</ElButton
+              >
             </div>
             <div v-if="detail.images.length" class="answer-images">
               <article v-for="image in detail.images" :key="image.id" class="answer-image-card">
@@ -101,6 +108,10 @@
                   hide-on-click-modal
                   :draggable="false"
                 />
+                <div v-else-if="imageErrors[image.id]" class="image-placeholder">
+                  <span>{{ imageErrors[image.id] }}</span>
+                  <ElButton text @click="reloadSavedImages">重试图片</ElButton>
+                </div>
                 <ElSkeleton v-else animated class="image-skeleton" />
                 <div>
                   <strong>第 {{ image.pageIndex }} 页</strong>
@@ -184,6 +195,7 @@
     fetchRegradePaperGrade
   } from '@/api/bigo'
   import { renderQuestionMarkdown } from '@/utils/bigo/markdown'
+  import { usePaperGradeImages } from '@/hooks/business/usePaperGradeImages'
   import '@/assets/styles/core/md.scss'
 
   const props = defineProps<{
@@ -208,7 +220,8 @@
   const listLoading = ref(false)
   const detailLoading = ref(false)
   const regrading = ref(false)
-  const imageUrls = ref<Record<number, string>>({})
+  const { imageUrls, imageErrors, loadGradeImages, clearGradeImages } =
+    usePaperGradeImages(fetchPaperGradeImage)
   let listRevision = 0
   let detailRevision = 0
 
@@ -242,8 +255,7 @@
   }
 
   function revokeImageUrls(): void {
-    Object.values(imageUrls.value).forEach((url) => URL.revokeObjectURL(url))
-    imageUrls.value = {}
+    clearGradeImages()
   }
 
   async function loadRecords(): Promise<void> {
@@ -285,25 +297,14 @@
       const nextDetail = await fetchPaperGradeDetail(gradeId)
       if (revision !== detailRevision) return
       detail.value = nextDetail
-      const loaded: Array<readonly [number, string]> = []
-      await Promise.all(
-        nextDetail.images.map(async (image) => {
-          try {
-            const blob = await fetchPaperGradeImage(gradeId, image.id)
-            loaded.push([image.id, URL.createObjectURL(blob)] as const)
-          } catch {
-            // Keep the grading result usable even when an individual old object is unavailable.
-          }
-        })
-      )
-      if (revision !== detailRevision) {
-        loaded.forEach(([, url]) => URL.revokeObjectURL(url))
-        return
-      }
-      imageUrls.value = Object.fromEntries(loaded)
+      void loadGradeImages(gradeId, nextDetail.images)
     } finally {
       if (revision === detailRevision) detailLoading.value = false
     }
+  }
+
+  function reloadSavedImages(): void {
+    if (detail.value) void loadGradeImages(detail.value.gradeId, detail.value.images)
   }
 
   async function deleteCurrentRecord(): Promise<void> {
@@ -560,6 +561,17 @@
     width: 100%;
     height: 150px;
     background: #f1f5f9;
+  }
+
+  .image-placeholder {
+    display: flex;
+    height: 150px;
+    align-items: center;
+    justify-content: center;
+    flex-direction: column;
+    color: #64748b;
+    background: #f8fafc;
+    font-size: 12px;
   }
 
   .answer-image-card > div:last-child {

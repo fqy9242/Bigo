@@ -26,7 +26,11 @@
       </div>
     </section>
 
-    <section v-loading="loading" class="content-card">
+    <section class="content-card">
+      <div v-if="loading && !locator" class="saved-result-loading" role="status">
+        <p>正在读取试卷和已保存的评分，不会重新阅卷…</p>
+        <ElSkeleton :rows="4" animated />
+      </div>
       <ElResult v-if="loadError" icon="error" title="无法打开这份试卷" :sub-title="loadError">
         <template #extra>
           <ElButton type="primary" @click="loadPaper">重试</ElButton>
@@ -48,14 +52,14 @@
             </p>
           </div>
           <div class="paper-actions">
-            <ElButton v-if="detail && !showUpload" plain :disabled="activeTask" @click="openUpload">
-              上传新答卷重新阅卷
+            <ElButton plain :disabled="activeTask || grading || regradingSaved" @click="openUpload">
+              {{ detail || locator.paper.latestGrade ? '上传新答卷重新阅卷' : '上传答卷 AI 阅卷' }}
             </ElButton>
             <ElButton
-              v-if="detail && !showUpload && detail.images.length"
+              v-if="detail && detail.images.length"
               type="primary"
               :loading="regradingSaved"
-              :disabled="activeTask"
+              :disabled="activeTask || grading || showUpload"
               @click="regradeSavedAnswer"
             >
               使用原答卷重新阅卷
@@ -64,7 +68,7 @@
               type="danger"
               plain
               :loading="deleting"
-              :disabled="activeTask"
+              :disabled="activeTask || grading || regradingSaved"
               @click="deletePaper"
             >
               删除试卷
@@ -78,6 +82,13 @@
           @completed="handleTaskCompleted"
           @active-change="activeTask = $event"
         />
+
+        <p v-if="detailLoading" class="saved-result-loading" role="status">
+          正在读取已保存的评分结果，不会重新阅卷…
+        </p>
+        <ElAlert v-if="detailError" :title="detailError" type="warning" :closable="false">
+          <ElButton text @click="reloadSavedResult">重新读取评分</ElButton>
+        </ElAlert>
 
         <section v-if="detail" class="result-panel">
           <div class="score-overview">
@@ -99,7 +110,12 @@
           <div v-if="detail.images.length" class="answer-section">
             <div class="section-heading">
               <h3>本次上传的答卷</h3>
-              <span>{{ detail.images.length }} 页</span>
+              <div class="image-preview-actions">
+                <span>{{ detail.images.length }} 页 · 图片单独加载，不影响评分</span>
+                <ElButton v-if="Object.keys(imageErrors).length" text @click="reloadSavedImages"
+                  >重试图片</ElButton
+                >
+              </div>
             </div>
             <div class="saved-images">
               <figure v-for="image in detail.images" :key="image.id">
@@ -113,6 +129,10 @@
                   hide-on-click-modal
                   :draggable="false"
                 />
+                <div v-else-if="imageErrors[image.id]" class="image-placeholder">
+                  <span>{{ imageErrors[image.id] }}</span>
+                  <ElButton text @click="reloadSavedImages">重试图片</ElButton>
+                </div>
                 <ElSkeleton v-else animated class="image-skeleton" />
                 <figcaption>第 {{ image.pageIndex }} 页</figcaption>
               </figure>
@@ -185,64 +205,78 @@
           <span>/ {{ formatScore(locator.paper.latestGrade.totalScore) }} 分</span>
           <p>最近阅卷：{{ locator.paper.latestGrade.gradedAt }}</p>
         </section>
-
-        <section
-          v-if="!detailLoading && !activeTask && (showUpload || !detail)"
-          class="upload-panel"
-        >
-          <div class="section-heading upload-heading">
-            <div>
-              <h3>{{ detail ? '上传新答卷重新阅卷' : '上传答卷 AI 阅卷' }}</h3>
-              <p>按页码上传照片。请等待“答卷已保存”提示后再离开，之后由服务器后台阅卷。</p>
-            </div>
-            <ElButton v-if="detail" text @click="closeUpload">取消</ElButton>
-          </div>
-
-          <ElUpload
-            class="answer-upload"
-            drag
-            multiple
-            accept="image/*"
-            :auto-upload="false"
-            :limit="8"
-            :file-list="fileList"
-            :disabled="grading"
-            @change="handleFileChange"
-            @remove="handleFileRemove"
-            @exceed="handleFileExceed"
-          >
-            <ElIcon class="upload-icon"><UploadFilled /></ElIcon>
-            <div class="el-upload__text">点击选择或拖入答卷照片</div>
-            <template #tip>
-              <div class="el-upload__tip">最多 8 张，每张不超过 8MB；手机端可直接拍照上传</div>
-            </template>
-          </ElUpload>
-          <AnswerImagePreview :files="fileList" />
-
-          <ElCheckbox v-model="consent" class="consent-box" :disabled="grading">
-            我确认允许将试卷题目、参考答案和答卷照片发送到当前配置的外部 AI 服务进行阅卷
-          </ElCheckbox>
-
-          <PaperGradeProgress
-            :active="grading"
-            :image-count="fileList.length"
-            :error-message="gradingError"
-          />
-
-          <div class="upload-actions">
-            <ElButton
-              type="primary"
-              size="large"
-              :loading="grading"
-              :disabled="!fileList.length || !consent"
-              @click="submitGrade"
-            >
-              {{ grading ? '正在保存答卷…' : '上传并开始 AI 阅卷' }}
-            </ElButton>
-          </div>
-        </section>
       </template>
     </section>
+
+    <ElDialog
+      v-model="showUpload"
+      :title="detail || locator?.paper.latestGrade ? '上传新答卷重新阅卷' : '上传答卷 AI 阅卷'"
+      width="min(760px, 94vw)"
+      append-to-body
+      destroy-on-close
+      :close-on-click-modal="false"
+      :close-on-press-escape="!grading"
+      :before-close="beforeUploadClose"
+    >
+      <section class="upload-panel">
+        <div class="section-heading upload-heading">
+          <div>
+            <h3>选择新答卷照片</h3>
+            <p>按页码上传照片。请等待“答卷已保存”提示后再离开，之后由服务器后台阅卷。</p>
+          </div>
+        </div>
+
+        <ElAlert
+          v-if="activeTask"
+          type="info"
+          :closable="false"
+          title="这份试卷已有后台阅卷任务，请完成后再提交新答卷。"
+        />
+
+        <ElUpload
+          class="answer-upload"
+          drag
+          multiple
+          accept="image/*"
+          :auto-upload="false"
+          :limit="8"
+          :file-list="fileList"
+          :disabled="grading"
+          @change="handleFileChange"
+          @remove="handleFileRemove"
+          @exceed="handleFileExceed"
+        >
+          <ElIcon class="upload-icon"><UploadFilled /></ElIcon>
+          <div class="el-upload__text">点击选择或拖入答卷照片</div>
+          <template #tip>
+            <div class="el-upload__tip">最多 8 张，每张不超过 8MB；手机端可直接拍照上传</div>
+          </template>
+        </ElUpload>
+        <AnswerImagePreview :files="fileList" />
+
+        <ElCheckbox v-model="consent" class="consent-box" :disabled="grading">
+          我确认允许将试卷题目、参考答案和答卷照片发送到当前配置的外部 AI 服务进行阅卷
+        </ElCheckbox>
+
+        <p v-if="grading" class="upload-status" role="status"
+          >正在上传并保存答卷，尚未开始 AI 阅卷，请等待保存完成。</p
+        >
+        <ElAlert v-if="gradingError" type="error" :title="gradingError" :closable="false" />
+
+        <div class="upload-actions">
+          <ElButton :disabled="grading" @click="closeUpload">取消</ElButton>
+          <ElButton
+            type="primary"
+            size="large"
+            :loading="grading"
+            :disabled="!fileList.length || !consent || activeTask"
+            @click="submitGrade"
+          >
+            {{ grading ? '正在保存答卷…' : '上传并开始 AI 阅卷' }}
+          </ElButton>
+        </div>
+      </section>
+    </ElDialog>
 
     <PaperGradeHistory
       v-model="historyVisible"
@@ -268,8 +302,8 @@
   } from '@/api/bigo'
   import AnswerImagePreview from '@/components/business/answer-image-preview/index.vue'
   import PaperGradeHistory from '@/components/business/paper-grade-history/index.vue'
-  import PaperGradeProgress from '@/components/business/paper-grade-progress/index.vue'
   import PaperGradeTasks from '@/components/business/paper-grade-tasks/index.vue'
+  import { usePaperGradeImages } from '@/hooks/business/usePaperGradeImages'
   import { normalizePaperBarcodeValue } from '@/utils/bigo/paper-barcode'
   import { renderQuestionMarkdown } from '@/utils/bigo/markdown'
   import { buildPaperDownloadFilename } from '@/utils/bigo/wrong-book'
@@ -282,6 +316,7 @@
   const detail = ref<Api.Bigo.PaperGradeDetail>()
   const loading = ref(false)
   const detailLoading = ref(false)
+  const detailError = ref('')
   const loadError = ref('')
   const showUpload = ref(false)
   const fileList = ref<UploadUserFile[]>([])
@@ -295,9 +330,11 @@
   const historyVisible = ref(false)
   const downloading = ref(false)
   const deleting = ref(false)
-  const imageUrls = ref<Record<number, string>>({})
+  const { imageUrls, imageErrors, loadGradeImages, clearGradeImages } =
+    usePaperGradeImages(fetchPaperGradeImage)
   let loadRevision = 0
   let detailRevision = 0
+  let detailRequest: { gradeId: number; promise: Promise<void> } | undefined
 
   const paperId = computed(() => {
     const value = Array.isArray(route.params.paperId)
@@ -347,38 +384,52 @@
   }
 
   function revokeImageUrls(): void {
-    Object.values(imageUrls.value).forEach((value) => URL.revokeObjectURL(value))
-    imageUrls.value = {}
+    clearGradeImages()
   }
 
-  async function loadGradeDetail(gradeId: number): Promise<void> {
+  function loadGradeDetail(gradeId: number): Promise<void> {
+    if (detail.value?.gradeId === gradeId && detail.value.paperId === locator.value?.paper.id)
+      return Promise.resolve()
+    if (detailRequest?.gradeId === gradeId) return detailRequest.promise
     const revision = ++detailRevision
     detailLoading.value = true
+    detailError.value = ''
     revokeImageUrls()
-    try {
-      const nextDetail = await fetchPaperGradeDetail(gradeId)
-      if (revision !== detailRevision) return
-      if (nextDetail.paperId !== locator.value?.paper.id)
-        throw new Error('该阅卷记录不属于当前试卷')
-      detail.value = nextDetail
-      const loaded: Array<readonly [number, string]> = []
-      await Promise.all(
-        nextDetail.images.map(async (image) => {
-          try {
-            const blob = await fetchPaperGradeImage(gradeId, image.id)
-            loaded.push([image.id, URL.createObjectURL(blob)] as const)
-          } catch {
-            // A missing historical image should not prevent viewing the grading result.
-          }
-        })
-      )
-      if (revision !== detailRevision) {
-        loaded.forEach(([, value]) => URL.revokeObjectURL(value))
-        return
+    const request = (async () => {
+      try {
+        const nextDetail = await fetchPaperGradeDetail(gradeId)
+        if (revision !== detailRevision) return
+        if (nextDetail.paperId !== locator.value?.paper.id)
+          throw new Error('该阅卷记录不属于当前试卷')
+        detail.value = nextDetail
+        void loadGradeImages(gradeId, nextDetail.images)
+      } catch (error) {
+        if (revision === detailRevision)
+          detailError.value =
+            error instanceof Error ? error.message : '读取已保存的评分失败，请重试'
+        throw error
+      } finally {
+        if (revision === detailRevision) {
+          detailLoading.value = false
+          detailRequest = undefined
+        }
       }
-      imageUrls.value = Object.fromEntries(loaded)
-    } finally {
-      if (revision === detailRevision) detailLoading.value = false
+    })()
+    detailRequest = { gradeId, promise: request }
+    return request
+  }
+
+  function reloadSavedImages(): void {
+    if (detail.value) void loadGradeImages(detail.value.gradeId, detail.value.images)
+  }
+
+  async function reloadSavedResult(): Promise<void> {
+    const gradeId = Number(route.query.gradeId || locator.value?.paper.latestGrade?.gradeId || 0)
+    if (!gradeId) return
+    try {
+      await loadGradeDetail(gradeId)
+    } catch {
+      /* Inline error offers an explicit read-only retry. */
     }
   }
 
@@ -387,6 +438,9 @@
     loadError.value = ''
     locator.value = undefined
     detail.value = undefined
+    detailError.value = ''
+    detailRequest = undefined
+    detailLoading.value = false
     activeTask.value = false
     showUpload.value = false
     fileList.value = []
@@ -407,12 +461,17 @@
       if (revision !== loadRevision) return
       locator.value = located
       const gradeId = Number(route.query.gradeId || located.paper.latestGrade?.gradeId || 0)
+      showUpload.value = route.query.upload === '1'
       if (gradeId > 0) {
-        await loadGradeDetail(gradeId)
-        showUpload.value = route.query.upload === '1'
+        try {
+          await loadGradeDetail(gradeId)
+        } catch {
+          /* Keep paper actions usable even if saved scores cannot be read. */
+        }
       } else {
         showUpload.value = true
       }
+      if (revision !== loadRevision) return
       if (!paperId.value) {
         void router.replace({ name: 'UserPaperDetail', params: { paperId: located.paper.id } })
       }
@@ -449,6 +508,9 @@
   }
 
   function openUpload(): void {
+    if (!locator.value || grading.value || regradingSaved.value) return
+    if (activeTask.value) return void ElMessage.info('这份试卷正在后台阅卷，请等待完成')
+    if (showUpload.value) return
     fileList.value = []
     uploadRequestKey.value = ''
     consent.value = false
@@ -462,6 +524,12 @@
     fileList.value = []
     consent.value = false
     gradingError.value = ''
+  }
+
+  function beforeUploadClose(done: () => void): void {
+    if (grading.value) return
+    closeUpload()
+    done()
   }
 
   async function submitGrade(): Promise<void> {
@@ -507,9 +575,15 @@
     if (!userInitiated && route.query.gradeId && Number(route.query.gradeId) !== task.gradeId)
       return
     try {
+      const revision = loadRevision
       await loadGradeDetail(task.gradeId)
       const current = locator.value
-      if (!current || !detail.value) return
+      if (
+        revision !== loadRevision ||
+        current?.paper.id !== task.paperId ||
+        detail.value?.gradeId !== task.gradeId
+      )
+        return
       current.paper.latestGrade = {
         gradeId: detail.value.gradeId,
         earnedScore: detail.value.earnedScore,
@@ -517,7 +591,6 @@
         percentage: detail.value.percentage,
         gradedAt: detail.value.gradedAt
       }
-      showUpload.value = false
     } catch {
       ElMessage.warning('阅卷已完成，结果暂时加载失败，请重新载入查看')
     }
@@ -829,9 +902,29 @@
     }
   }
   .upload-panel {
-    padding-top: 24px;
-    margin-top: 24px;
-    border-top: 1px solid #e5e7eb;
+    padding: 0;
+  }
+  .saved-result-loading,
+  .upload-status {
+    color: #64748b;
+    font-size: 13px;
+    line-height: 1.7;
+  }
+  .image-preview-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .image-placeholder {
+    display: flex;
+    min-height: 150px;
+    align-items: center;
+    justify-content: center;
+    flex-direction: column;
+    color: #64748b;
+    background: #f8fafc;
+    font-size: 12px;
   }
   .upload-heading {
     align-items: flex-start;
