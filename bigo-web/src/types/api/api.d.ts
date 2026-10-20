@@ -615,6 +615,26 @@ declare namespace Api {
       sourceId: number
     }
 
+    interface ManualPaperQuestion extends Omit<QuestionItem, 'correct'> {
+      index: number
+      maxScore: number
+      correct: boolean | null
+    }
+
+    interface ManualPaperGradeForm {
+      paperId: number
+      baseGradeId: number
+      hasConfiguredScores: boolean
+      totalScore: number
+      questions: ManualPaperQuestion[]
+    }
+
+    interface ManualPaperGradePayload {
+      baseGradeId: number
+      requestKey: string
+      items: { questionId: number; correct: boolean }[]
+    }
+
     interface PaperGradeQuestion {
       questionId: number
       index: number
@@ -671,6 +691,7 @@ declare namespace Api {
 
     interface PaperGradeResult {
       gradeId: number
+      gradingMethod?: 'manual'
       paperId: number
       paperCode: string
       scoringMode: 'configured' | 'percentage'
@@ -716,6 +737,7 @@ declare namespace Api {
 
     interface PaperGradeRecord {
       gradeId: number
+      gradingMethod?: 'manual'
       paperId: number
       paperCode: string
       paperTitle: string

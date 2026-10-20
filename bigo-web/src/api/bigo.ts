@@ -410,6 +410,24 @@ export function fetchPaperById(paperId: number) {
   })
 }
 
+export function fetchManualPaperGradeForm(paperId: number) {
+  return request.get<Api.Bigo.ManualPaperGradeForm>({
+    url: `/papers/${paperId}/manual-grade`,
+    showErrorMessage: false
+  })
+}
+
+export function fetchSaveManualPaperGrade(
+  paperId: number,
+  payload: Api.Bigo.ManualPaperGradePayload
+) {
+  return request.post<Api.Bigo.PaperGradeResult>({
+    url: `/papers/${paperId}/manual-grade`,
+    params: payload,
+    showErrorMessage: false
+  })
+}
+
 export function fetchSubmitPaperGradeTask(
   paperId: number,
   images: File[],

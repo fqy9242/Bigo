@@ -306,6 +306,7 @@ type PaperGradeQuestionVO struct {
 
 type PaperGradeResultVO struct {
 	GradeID             int64                  `json:"gradeId"`
+	GradingMethod       string                 `json:"gradingMethod,omitempty"`
 	PaperID             int64                  `json:"paperId"`
 	PaperCode           string                 `json:"paperCode"`
 	ScoringMode         string                 `json:"scoringMode"`
@@ -328,6 +329,7 @@ type PaperGradeImageVO struct {
 
 type PaperGradeRecordVO struct {
 	GradeID       int64   `json:"gradeId"`
+	GradingMethod string  `json:"gradingMethod,omitempty"`
 	PaperID       int64   `json:"paperId"`
 	PaperCode     string  `json:"paperCode"`
 	PaperTitle    string  `json:"paperTitle"`

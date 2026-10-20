@@ -29,7 +29,8 @@
               / {{ formatScore(record.totalScore) }} 分
             </span>
             <span class="record-meta">
-              {{ record.gradedAt }} · {{ record.imageCount }} 页答卷
+              {{ record.gradedAt }} ·
+              {{ record.gradingMethod === 'manual' ? '手动判题' : `${record.imageCount} 页答卷` }}
             </span>
           </button>
         </div>
@@ -123,7 +124,11 @@
               v-else
               type="info"
               :closable="false"
-              title="该记录创建于答卷保存功能上线前，没有保留上传的答卷图片。"
+              :title="
+                detail.gradingMethod === 'manual'
+                  ? '本次为手动判题，无需上传答卷。'
+                  : '该记录没有保留上传的答卷图片。'
+              "
             />
           </section>
 
@@ -147,14 +152,16 @@
                     <span>
                       {{ formatScore(item.awardedScore) }} / {{ formatScore(item.maxScore) }} 分
                     </span>
-                    <small>置信度 {{ item.confidence }}%</small>
+                    <small v-if="detail.gradingMethod !== 'manual'"
+                      >置信度 {{ item.confidence }}%</small
+                    >
                   </div>
                 </template>
                 <div class="item-content">
                   <div class="question markdown-body" v-html="renderQuestionMarkdown(item.title)" />
                   <dl>
                     <div>
-                      <dt>识别作答</dt>
+                      <dt>{{ detail.gradingMethod === 'manual' ? '手动标记' : '识别作答' }}</dt>
                       <dd
                         class="markdown-body"
                         v-html="renderQuestionMarkdown(item.recognizedAnswer || '未识别/未作答')"

@@ -199,7 +199,7 @@ func (GradingRule) TableName() string {
 	return "grading_rule"
 }
 
-// PaperGrade stores normalized AI grading results.
+// PaperGrade stores AI grading and explicit manual verdicts as separate records.
 type PaperGrade struct {
 	BaseEntity
 	ID          int64   `gorm:"primaryKey;autoIncrement" json:"id"`

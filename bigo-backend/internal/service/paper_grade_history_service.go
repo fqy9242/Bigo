@@ -96,6 +96,7 @@ func (s *PaperGradeHistoryService) List(
 		_ = json.Unmarshal([]byte(grade.ResultJSON), &result)
 		items = append(items, dto.PaperGradeRecordVO{
 			GradeID:       grade.ID,
+			GradingMethod: result.GradingMethod,
 			PaperID:       grade.PaperID,
 			PaperCode:     paper.PaperCode,
 			PaperTitle:    paper.Title,

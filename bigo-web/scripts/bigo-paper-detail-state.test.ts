@@ -71,6 +71,7 @@ function createEnvironment(imagesPending = false) {
     detailError: ref(''),
     loadError: ref(''),
     showUpload: ref(false),
+    manualVisible: ref(false),
     activeTask: ref(false),
     taskRefresh: ref(0),
     uploadRequestKey: ref(''),
@@ -228,6 +229,17 @@ await check('新任务完成也不能抢走正在编辑的重新上传表单', a
   assert.equal(test.environment.detail.value.gradeId, 9)
   assert.equal(test.environment.showUpload.value, true)
   assert.equal(test.environment.fileList.value.length, 1)
+  assert.equal(test.gradePosts(), 0)
+})
+
+await check('手动判题已是最新结果时，旧 AI 任务不能自动切回旧评分', async () => {
+  const test = createEnvironment()
+  test.environment.locator.value.paper.latestGrade = { gradeId: 10 }
+  test.environment.detail.value = { ...test.grade, gradeId: 10, gradingMethod: 'manual' }
+  const page = handlers(pagePath, test.environment)
+  await page.handleTaskCompleted({ paperId: 50, gradeId: 9 })
+  assert.equal(test.environment.detail.value.gradeId, 10)
+  assert.equal(test.detailGets(), 0)
   assert.equal(test.gradePosts(), 0)
 })
 

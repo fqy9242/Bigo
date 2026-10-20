@@ -14,6 +14,10 @@ import (
 )
 
 func recalculateStoredObjectivePaperResult(result *dto.PaperGradeResultVO) bool {
+	// A user's explicit verdict is authoritative, not OCR to be reinterpreted.
+	if result.GradingMethod == paperGradingManual {
+		return false
+	}
 	if !normalizeStoredObjectivePaperFeedback(result.Items) {
 		return false
 	}

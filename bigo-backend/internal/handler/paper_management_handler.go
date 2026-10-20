@@ -6,6 +6,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"bigo-backend-go/internal/model/dto"
 	"bigo-backend-go/internal/service"
 	"bigo-backend-go/pkg/response"
 )
@@ -25,8 +26,42 @@ func (h *PaperManagementHandler) RegisterRoutes(r *gin.RouterGroup) {
 		group.GET("/:paperId", h.Detail)
 		group.GET("/:paperId/pdf", h.Download)
 		group.POST("/:paperId/grade", h.Grade)
+		group.GET("/:paperId/manual-grade", h.ManualGradeForm)
+		group.POST("/:paperId/manual-grade", h.ManualGrade)
 		group.DELETE("/:paperId", h.Delete)
 	}
+}
+
+func (h *PaperManagementHandler) ManualGradeForm(c *gin.Context) {
+	paperID, ok := positivePathID(c, "paperId")
+	if !ok {
+		return
+	}
+	result, err := h.service.ManualGradeForm(c.GetInt64("userID"), paperID)
+	if err != nil {
+		response.Error(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	response.Success(c, result)
+}
+
+func (h *PaperManagementHandler) ManualGrade(c *gin.Context) {
+	paperID, ok := positivePathID(c, "paperId")
+	if !ok {
+		return
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 256<<10)
+	var req dto.ManualPaperGradeRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Error(c, http.StatusBadRequest, "请完整标记每题的对错后再保存")
+		return
+	}
+	result, err := h.service.ManualGrade(c.GetInt64("userID"), paperID, req)
+	if err != nil {
+		response.Error(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	response.Success(c, result)
 }
 
 func (h *PaperManagementHandler) List(c *gin.Context) {

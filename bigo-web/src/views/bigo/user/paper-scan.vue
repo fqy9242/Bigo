@@ -4,7 +4,7 @@
       <div>
         <span class="eyebrow">PAPER DETAIL</span>
         <h1>试卷详情</h1>
-        <p>提交手写答卷、查看评分结果和历次阅卷记录。</p>
+        <p>上传答卷 AI 阅卷，或手动标记对错、查看历次记录。</p>
       </div>
       <div class="heading-actions">
         <ElButton @click="goToPaperCenter">
@@ -52,6 +52,14 @@
             </p>
           </div>
           <div class="paper-actions">
+            <ElButton
+              type="primary"
+              plain
+              :disabled="activeTask || grading || regradingSaved"
+              @click="openManualGrade"
+            >
+              手动判题
+            </ElButton>
             <ElButton plain :disabled="activeTask || grading || regradingSaved" @click="openUpload">
               {{ detail || locator.paper.latestGrade ? '上传新答卷重新阅卷' : '上传答卷 AI 阅卷' }}
             </ElButton>
@@ -98,6 +106,7 @@
             </div>
             <div class="score-copy">
               <div class="summary-tags">
+                <ElTag v-if="detail.gradingMethod === 'manual'" effect="plain">手动判题</ElTag>
                 <ElTag :type="detail.percentage >= 60 ? 'success' : 'danger'">
                   得分率 {{ formatScore(detail.percentage) }}%
                 </ElTag>
@@ -159,7 +168,9 @@
                     <span>
                       {{ formatScore(item.awardedScore) }} / {{ formatScore(item.maxScore) }} 分
                     </span>
-                    <small>置信度 {{ item.confidence }}%</small>
+                    <small v-if="detail.gradingMethod !== 'manual'"
+                      >置信度 {{ item.confidence }}%</small
+                    >
                   </div>
                 </template>
                 <div class="item-content">
@@ -170,7 +181,7 @@
                   />
                   <dl>
                     <div>
-                      <dt>识别作答</dt>
+                      <dt>{{ detail.gradingMethod === 'manual' ? '手动标记' : '识别作答' }}</dt>
                       <dd
                         class="markdown-body"
                         v-highlight
@@ -284,6 +295,14 @@
       @deleted="loadPaper"
       @regraded="handleHistoryRegraded"
     />
+    <PaperManualGrader
+      v-if="manualVisible && locator"
+      :key="locator.paper.id"
+      :paper-id="locator.paper.id"
+      :source-type="locator.sourceType"
+      @close="manualVisible = false"
+      @saved="handleManualSaved"
+    />
   </div>
 </template>
 
@@ -303,6 +322,7 @@
   import AnswerImagePreview from '@/components/business/answer-image-preview/index.vue'
   import PaperGradeHistory from '@/components/business/paper-grade-history/index.vue'
   import PaperGradeTasks from '@/components/business/paper-grade-tasks/index.vue'
+  import PaperManualGrader from '@/components/business/paper-manual-grader/index.vue'
   import { usePaperGradeImages } from '@/hooks/business/usePaperGradeImages'
   import { normalizePaperBarcodeValue } from '@/utils/bigo/paper-barcode'
   import { renderQuestionMarkdown } from '@/utils/bigo/markdown'
@@ -330,6 +350,7 @@
   const historyVisible = ref(false)
   const downloading = ref(false)
   const deleting = ref(false)
+  const manualVisible = ref(false)
   const { imageUrls, imageErrors, loadGradeImages, clearGradeImages } =
     usePaperGradeImages(fetchPaperGradeImage)
   let loadRevision = 0
@@ -443,6 +464,7 @@
     detailLoading.value = false
     activeTask.value = false
     showUpload.value = false
+    manualVisible.value = false
     fileList.value = []
     uploadRequestKey.value = ''
     consent.value = false
@@ -468,8 +490,6 @@
         } catch {
           /* Keep paper actions usable even if saved scores cannot be read. */
         }
-      } else {
-        showUpload.value = true
       }
       if (revision !== loadRevision) return
       if (!paperId.value) {
@@ -496,6 +516,41 @@
     fileList.value = files
     uploadRequestKey.value = ''
     gradingError.value = ''
+  }
+
+  function openManualGrade(): void {
+    if (!locator.value || activeTask.value || grading.value || regradingSaved.value) return
+    closeUpload()
+    manualVisible.value = true
+  }
+
+  async function handleManualSaved(result: Api.Bigo.PaperGradeResult): Promise<void> {
+    manualVisible.value = false
+    const current = locator.value
+    if (current?.paper.id !== result.paperId) return
+    // The successful response already is the saved record. Do not make showing
+    // a manual result depend on another network request or an old AI callback.
+    detailRevision++
+    detailRequest = undefined
+    detailLoading.value = false
+    detailError.value = ''
+    revokeImageUrls()
+    detail.value = {
+      ...result,
+      paperTitle: current.paper.title,
+      bankId: current.bankId,
+      sourceType: current.sourceType,
+      sourceId: current.sourceId,
+      images: []
+    }
+    await handleHistoryRegraded(result)
+    ElMessage.success(
+      '手动判题已保存' + (locator.value?.sourceType === 'wrong_book' ? '，复习计划已同步' : '')
+    )
+    const query = { ...route.query }
+    query.gradeId = String(result.gradeId)
+    delete query.upload
+    await router.replace({ query })
   }
 
   function handleFileRemove(_file: UploadFile, files: UploadUserFile[]): void {
@@ -572,6 +627,8 @@
     userInitiated = false
   ): Promise<void> {
     if (!task.gradeId || locator.value?.paper.id !== task.paperId) return
+    if (!userInitiated && task.gradeId < Number(locator.value?.paper.latestGrade?.gradeId || 0))
+      return
     if (!userInitiated && route.query.gradeId && Number(route.query.gradeId) !== task.gradeId)
       return
     try {
