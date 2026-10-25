@@ -15,6 +15,39 @@ export interface OpenAnswerSlot {
   isSubQuestion: boolean
 }
 
+export interface PracticeAnswerState {
+  // Choice labels in stored drafts always refer to the original option order.
+  selectedOptions: string[]
+  correctOptions: string[]
+  blankAnswer: string
+  openSubAnswers: Record<string, string>
+  questionAnswered: boolean
+  answerCorrect: boolean
+  answerText: string
+  answerAnalysis: string
+  aiScore?: number
+  aiFeedback: string
+  aiContent: string
+  aiError: string
+}
+
+export function createEmptyPracticeAnswerState(): PracticeAnswerState {
+  return {
+    selectedOptions: [],
+    correctOptions: [],
+    blankAnswer: '',
+    openSubAnswers: {},
+    questionAnswered: false,
+    answerCorrect: false,
+    answerText: '',
+    answerAnalysis: '',
+    aiScore: undefined,
+    aiFeedback: '',
+    aiContent: '',
+    aiError: ''
+  }
+}
+
 export function normalizeQuestionType(type: unknown): string {
   const value = String(type || '')
     .trim()

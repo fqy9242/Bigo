@@ -1,0 +1,33 @@
+// Bound the whole dialog, not an inner list. This keeps the footer visible on
+// short desktop/Safari viewports, browser zoom and long question content alike.
+.el-dialog.bigo-bounded-dialog {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+  margin: 16px auto !important;
+  overflow: hidden;
+
+  .el-dialog__header {
+    flex: 0 0 auto;
+    padding: 0 32px 12px 0 !important;
+  }
+
+  .el-dialog__body {
+    flex: 1 1 auto;
+    min-height: 0;
+    max-height: none;
+    padding: 12px 0 !important;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .el-dialog__footer {
+    flex: 0 0 auto;
+    padding: 12px 0 env(safe-area-inset-bottom, 0px) !important;
+    background: var(--el-dialog-bg-color, var(--el-bg-color));
+    border-top: 1px solid var(--el-border-color-lighter);
+  }
+}

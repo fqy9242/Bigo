@@ -7,8 +7,10 @@ import {
   canEditPracticeBank,
   createPracticeQuestionDraft,
   editedQuestionReference,
-  mergePracticeQuestionEdit
+  mergePracticeQuestionEdit,
+  practiceQuestionGradingChanged
 } from '../src/utils/bigo/practice-question-edit'
+import { createEmptyPracticeAnswerState } from '../src/utils/bigo/practice-answer'
 
 const original = {
   id: 11,
@@ -68,6 +70,36 @@ assert.equal(merged.correct, false, '修改参考答案不改写旧评分')
 assert.equal(merged.inWrongBook, true)
 assert.equal(merged.note, original.note)
 assert.equal(merged.aiExplanation, '', '旧 AI 讲解应失效')
+assert.equal(practiceQuestionGradingChanged(original, updated), true)
+assert.equal(
+  practiceQuestionGradingChanged(original, {
+    ...original,
+    analysis: '只改解析',
+    chapter: '第二章'
+  }),
+  false
+)
+assert.equal(
+  practiceQuestionGradingChanged(original, {
+    ...original,
+    options: ['变更选项', ...original.options.slice(1)]
+  }),
+  true
+)
+assert.equal(
+  practiceQuestionGradingChanged(openQuestion, {
+    ...openQuestion,
+    subQuestions: [{ ...openQuestion.subQuestions[0], answer: '更新小问答案' }]
+  }),
+  true
+)
+assert.equal(
+  practiceQuestionGradingChanged(openQuestion, {
+    ...openQuestion,
+    subQuestions: [{ ...openQuestion.subQuestions[0], analysis: '更新小问解析' }]
+  }),
+  false
+)
 
 function loadHandler(file: string, name: string, environment: Record<string, unknown>) {
   const { descriptor } = parse(readFileSync(new URL(file, import.meta.url), 'utf8'))
@@ -98,6 +130,16 @@ function loadHandler(file: string, name: string, environment: Record<string, unk
 
 const pageFile = '../src/views/bigo/user/practice.vue'
 const editorFile = '../src/components/business/practice-question-editor/index.vue'
+const displayLabelFor = loadHandler(editorFile, 'displayLabelFor', {
+  props: {
+    displayOptions: [
+      { label: 'A', originalLabel: 'D' },
+      { label: 'B', originalLabel: 'A' }
+    ]
+  },
+  optionLabel: (index: number) => String.fromCharCode(65 + index)
+})
+assert.equal(displayLabelFor(3), 'A', '编辑窗应明确提示原始 D 在刷题页显示为 A')
 const ref = <T>(value: T) => ({ value })
 const pageSource = readFileSync(new URL(pageFile, import.meta.url), 'utf8')
 assert.match(pageSource, /v-if="canEditCurrentQuestion"[\s\S]*@click="openCurrentQuestionEditor"/)
@@ -164,7 +206,13 @@ const applyEnvironment = {
   persistCurrentPracticePosition: () => undefined,
   canEditPracticeBank,
   mergePracticeQuestionEdit,
+  practiceQuestionGradingChanged,
+  createEmptyPracticeAnswerState,
   editedQuestionReference,
+  retryCurrentQuestion: () => {
+    restored++
+  },
+  ElMessage: { success: () => undefined },
   isChoiceQuestion: (type: string) => ['single', 'multi', 'judge'].includes(type),
   resolveChoiceAnswerLabels: (answer: string) => answer.split(','),
   aiContent: ref('旧 AI 解析'),
@@ -179,10 +227,18 @@ assert.equal(questions.value[0].answer, 'B', '不能修改其他题目')
 assert.equal(currentQuestion.value.answer, 'D')
 assert.equal(currentQuestion.value.correct, false)
 assert.equal(currentQuestion.value.completed, true)
-assert.deepEqual(applyEnvironment.answerStateCache.value['6:11'].correctOptions, ['D'])
-assert.deepEqual(applyEnvironment.answerStateCache.value['6:11:wrong'].correctOptions, ['D'])
-assert.equal(applyEnvironment.answerStateCache.value['6:11'].answerAnalysis, '新解析')
-assert.deepEqual(applyEnvironment.answerStateCache.value['6:11'].selectedOptions, ['D'])
+assert.equal(
+  applyEnvironment.answerStateCache.value['6:11'].questionAnswered,
+  false,
+  '修改答案后必须允许新一轮作答，不能沿用上一答的错误结论'
+)
+assert.equal(
+  applyEnvironment.answerStateCache.value['6:11:wrong'].questionAnswered,
+  false,
+  '普通模式与错题重练的旧结论都必须失效'
+)
+assert.deepEqual(applyEnvironment.answerStateCache.value['6:11'].correctOptions, [])
+assert.deepEqual(applyEnvironment.answerStateCache.value['6:11'].selectedOptions, [])
 assert.equal(restored, 1)
 assert.equal(applyEnvironment.aiContent.value, '')
 

@@ -2,6 +2,7 @@
   <ElDialog
     :model-value="modelValue"
     title="编辑本题"
+    class="bigo-bounded-dialog"
     width="min(780px, 94vw)"
     append-to-body
     destroy-on-close
@@ -20,6 +21,7 @@
               <div v-for="(option, index) in draft.options" :key="index" class="original-option">
                 <span class="option-label">{{ optionLabel(index) }}</span>
                 <span>{{ option }}</span>
+                <small v-if="displayLabelFor(index)">刷题页显示 {{ displayLabelFor(index) }}</small>
               </div>
             </div>
             <ElFormItem label="正确答案 / 参考答案">
@@ -136,6 +138,7 @@
     modelValue: boolean
     bankId: number
     question: Api.Bigo.QuestionItem
+    displayOptions?: { label: string; originalLabel: string }[]
   }>()
   const emit = defineEmits<{
     'update:modelValue': [visible: boolean]
@@ -147,6 +150,11 @@
   const errorMessage = ref('')
   const isChoice = computed(() => ['single', 'multi', 'judge'].includes(draft.value?.type || ''))
   const optionLabel = (index: number) => String.fromCharCode(65 + index)
+  const displayLabelFor = (index: number) => {
+    const original = optionLabel(index)
+    const display = props.displayOptions?.find((option) => option.originalLabel === original)?.label
+    return display && display !== original ? display : ''
+  }
   const uploadImage = async (file: File) => (await fetchUploadImage(file)).url
   const beforeClose = (done: () => void) => {
     if (!saving.value) done()
@@ -183,10 +191,6 @@
 </script>
 
 <style scoped lang="scss">
-  .question-edit-body {
-    max-height: 65vh;
-    overflow-y: auto;
-  }
   .edit-hint,
   .original-options p {
     margin: 0 0 12px;
@@ -202,10 +206,15 @@
   }
   .original-option {
     display: flex;
+    flex-wrap: wrap;
     gap: 10px;
     padding: 4px 0;
     overflow-wrap: anywhere;
     white-space: pre-wrap;
+    small {
+      margin-left: auto;
+      color: var(--el-text-color-secondary);
+    }
   }
   .option-label {
     flex-shrink: 0;

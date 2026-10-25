@@ -2,6 +2,7 @@
   <ElDialog
     :model-value="true"
     title="手动判题"
+    class="bigo-bounded-dialog"
     width="min(880px, 96vw)"
     append-to-body
     :close-on-click-modal="false"
@@ -245,10 +246,7 @@
   }
   .manual-questions {
     display: grid;
-    max-height: 58dvh;
     gap: 14px;
-    overflow-y: auto;
-    overscroll-behavior: contain;
     padding: 2px;
   }
   .manual-question {
@@ -298,9 +296,6 @@
   @media (max-width: 600px) {
     .manual-question {
       padding: 12px;
-    }
-    .manual-questions {
-      max-height: 53dvh;
     }
   }
 </style>

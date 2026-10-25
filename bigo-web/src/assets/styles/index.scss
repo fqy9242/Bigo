@@ -24,3 +24,6 @@
 
 // Bigo 业务页面移动端适配
 @use './core/bigo-mobile.scss';
+
+// Viewport-bounded question dialogs; keep save actions outside the scroll area.
+@use './core/bigo-dialog.scss';

@@ -63,6 +63,27 @@ export function buildPracticeQuestionUpdate(draft: PracticeQuestionDraft): Pract
   return payload
 }
 
+// Content edits invalidate only the active attempt, never saved answer records.
+// Chapter/analysis-only changes can retain the current attempt and its drafts.
+export function practiceQuestionGradingChanged(
+  previous: Api.Bigo.QuestionItem,
+  updated: Api.Bigo.QuestionItem
+): boolean {
+  const signature = (question: Api.Bigo.QuestionItem) =>
+    JSON.stringify({
+      title: question.title.trim(),
+      type: normalizePracticeQuestionType(question),
+      options: (question.options || []).map((option) => option.trim()),
+      answer: (question.answer || '').trim(),
+      subQuestions: (question.subQuestions || []).map((item) => ({
+        id: item.id,
+        title: item.title.trim(),
+        answer: (item.answer || '').trim()
+      }))
+    })
+  return signature(previous) !== signature(updated)
+}
+
 // Update only question content. The update API's legacy progress flags are not
 // this user's attempt state and must not overwrite drafts or historical results.
 export function mergePracticeQuestionEdit<T extends Api.Bigo.QuestionItem>(

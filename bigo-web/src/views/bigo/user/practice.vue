@@ -318,6 +318,7 @@
       v-model="questionEditorVisible"
       :bank-id="editingPracticeBankId"
       :question="editingPracticeQuestion"
+      :display-options="editingPracticeQuestion.id === currentQuestion.id ? normalizedOptions : []"
       @saved="applyEditedPracticeQuestion"
     />
 
@@ -446,7 +447,8 @@
   import {
     canEditPracticeBank,
     editedQuestionReference,
-    mergePracticeQuestionEdit
+    mergePracticeQuestionEdit,
+    practiceQuestionGradingChanged
   } from '@/utils/bigo/practice-question-edit'
   import { useUserStore } from '@/store/modules/user'
   import '@/assets/styles/core/md.scss'
@@ -467,12 +469,14 @@
   import type { AiPracticeContextPayload } from '@/utils/sys/mittBus'
   import {
     buildOpenUserAnswer as buildOpenUserAnswerText,
+    createEmptyPracticeAnswerState,
     getOpenAnswerSlots,
     getOpenSubQuestions,
     isChoiceQuestionType,
     normalizePracticeQuestionType,
     normalizeQuestionType,
-    type OpenAnswerSlot
+    type OpenAnswerSlot,
+    type PracticeAnswerState
   } from '@/utils/bigo/practice-answer'
   import { ArrowLeft, ArrowRight } from '@element-plus/icons-vue'
   import { ElMessageBox } from 'element-plus'
@@ -486,22 +490,6 @@
     label: string
     originalLabel: string
     text: string
-  }
-
-  interface PracticeAnswerState {
-    // Keep cached choice labels in the original question order across preference changes.
-    selectedOptions: string[]
-    correctOptions: string[]
-    blankAnswer: string
-    openSubAnswers: Record<string, string>
-    questionAnswered: boolean
-    answerCorrect: boolean
-    answerText: string
-    answerAnalysis: string
-    aiScore?: number
-    aiFeedback: string
-    aiContent: string
-    aiError: string
   }
 
   type PracticeQuestion = Api.Bigo.QuestionItem & {
@@ -878,8 +866,12 @@
       .filter((item) => /^[A-H]$/.test(item))
   }
 
-  const resolveChoiceAnswerLabels = (value: string): string[] => {
-    const originalOptions = extractEffectiveOptions(currentQuestion.value, currentQuestionType.value)
+  const resolveChoiceAnswerLabels = (
+    value: string,
+    question: PracticeQuestion = currentQuestion.value
+  ): string[] => {
+    const type = normalizePracticeQuestionType(question)
+    const originalOptions = extractEffectiveOptions(question, type)
     const labels = parseOptionLabels(value).filter((label) => {
       const index = labelIndex(label)
       return index >= 0 && index < originalOptions.length
@@ -909,7 +901,7 @@
       return Array.from(matchedLabels)
     }
 
-    if (!isJudgeQuestion(currentQuestionType.value)) {
+    if (!isJudgeQuestion(type)) {
       return []
     }
 
@@ -2126,6 +2118,8 @@
 
   const applyEditedPracticeQuestion = (updated: Api.Bigo.QuestionItem, requestedBankId: number) => {
     if (!canEditPracticeBank(bankDetail.value, bankId.value) || requestedBankId !== bankId.value) return
+    const previous = allQuestions.value.find((item) => item.id === updated.id)
+    const needsNewAttempt = !previous || practiceQuestionGradingChanged(previous, updated)
     const isCurrent = currentQuestion.value.id === updated.id
     if (isCurrent) saveCurrentQuestionState()
     const patch = (item: PracticeQuestion) => item.id === updated.id ? mergePracticeQuestionEdit(item, updated) : item
@@ -2138,9 +2132,15 @@
     const nextCache = { ...answerStateCache.value }
     for (const key of keys) {
       if (!nextCache[key]) continue
+      if (needsNewAttempt) {
+        nextCache[key] = createEmptyPracticeAnswerState()
+        continue
+      }
       nextCache[key] = {
         ...nextCache[key],
-        correctOptions: isChoiceQuestion(updated.type) ? resolveChoiceAnswerLabels(updated.answer || '') : [],
+        correctOptions: isChoiceQuestion(updated.type)
+          ? resolveChoiceAnswerLabels(updated.answer || '', updated)
+          : [],
         answerText: reference.answer,
         answerAnalysis: reference.analysis,
         aiContent: '',
@@ -2149,7 +2149,12 @@
     }
     answerStateCache.value = nextCache
     if (isCurrent) {
-      restoreCurrentQuestionState()
+      if (needsNewAttempt) {
+        retryCurrentQuestion()
+        ElMessage.success('题目已更新，请重新作答；历史作答记录保留')
+      } else {
+        restoreCurrentQuestionState()
+      }
       aiContent.value = ''
       aiError.value = ''
       persistCurrentPracticePosition(false)
