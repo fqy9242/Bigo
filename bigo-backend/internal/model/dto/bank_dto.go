@@ -156,6 +156,8 @@ type SubmitQuestionRequest struct {
 	SelectedOption    string `json:"selectedOption"`
 	DurationSeconds   int    `json:"durationSeconds"`
 	ClientCorrectFlag *bool  `json:"correct"`
+	GradingMethod     string `json:"gradingMethod"`
+	ManualCorrect     *bool  `json:"manualCorrect"`
 }
 
 type SubmitQuestionResultVO struct {
@@ -167,6 +169,7 @@ type SubmitQuestionResultVO struct {
 	Analysis       string                  `json:"analysis"`
 	AIScore        *int                    `json:"aiScore,omitempty"`
 	AIFeedback     string                  `json:"aiFeedback,omitempty"`
+	GradingMethod  string                  `json:"gradingMethod"`
 	InWrongBook    bool                    `json:"inWrongBook"`
 	Record         *QuestionAnswerRecordVO `json:"record,omitempty"`
 }
@@ -179,6 +182,7 @@ type QuestionAnswerRecordVO struct {
 	CorrectAnswer   string `json:"correctAnswer"`
 	AIScore         *int   `json:"aiScore,omitempty"`
 	AIFeedback      string `json:"aiFeedback,omitempty"`
+	GradingMethod   string `json:"gradingMethod,omitempty"`
 	DurationSeconds int    `json:"durationSeconds"`
 	AnsweredAt      string `json:"answeredAt"`
 }

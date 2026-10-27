@@ -905,34 +905,42 @@ func (s *WrongBookService) ReviewItem(userID, bookID, itemID int64, correct bool
 }
 
 func (s *WrongBookService) RecordQuestionResult(userID, bankID, questionID int64, correct bool) error {
+	question, err := DefaultBankService.getBankQuestion(bankID, questionID)
+	if err != nil {
+		return err
+	}
+	return repository.DB.Transaction(func(tx *gorm.DB) error {
+		return s.recordQuestionResult(tx, userID, question, correct)
+	})
+}
+
+// Share the submission transaction so a failed review update cannot leave a
+// committed answer behind while the client is told its submission failed.
+func (s *WrongBookService) recordQuestionResult(tx *gorm.DB, userID int64, question model.QuestionItem, correct bool) error {
 	now := time.Now()
 	if !correct {
-		book, err := s.ensureCaptureBook(userID, wrongBookSourceAutomatic)
+		book, err := s.ensureDefaultBookWithDB(tx, userID)
 		if err != nil {
 			return err
 		}
-		question, err := DefaultBankService.getBankQuestion(bankID, questionID)
-		if err != nil {
-			return err
-		}
-		if _, err := s.upsertLinkedQuestion(repository.DB, userID, *book, question, wrongBookSourceAutomatic, true); err != nil {
+		if _, err := s.upsertLinkedQuestion(tx, userID, *book, question, wrongBookSourceAutomatic, true); err != nil {
 			return err
 		}
 	}
 
 	var items []model.WrongBookItem
-	if err := repository.DB.
-		Where("user_id = ? AND bank_id = ? AND question_id = ?", userID, bankID, questionID).
+	if err := tx.
+		Where("user_id = ? AND bank_id = ? AND question_id = ?", userID, question.BankID, question.ID).
 		Find(&items).Error; err != nil {
 		return err
 	}
 	for index := range items {
 		var book model.WrongBook
-		if err := repository.DB.Where("id = ? AND user_id = ?", items[index].WrongBookID, userID).First(&book).Error; err != nil {
+		if err := tx.Where("id = ? AND user_id = ?", items[index].WrongBookID, userID).First(&book).Error; err != nil {
 			return err
 		}
 		applyWrongBookReviewResult(&items[index], book, correct, now)
-		if err := repository.DB.Save(&items[index]).Error; err != nil {
+		if err := tx.Save(&items[index]).Error; err != nil {
 			return err
 		}
 	}
@@ -1212,9 +1220,13 @@ func marshalStringSlice(values []string) string {
 }
 
 func (s *WrongBookService) ensureDefaultBook(userID int64) (*model.WrongBook, error) {
+	return s.ensureDefaultBookWithDB(repository.DB, userID)
+}
+
+func (s *WrongBookService) ensureDefaultBookWithDB(db *gorm.DB, userID int64) (*model.WrongBook, error) {
 	key := fmt.Sprintf("user:%d", userID)
 	var book model.WrongBook
-	query := repository.DB.Where("user_id = ? AND default_key = ?", userID, key)
+	query := db.Where("user_id = ? AND default_key = ?", userID, key)
 	if err := query.First(&book).Error; err == nil {
 		return &book, nil
 	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -1222,7 +1234,7 @@ func (s *WrongBookService) ensureDefaultBook(userID int64) (*model.WrongBook, er
 	}
 
 	var user model.UserAccount
-	if err := repository.DB.First(&user, userID).Error; err != nil {
+	if err := db.First(&user, userID).Error; err != nil {
 		return nil, errors.New("用户不存在")
 	}
 	reminderEmail := ""
@@ -1239,7 +1251,7 @@ func (s *WrongBookService) ensureDefaultBook(userID int64) (*model.WrongBook, er
 		ReminderDaysJSON: marshalReminderDays(defaultWrongBookReminderDays),
 		ReminderEmail:    reminderEmail,
 	}
-	if err := repository.DB.Create(&book).Error; err == nil {
+	if err := db.Create(&book).Error; err == nil {
 		return &book, nil
 	} else if retryErr := query.First(&book).Error; retryErr != nil {
 		return nil, err

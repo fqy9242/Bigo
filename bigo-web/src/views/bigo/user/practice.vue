@@ -12,8 +12,16 @@
         <div class="practice-header flex items-center justify-between gap-4">
           <div class="truncate">
             <div class="text-base font-semibold">{{ bankDetail?.name || `题库 #${bankId}` }}</div>
-            <div class="text-xs text-gray-500 mt-1">{{ modeLabel(practiceMode) }} · {{ modeDetailText }}</div>
-            <ElTag v-if="restoredPositionLabel" class="mt-2" size="small" type="success" effect="plain">
+            <div class="text-xs text-gray-500 mt-1"
+              >{{ modeLabel(practiceMode) }} · {{ modeDetailText }}</div
+            >
+            <ElTag
+              v-if="restoredPositionLabel"
+              class="mt-2"
+              size="small"
+              type="success"
+              effect="plain"
+            >
               {{ restoredPositionLabel }}
             </ElTag>
           </div>
@@ -33,14 +41,27 @@
         </div>
       </template>
 
-      <ElAlert v-if="questions.length === 0" type="warning" :closable="false" title="当前模式下暂无可练习题目" />
+      <ElAlert
+        v-if="questions.length === 0"
+        type="warning"
+        :closable="false"
+        title="当前模式下暂无可练习题目"
+      />
 
       <template v-else>
         <div class="mb-4">
           <div class="text-sm text-gray-600 mb-2">
-            第 {{ currentIndex + 1 }} / {{ questions.length }} 题 · 已完成 {{ practiceStats.answered }} 题
+            第 {{ currentIndex + 1 }} / {{ questions.length }} 题 · 已完成
+            {{ practiceStats.answered }} 题
           </div>
-          <ElProgress :percentage="Math.min(100, Math.round((practiceStats.answered / Math.max(1, practiceStats.total)) * 100))" />
+          <ElProgress
+            :percentage="
+              Math.min(
+                100,
+                Math.round((practiceStats.answered / Math.max(1, practiceStats.total)) * 100)
+              )
+            "
+          />
         </div>
 
         <ElCard shadow="never" class="question-card">
@@ -85,10 +106,18 @@
             </div>
           </template>
 
-          <div class="question-title markdown-body" v-highlight v-html="renderQuestionMarkdown(currentQuestion.title)" />
+          <div
+            class="question-title markdown-body"
+            v-highlight
+            v-html="renderQuestionMarkdown(currentQuestion.title)"
+          />
 
           <div v-if="currentOpenSubQuestions.length" class="open-sub-question-list mt-4">
-            <div v-for="(item, index) in currentOpenSubQuestions" :key="item.id || index" class="open-sub-question">
+            <div
+              v-for="(item, index) in currentOpenSubQuestions"
+              :key="item.id || index"
+              class="open-sub-question"
+            >
               <div class="open-sub-question-head">问题 {{ index + 1 }}</div>
               <div class="markdown-body" v-highlight v-html="renderQuestionMarkdown(item.title)" />
             </div>
@@ -103,14 +132,25 @@
               @click="onChoiceOptionClick(option.label)"
             >
               <span class="label">{{ option.label }}</span>
-              <span class="text">{{ option.text }}</span>
+              <div
+                class="text markdown-body"
+                v-highlight
+                v-html="renderQuestionMarkdown(option.text)"
+              />
             </div>
 
             <ElSpace v-if="isMultiChoice(currentQuestionType)" class="mt-4">
-              <ElButton :disabled="answering || questionAnswered || memorizeMode" @click="selectAllMultiChoice">
+              <ElButton
+                :disabled="answering || questionAnswered || memorizeMode"
+                @click="selectAllMultiChoice"
+              >
                 全选
               </ElButton>
-              <ElButton type="primary" :disabled="answering || questionAnswered || memorizeMode" @click="submitMultiChoice">
+              <ElButton
+                type="primary"
+                :disabled="answering || questionAnswered || memorizeMode"
+                @click="submitMultiChoice"
+              >
                 提交多选答案
               </ElButton>
             </ElSpace>
@@ -145,16 +185,60 @@
                 :disabled="answering || questionAnswered || memorizeMode"
               />
             </div>
-            <ElButton
-              class="mt-3"
-              type="primary"
-              :loading="answering"
-              :disabled="answering || questionAnswered || memorizeMode"
-              @click="submitOpenAnswer"
+            <ElSpace wrap class="mt-3 open-grade-actions">
+              <ElButton
+                type="primary"
+                :loading="answering && manualOpenChoice === undefined"
+                :disabled="answering || questionAnswered || memorizeMode"
+                @click="submitOpenAnswer"
+              >
+                {{
+                  answering && manualOpenChoice === undefined
+                    ? 'AI 正在判分，请稍候'
+                    : '提交 AI 判分'
+                }}
+              </ElButton>
+              <ElButton
+                type="success"
+                plain
+                :loading="answering && manualOpenChoice === true"
+                :disabled="answering || questionAnswered"
+                @click="submitOpenManualAnswer(true)"
+                >标记答对</ElButton
+              >
+              <ElButton
+                type="danger"
+                plain
+                :loading="answering && manualOpenChoice === false"
+                :disabled="answering || questionAnswered"
+                @click="submitOpenManualAnswer(false)"
+                >标记答错</ElButton
+              >
+            </ElSpace>
+            <p class="mt-2 text-sm text-[var(--el-text-color-secondary)]">
+              纸上已做可直接手动标记，无需填写作答或调用 AI。需要修改判定时，点击“重新作答”。
+            </p>
+            <ElCollapse v-if="!questionAnswered && !memorizeMode" class="open-self-check mt-3">
+              <ElCollapseItem title="对照参考答案" name="reference">
+                <div
+                  class="markdown-body"
+                  v-highlight
+                  v-html="
+                    renderQuestionMarkdown(buildOpenReferenceAnswer() || '本题暂未设置参考答案。')
+                  "
+                />
+                <div
+                  v-if="buildOpenReferenceAnalysis()"
+                  class="markdown-body mt-3"
+                  v-highlight
+                  v-html="renderQuestionMarkdown(buildOpenReferenceAnalysis())"
+                />
+              </ElCollapseItem>
+            </ElCollapse>
+            <p
+              v-if="answering && manualOpenChoice === undefined"
+              class="mt-2 text-sm text-[var(--el-text-color-secondary)]"
             >
-              {{ answering ? 'AI 正在判分，请稍候' : '提交 AI 判分' }}
-            </ElButton>
-            <p v-if="answering" class="mt-2 text-sm text-[var(--el-text-color-secondary)]">
               AI 判分可能需要一些时间，请勿重复提交。
             </p>
           </div>
@@ -177,7 +261,11 @@
                 <ElIcon><ArrowLeft /></ElIcon>
                 上一题
               </ElButton>
-              <ElButton type="primary" :disabled="answering || !canGoForwardQuestion" @click="goNextQuestion()">
+              <ElButton
+                type="primary"
+                :disabled="answering || !canGoForwardQuestion"
+                @click="goNextQuestion()"
+              >
                 {{ nextQuestionButtonText }}
                 <ElIcon><ArrowRight /></ElIcon>
               </ElButton>
@@ -196,18 +284,22 @@
           <div v-if="questionAnswered || memorizeMode" class="answer-result mt-4">
             <ElAlert
               :type="questionAnswered ? (answerCorrect ? 'success' : 'error') : 'info'"
-              :title="questionAnswered ? (answerCorrect ? '回答正确' : '回答错误') : '背题模式：已显示答案'"
+              :title="
+                questionAnswered
+                  ? answerCorrect
+                    ? '回答正确'
+                    : '回答错误'
+                  : '背题模式：已显示答案'
+              "
               :closable="false"
             />
             <div class="result-item mt-3">
               <strong>正确答案：</strong>
               <div
-                v-if="isOpenQuestion(currentQuestionType)"
                 class="result-markdown markdown-body"
                 v-highlight
                 v-html="renderQuestionMarkdown(visibleAnswerText)"
               />
-              <span v-else>{{ visibleAnswerText }}</span>
             </div>
             <div v-if="visibleAnswerAnalysis" class="result-item mt-2">
               <strong>解析：</strong>
@@ -217,8 +309,12 @@
                 v-html="renderQuestionMarkdown(visibleAnswerAnalysis)"
               />
             </div>
-            <div v-if="aiScore !== undefined" class="result-item mt-2"><strong>AI 得分：</strong>{{ aiScore }}</div>
-            <div v-if="aiFeedback" class="result-item mt-2"><strong>AI 反馈：</strong>{{ aiFeedback }}</div>
+            <div v-if="aiScore !== undefined" class="result-item mt-2"
+              ><strong>AI 得分：</strong>{{ aiScore }}</div
+            >
+            <div v-if="aiFeedback" class="result-item mt-2"
+              ><strong>AI 反馈：</strong>{{ aiFeedback }}</div
+            >
           </div>
 
           <ElCollapse
@@ -247,6 +343,13 @@
                       <ElTag :type="record.correct ? 'success' : 'danger'" size="small">
                         {{ record.correct ? '正确' : '错误' }}
                       </ElTag>
+                      <ElTag
+                        v-if="record.gradingMethod === 'manual'"
+                        type="info"
+                        size="small"
+                        effect="plain"
+                        >手动标记</ElTag
+                      >
                       <span v-if="record.aiScore !== undefined" class="answer-record-score">
                         AI {{ record.aiScore }} 分
                       </span>
@@ -286,7 +389,12 @@
           <div class="mt-4 ai-box">
             <div class="flex items-center justify-between">
               <div class="font-semibold">AI 解析</div>
-              <ElButton link :loading="aiLoading" :disabled="aiLoading || Boolean(aiContent)" @click="generateAiExplain">
+              <ElButton
+                link
+                :loading="aiLoading"
+                :disabled="aiLoading || Boolean(aiContent)"
+                @click="generateAiExplain"
+              >
                 生成解析
               </ElButton>
             </div>
@@ -299,15 +407,23 @@
           </div>
         </ElCard>
 
-        <ElCard v-if="practiceStats.total > 0 && practiceStats.remaining === 0" class="mt-4" shadow="never">
+        <ElCard
+          v-if="practiceStats.total > 0 && practiceStats.remaining === 0"
+          class="mt-4"
+          shadow="never"
+        >
           <template #header>
             <span>本轮完成</span>
           </template>
           <ElDescriptions :column="2" border>
             <ElDescriptionsItem label="正确题数">{{ practiceStats.correct }}</ElDescriptionsItem>
             <ElDescriptionsItem label="错误题数">{{ practiceStats.wrong }}</ElDescriptionsItem>
-            <ElDescriptionsItem label="正确率">{{ practiceStats.accuracy.toFixed(2) }}%</ElDescriptionsItem>
-            <ElDescriptionsItem label="得分">{{ practiceStats.score.toFixed(1) }}</ElDescriptionsItem>
+            <ElDescriptionsItem label="正确率"
+              >{{ practiceStats.accuracy.toFixed(2) }}%</ElDescriptionsItem
+            >
+            <ElDescriptionsItem label="得分">{{
+              practiceStats.score.toFixed(1)
+            }}</ElDescriptionsItem>
           </ElDescriptions>
         </ElCard>
       </template>
@@ -336,7 +452,12 @@
         </ElFormItem>
         <ElFormItem v-if="draftMode === 'type'" label="题型">
           <ElSelect v-model="draftType" placeholder="请选择题型">
-            <ElOption v-for="item in availableTypes" :key="item" :label="questionTypeLabel(item)" :value="item" />
+            <ElOption
+              v-for="item in availableTypes"
+              :key="item"
+              :label="questionTypeLabel(item)"
+              :value="item"
+            />
           </ElSelect>
         </ElFormItem>
         <ElFormItem v-if="draftMode === 'chapter'" label="章节">
@@ -353,7 +474,9 @@
 
     <ElDrawer v-model="answerSheetVisible" title="答题卡" size="560px">
       <ElDescriptions :column="2" border>
-        <ElDescriptionsItem label="当前题">{{ currentIndex + 1 }} / {{ practiceStats.total }}</ElDescriptionsItem>
+        <ElDescriptionsItem label="当前题"
+          >{{ currentIndex + 1 }} / {{ practiceStats.total }}</ElDescriptionsItem
+        >
         <ElDescriptionsItem label="剩余题数">{{ practiceStats.remaining }}</ElDescriptionsItem>
         <ElDescriptionsItem label="正确题数">
           <span class="text-green-600 font-semibold">{{ practiceStats.correct }}</span>
@@ -361,7 +484,9 @@
         <ElDescriptionsItem label="错误题数">
           <span class="text-red-500 font-semibold">{{ practiceStats.wrong }}</span>
         </ElDescriptionsItem>
-        <ElDescriptionsItem label="正确率">{{ practiceStats.accuracy.toFixed(2) }}%</ElDescriptionsItem>
+        <ElDescriptionsItem label="正确率"
+          >{{ practiceStats.accuracy.toFixed(2) }}%</ElDescriptionsItem
+        >
         <ElDescriptionsItem label="得分">{{ practiceStats.score.toFixed(1) }}</ElDescriptionsItem>
       </ElDescriptions>
 
@@ -392,7 +517,12 @@
         />
       </div>
       <template #footer>
-        <ElButton type="danger" plain :disabled="noteSaving || !currentNoteContent" @click="deleteCurrentNote">
+        <ElButton
+          type="danger"
+          plain
+          :disabled="noteSaving || !currentNoteContent"
+          @click="deleteCurrentNote"
+        >
           删除
         </ElButton>
         <ElButton @click="noteDialogVisible = false">取消</ElButton>
@@ -421,7 +551,11 @@
             {{ note.chapter || '未分章' }}
             <span v-if="note.updatedAt"> · {{ note.updatedAt }}</span>
           </div>
-          <div class="note-content markdown-body mt-2" v-highlight v-html="renderQuestionMarkdown(note.content)" />
+          <div
+            class="note-content markdown-body mt-2"
+            v-highlight
+            v-html="renderQuestionMarkdown(note.content)"
+          />
         </div>
       </div>
     </ElDrawer>
@@ -567,6 +701,7 @@
   const aiScore = ref<number>()
   const aiFeedback = ref('')
   const answering = ref(false)
+  const manualOpenChoice = ref<boolean>()
   const submitError = ref('')
   const answerRecordsLoading = ref(false)
   const answerRecords = ref<Api.Bigo.QuestionAnswerRecord[]>([])
@@ -615,12 +750,15 @@
   const currentNoteContent = computed(() => String(currentNote.value?.content || '').trim())
 
   const currentQuestionType = computed(() => normalizePracticeQuestionType(currentQuestion.value))
-  const canEditCurrentQuestion = computed(() =>
-    canEditPracticeBank(bankDetail.value, bankId.value) && Boolean(currentQuestion.value.id)
+  const canEditCurrentQuestion = computed(
+    () => canEditPracticeBank(bankDetail.value, bankId.value) && Boolean(currentQuestion.value.id)
   )
 
   const normalizedOptions = computed<OptionItem[]>(() => {
-    const originalOptions = extractEffectiveOptions(currentQuestion.value, currentQuestionType.value)
+    const originalOptions = extractEffectiveOptions(
+      currentQuestion.value,
+      currentQuestionType.value
+    )
     const order = optionOrderFor(currentQuestion.value, originalOptions.length)
 
     return order.map((originalIndex, displayIndex) => ({
@@ -726,7 +864,9 @@
   })
 
   const normalizeMode = (value: unknown): PracticeMode => {
-    const mode = String(value || '').trim().toLowerCase()
+    const mode = String(value || '')
+      .trim()
+      .toLowerCase()
     if (['sequential', 'random', 'chapter', 'type', 'wrong', 'daily'].includes(mode)) {
       return mode as PracticeMode
     }
@@ -779,7 +919,9 @@
   }
 
   const extractEffectiveOptions = (question: Api.Bigo.QuestionItem, type: unknown) => {
-    const rawOptions = (question.options || []).map((item) => String(item || '').trim()).filter(Boolean)
+    const rawOptions = (question.options || [])
+      .map((item) => String(item || '').trim())
+      .filter(Boolean)
     if (isJudgeQuestion(type) && rawOptions.length === 0) {
       return ['正确', '错误']
     }
@@ -836,9 +978,11 @@
     return normalizedOptions.value.find((option) => option.originalLabel === label)?.label || label
   }
 
-  const displayLabelsToOriginalLabels = (labels: string[]) => labels.map(displayLabelToOriginalLabel)
+  const displayLabelsToOriginalLabels = (labels: string[]) =>
+    labels.map(displayLabelToOriginalLabel)
 
-  const originalLabelsToDisplayLabels = (labels: string[]) => labels.map(originalLabelToDisplayLabel)
+  const originalLabelsToDisplayLabels = (labels: string[]) =>
+    labels.map(originalLabelToDisplayLabel)
 
   const questionChapter = (question: Api.Bigo.QuestionItem) => {
     const value = String(question.chapter || '').trim()
@@ -915,13 +1059,20 @@
     return []
   }
 
-  const joinOptionLabels = (labels: string[]) => labels.map((item) => item.trim().toUpperCase()).join(',')
+  const joinOptionLabels = (labels: string[]) =>
+    labels.map((item) => item.trim().toUpperCase()).join(',')
 
   const memorizeCorrectOptions = computed(() => {
-    if (!memorizeMode.value || questionAnswered.value || !isChoiceQuestion(currentQuestionType.value)) {
+    if (
+      !memorizeMode.value ||
+      questionAnswered.value ||
+      !isChoiceQuestion(currentQuestionType.value)
+    ) {
       return []
     }
-    return originalLabelsToDisplayLabels(resolveChoiceAnswerLabels(String(currentQuestion.value.answer || '').trim()))
+    return originalLabelsToDisplayLabels(
+      resolveChoiceAnswerLabels(String(currentQuestion.value.answer || '').trim())
+    )
   })
 
   const visibleCorrectOptions = computed(() => {
@@ -940,7 +1091,11 @@
       if (correctLabels.includes(label)) {
         return 'is-correct'
       }
-      if (questionAnswered.value && selectedOptions.value.includes(label) && !correctLabels.includes(label)) {
+      if (
+        questionAnswered.value &&
+        selectedOptions.value.includes(label) &&
+        !correctLabels.includes(label)
+      ) {
         return 'is-wrong'
       }
       return ''
@@ -999,7 +1154,9 @@
     aiError: aiError.value
   })
 
-  const buildCompletedQuestionState = (question: PracticeQuestion): PracticeAnswerState | undefined => {
+  const buildCompletedQuestionState = (
+    question: PracticeQuestion
+  ): PracticeAnswerState | undefined => {
     if (question.completed !== true && typeof question.correct !== 'boolean') {
       return undefined
     }
@@ -1008,9 +1165,7 @@
     const selectedAnswer = String(question.selectedOption || '').trim()
     const type = normalizePracticeQuestionType(question)
     const choiceLabels =
-      isBlankQuestion(type) || isOpenQuestion(type)
-        ? []
-        : resolveChoiceAnswerLabels(correctAnswer)
+      isBlankQuestion(type) || isOpenQuestion(type) ? [] : resolveChoiceAnswerLabels(correctAnswer)
 
     return {
       selectedOptions: selectedAnswer ? parseOptionLabels(selectedAnswer) : [],
@@ -1073,7 +1228,9 @@
         ? buildCorrectAnswerText(
             state.correctOptions.length
               ? joinOptionLabels(state.correctOptions)
-              : String(currentQuestion.value.correctAnswer || currentQuestion.value.answer || '').trim()
+              : String(
+                  currentQuestion.value.correctAnswer || currentQuestion.value.answer || ''
+                ).trim()
           )
         : state.answerText
     answerAnalysis.value = state.answerAnalysis
@@ -1087,7 +1244,9 @@
     const key = questionStateKey()
     const cachedState = key ? answerStateCache.value[key] : undefined
     const completedState =
-      practiceMode.value === 'wrong' ? undefined : buildCompletedQuestionState(currentQuestion.value)
+      practiceMode.value === 'wrong'
+        ? undefined
+        : buildCompletedQuestionState(currentQuestion.value)
     restoreQuestionState(cachedState || completedState)
   }
 
@@ -1215,7 +1374,13 @@
   }
 
   function resumeQuestionTimer(): void {
-    if (questionTimerStartedAt || !timedQuestionId || document.visibilityState !== 'visible' || !document.hasFocus()) return
+    if (
+      questionTimerStartedAt ||
+      !timedQuestionId ||
+      document.visibilityState !== 'visible' ||
+      !document.hasFocus()
+    )
+      return
     questionTimerStartedAt = Date.now()
   }
 
@@ -1228,8 +1393,13 @@
   }
 
   function currentQuestionDurationSeconds(): number {
-    const activeMilliseconds = questionTimerStartedAt ? Math.max(0, Date.now() - questionTimerStartedAt) : 0
-    return Math.min(2 * 60 * 60, Math.max(1, Math.round((questionElapsedMilliseconds + activeMilliseconds) / 1000)))
+    const activeMilliseconds = questionTimerStartedAt
+      ? Math.max(0, Date.now() - questionTimerStartedAt)
+      : 0
+    return Math.min(
+      2 * 60 * 60,
+      Math.max(1, Math.round((questionElapsedMilliseconds + activeMilliseconds) / 1000))
+    )
   }
 
   function handleQuestionVisibilityChange(): void {
@@ -1249,11 +1419,7 @@
       ? readPracticeSessionQuestionId(storage, practiceSessionScope.value)
       : undefined
     const bankQuestionId = storage
-      ? readPracticeBankQuestionId(
-          storage,
-          Number(userStore.info?.userId || 0),
-          bankId.value
-        )
+      ? readPracticeBankQuestionId(storage, Number(userStore.info?.userId || 0), bankId.value)
       : undefined
     const resolved = resolvePracticePosition({
       questions: questions.value,
@@ -1521,7 +1687,8 @@
 
     return labels
       .map((label) => {
-        const optionText = normalizedOptions.value.find((option) => option.label === label)?.text || ''
+        const optionText =
+          normalizedOptions.value.find((option) => option.label === label)?.text || ''
         return optionText ? `${label}. ${optionText}` : label
       })
       .join('；')
@@ -1583,24 +1750,36 @@
     return String(currentQuestion.value.analysis || '').trim()
   })
 
-  const submitAnswer = async (payload: { selectedOption?: string; userAnswer?: string; correct?: boolean }) => {
+  const submitAnswer = async (payload: Api.Bigo.PracticeSubmitPayload) => {
     if (!bankId.value || !currentQuestion.value?.id || answering.value) {
       return
     }
 
+    const requestedBankId = bankId.value
+    const requestedQuestionId = currentQuestion.value.id
     answering.value = true
     submitError.value = ''
     try {
-      const result = await fetchSubmitQuestion(bankId.value, currentQuestion.value.id, {
+      const result = await fetchSubmitQuestion(requestedBankId, requestedQuestionId, {
         selectedOption: payload.selectedOption,
         userAnswer: payload.userAnswer,
         correct: payload.correct,
+        gradingMethod: payload.gradingMethod,
+        manualCorrect: payload.manualCorrect,
         durationSeconds: currentQuestionDurationSeconds()
       })
 
+      // A request may finish after navigation; never paint its result onto another question.
+      if (bankId.value !== requestedBankId || currentQuestion.value.id !== requestedQuestionId)
+        return
+
       const correct = result.correct === true
-      const selectedAnswer = String(result.selectedOption || payload.selectedOption || payload.userAnswer || '').trim()
-      const correctAnswer = String(result.correctAnswer || currentQuestion.value.answer || '').trim()
+      const selectedAnswer = String(
+        result.selectedOption || payload.selectedOption || payload.userAnswer || ''
+      ).trim()
+      const correctAnswer = String(
+        result.correctAnswer || currentQuestion.value.answer || ''
+      ).trim()
       const analysis = String(result.analysis || currentQuestion.value.analysis || '').trim()
       questionAnswered.value = true
       answerCorrect.value = correct
@@ -1612,7 +1791,9 @@
       if (isBlankQuestion(currentQuestionType.value) || isOpenQuestion(currentQuestionType.value)) {
         correctOptions.value = []
       } else {
-        correctOptions.value = originalLabelsToDisplayLabels(resolveChoiceAnswerLabels(correctAnswer))
+        correctOptions.value = originalLabelsToDisplayLabels(
+          resolveChoiceAnswerLabels(correctAnswer)
+        )
       }
 
       updateLocalQuestionResult(currentQuestion.value.id, {
@@ -1644,14 +1825,21 @@
         }, 500)
       }
     } catch (error) {
-      submitError.value = error instanceof Error ? error.message : '提交失败，请稍后重试。'
+      if (bankId.value === requestedBankId && currentQuestion.value.id === requestedQuestionId) {
+        submitError.value = error instanceof Error ? error.message : '提交失败，请稍后重试。'
+      }
     } finally {
       answering.value = false
     }
   }
 
   const onChoiceOptionClick = async (label: string) => {
-    if (!isChoiceQuestion(currentQuestionType.value) || questionAnswered.value || answering.value || memorizeMode.value) {
+    if (
+      !isChoiceQuestion(currentQuestionType.value) ||
+      questionAnswered.value ||
+      answering.value ||
+      memorizeMode.value
+    ) {
       return
     }
 
@@ -1669,7 +1857,12 @@
   }
 
   const selectAllMultiChoice = () => {
-    if (!isMultiChoice(currentQuestionType.value) || questionAnswered.value || answering.value || memorizeMode.value) {
+    if (
+      !isMultiChoice(currentQuestionType.value) ||
+      questionAnswered.value ||
+      answering.value ||
+      memorizeMode.value
+    ) {
       return
     }
     selectedOptions.value = normalizedOptions.value.map((option) => option.label)
@@ -1677,7 +1870,12 @@
   }
 
   const submitMultiChoice = async () => {
-    if (!isMultiChoice(currentQuestionType.value) || questionAnswered.value || answering.value || memorizeMode.value) {
+    if (
+      !isMultiChoice(currentQuestionType.value) ||
+      questionAnswered.value ||
+      answering.value ||
+      memorizeMode.value
+    ) {
       return
     }
     if (selectedOptions.value.length === 0) {
@@ -1691,7 +1889,12 @@
   }
 
   const submitBlankAnswer = async () => {
-    if (!isBlankQuestion(currentQuestionType.value) || questionAnswered.value || answering.value || memorizeMode.value) {
+    if (
+      !isBlankQuestion(currentQuestionType.value) ||
+      questionAnswered.value ||
+      answering.value ||
+      memorizeMode.value
+    ) {
       return
     }
     const value = blankAnswer.value.trim()
@@ -1704,7 +1907,12 @@
   }
 
   const submitOpenAnswer = async () => {
-    if (!isOpenQuestion(currentQuestionType.value) || questionAnswered.value || answering.value || memorizeMode.value) {
+    if (
+      !isOpenQuestion(currentQuestionType.value) ||
+      questionAnswered.value ||
+      answering.value ||
+      memorizeMode.value
+    ) {
       return
     }
     const value = buildOpenUserAnswerText(openAnswerSlots.value, openSubAnswers.value)
@@ -1716,6 +1924,21 @@
     await submitAnswer({ userAnswer: value })
   }
 
+  const submitOpenManualAnswer = async (correct: boolean) => {
+    if (!isOpenQuestion(currentQuestionType.value) || questionAnswered.value || answering.value)
+      return
+    manualOpenChoice.value = correct
+    try {
+      await submitAnswer({
+        gradingMethod: 'manual',
+        manualCorrect: correct,
+        userAnswer: buildOpenUserAnswerText(openAnswerSlots.value, openSubAnswers.value)
+      })
+    } finally {
+      manualOpenChoice.value = undefined
+    }
+  }
+
   const uploadAnswerImage = async (file: File): Promise<string> => {
     const result = await fetchUploadImage(file)
     return result.url
@@ -1723,7 +1946,12 @@
 
   const addCurrentQuestionToWrongBook = async () => {
     const questionId = currentQuestion.value?.id
-    if (!bankId.value || !questionId || currentQuestion.value.inWrongBook || wrongBookAdding.value) {
+    if (
+      !bankId.value ||
+      !questionId ||
+      currentQuestion.value.inWrongBook ||
+      wrongBookAdding.value
+    ) {
       return
     }
 
@@ -1732,7 +1960,9 @@
       const result = await fetchAddQuestionToWrongBook(bankId.value, questionId)
       if (result.inWrongBook) {
         const selectedAnswer = String(result.selectedOption || '').trim()
-        const correctAnswer = String(result.correctAnswer || currentQuestion.value.answer || '').trim()
+        const correctAnswer = String(
+          result.correctAnswer || currentQuestion.value.answer || ''
+        ).trim()
         questionAnswered.value = true
         answerCorrect.value = false
         answerText.value = buildCorrectAnswerText(correctAnswer)
@@ -1953,7 +2183,13 @@
 
   const handlePracticeKeydown = (event: KeyboardEvent) => {
     if (!practiceViewActive.value || route.name !== 'UserPractice') return
-    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
+    if (
+      event.defaultPrevented ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey
+    ) {
       return
     }
     if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') {
@@ -2050,11 +2286,17 @@
     answerRecordsLoading.value = true
     try {
       const records = await fetchQuestionAnswerRecords(requestedBankId, requestedQuestionId, 20)
-      if (bankId.value === requestedBankId && Number(currentQuestion.value?.id || 0) === requestedQuestionId) {
+      if (
+        bankId.value === requestedBankId &&
+        Number(currentQuestion.value?.id || 0) === requestedQuestionId
+      ) {
         answerRecords.value = records || []
       }
     } finally {
-      if (bankId.value === requestedBankId && Number(currentQuestion.value?.id || 0) === requestedQuestionId) {
+      if (
+        bankId.value === requestedBankId &&
+        Number(currentQuestion.value?.id || 0) === requestedQuestionId
+      ) {
         answerRecordsLoading.value = false
       }
     }
@@ -2117,12 +2359,14 @@
   }
 
   const applyEditedPracticeQuestion = (updated: Api.Bigo.QuestionItem, requestedBankId: number) => {
-    if (!canEditPracticeBank(bankDetail.value, bankId.value) || requestedBankId !== bankId.value) return
+    if (!canEditPracticeBank(bankDetail.value, bankId.value) || requestedBankId !== bankId.value)
+      return
     const previous = allQuestions.value.find((item) => item.id === updated.id)
     const needsNewAttempt = !previous || practiceQuestionGradingChanged(previous, updated)
     const isCurrent = currentQuestion.value.id === updated.id
     if (isCurrent) saveCurrentQuestionState()
-    const patch = (item: PracticeQuestion) => item.id === updated.id ? mergePracticeQuestionEdit(item, updated) : item
+    const patch = (item: PracticeQuestion) =>
+      item.id === updated.id ? mergePracticeQuestionEdit(item, updated) : item
     allQuestions.value = allQuestions.value.map(patch)
     questions.value = questions.value.map(patch)
     dailyAssignmentQuestions.value = dailyAssignmentQuestions.value.map(patch)
@@ -2176,9 +2420,15 @@
       type: questionTypeLabel(currentQuestionType.value),
       chapter: questionChapter(question),
       options: normalizedOptions.value.map((option) => `${option.label}. ${option.text}`),
-      subQuestions: currentOpenSubQuestions.value.map((item, index) => `小问 ${index + 1}：${String(item.title || '').trim()}`),
-      answer: includeAnswerContext ? String(visibleAnswerText.value || question.answer || '').trim() : undefined,
-      analysis: includeAnswerContext ? String(visibleAnswerAnalysis.value || question.analysis || '').trim() : undefined
+      subQuestions: currentOpenSubQuestions.value.map(
+        (item, index) => `小问 ${index + 1}：${String(item.title || '').trim()}`
+      ),
+      answer: includeAnswerContext
+        ? String(visibleAnswerText.value || question.answer || '').trim()
+        : undefined,
+      analysis: includeAnswerContext
+        ? String(visibleAnswerAnalysis.value || question.analysis || '').trim()
+        : undefined
     }
   }
 
@@ -2346,7 +2596,10 @@
         startWrongReviewRound()
         restoreCurrentQuestionState()
         void loadBankDetail()
-      } else if (practiceMode.value === 'daily' || Number(bankDetail.value?.id || 0) !== bankId.value) {
+      } else if (
+        practiceMode.value === 'daily' ||
+        Number(bankDetail.value?.id || 0) !== bankId.value
+      ) {
         void loadBankDetail()
       } else {
         void loadQuestionAnswerRecords()
@@ -2485,6 +2738,15 @@
     color: #374151;
     font-weight: 700;
     flex-shrink: 0;
+  }
+
+  .option-item .text {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .option-item .text :deep(p) {
+    margin: 0;
   }
 
   .option-item.is-selected {

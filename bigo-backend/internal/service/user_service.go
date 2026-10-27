@@ -352,7 +352,11 @@ func (s *UserService) GetStatsAnalysis(userID int64) (*dto.StatsAnalysisVO, erro
 }
 
 func (s *UserService) questionStats(userID int64, start time.Time, end time.Time) (int64, int64, error) {
-	query := repository.DB.Model(&model.UserQuestionProgress{}).
+	return s.questionStatsWithDB(repository.DB, userID, start, end)
+}
+
+func (s *UserService) questionStatsWithDB(db *gorm.DB, userID int64, start time.Time, end time.Time) (int64, int64, error) {
+	query := db.Model(&model.UserQuestionProgress{}).
 		Select("COUNT(*) AS completed, COALESCE(SUM(CASE WHEN user_question_progress.correct_flag = ? THEN 1 ELSE 0 END), 0) AS correct", true).
 		Joins("JOIN question_bank ON question_bank.id = user_question_progress.bank_id").
 		Where("user_question_progress.user_id = ? AND question_bank.deleted_at IS NULL AND user_question_progress.completed = ?", userID, true)

@@ -120,6 +120,7 @@ type UserQuestionAnswerRecord struct {
 	CorrectAnswer   string `gorm:"column:correct_answer;type:longtext" json:"correctAnswer"`
 	AIScore         *int   `gorm:"column:ai_score" json:"aiScore,omitempty"`
 	AIFeedback      string `gorm:"column:ai_feedback;type:longtext" json:"aiFeedback,omitempty"`
+	GradingMethod   string `gorm:"column:grading_method;type:varchar(16);not null;default:''" json:"gradingMethod,omitempty"`
 	DurationSeconds int    `gorm:"column:duration_seconds;not null;default:0" json:"durationSeconds"`
 }
 

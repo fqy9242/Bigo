@@ -642,19 +642,15 @@ export function fetchDeleteGradingRule(ruleId: number) {
 export function fetchSubmitQuestion(
   bankId: number,
   questionId: number,
-  payload: {
-    correct?: boolean
-    selectedOption?: string
-    userAnswer?: string
-    durationSeconds?: number
-  }
+  payload: Api.Bigo.PracticeSubmitPayload
 ) {
+  const usesAI = payload.gradingMethod !== 'manual' && Boolean(payload.userAnswer)
   return request.post<Api.Bigo.SubmitResult>({
     url: `/banks/${bankId}/questions/${questionId}/submit`,
     params: payload,
     // AI grading waits for a complete result; do not inherit the ordinary 15-second timeout.
-    timeout: payload.userAnswer ? 180000 : undefined,
-    timeoutErrorMessage: payload.userAnswer
+    timeout: usesAI ? 180000 : undefined,
+    timeoutErrorMessage: usesAI
       ? 'AI 判分等待超时，作答已保留，请稍后重试，勿连续重复提交。'
       : undefined
   })

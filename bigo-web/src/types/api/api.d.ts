@@ -159,6 +159,15 @@ declare namespace Api {
       nextQuestion?: QuestionItem
     }
 
+    interface PracticeSubmitPayload {
+      correct?: boolean
+      selectedOption?: string
+      userAnswer?: string
+      durationSeconds?: number
+      gradingMethod?: 'ai' | 'manual'
+      manualCorrect?: boolean
+    }
+
     interface SubmitResult {
       questionId: number
       completed: boolean
@@ -168,6 +177,7 @@ declare namespace Api {
       analysis?: string
       aiScore?: number
       aiFeedback?: string
+      gradingMethod?: 'automatic' | 'ai' | 'manual'
       inWrongBook: boolean
       bankProgress: number
       bankStudiedCount: number
@@ -187,6 +197,7 @@ declare namespace Api {
       correctAnswer?: string
       aiScore?: number
       aiFeedback?: string
+      gradingMethod?: 'automatic' | 'ai' | 'manual'
       durationSeconds: number
       answeredAt: string
     }

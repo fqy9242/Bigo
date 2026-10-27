@@ -23,6 +23,7 @@
     "test:bigo:dialog-layout": "tsx scripts/bigo-dialog-layout.test.ts",
     "test:bigo:practice-route": "tsx scripts/bigo-practice-route.test.ts",
     "test:bigo:practice-submit": "tsx scripts/bigo-practice-submit.test.ts",
+    "test:bigo:practice-manual": "tsx scripts/bigo-practice-manual-grade.test.ts",
     "test:bigo:practice-retry": "tsx scripts/bigo-practice-retry.test.ts",
     "test:bigo:practice-edit": "tsx scripts/bigo-practice-question-edit.test.ts",
     "test:bigo:practice-edit-reanswer": "tsx scripts/bigo-practice-edit-reanswer.test.ts",

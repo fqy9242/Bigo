@@ -1396,39 +1396,13 @@ func (s *BankService) SubmitQuestion(
 		return nil, err
 	}
 
-	userAnswer := strings.TrimSpace(req.UserAnswer)
-	if userAnswer == "" {
-		userAnswer = strings.TrimSpace(req.SelectedOption)
+	evaluation, err := resolvePracticeAnswer(ctx, item, req, DefaultAiService.GradeOpenQuestion)
+	if err != nil {
+		return nil, err
 	}
-	if userAnswer == "" {
-		return nil, errors.New("请先填写答案")
-	}
-
-	var aiScore *int
-	aiFeedback := ""
-	correct := false
-	correctAnswer := item.CorrectAnswer
-	analysis := item.QuestionAnalysis
-	if normalizeQuestionType(item.QuestionType) == "open" {
-		subQuestions := parseOpenSubQuestionsFromDB(item.SubQuestionsJSON)
-		correctAnswer = composeOpenReferenceAnswer(item.CorrectAnswer, subQuestions)
-		analysis = composeOpenAnalysis(item.QuestionAnalysis, subQuestions)
-		score, judgedCorrect, feedback, err := DefaultAiService.GradeOpenQuestion(
-			ctx,
-			composeOpenQuestionMarkdown(item.QuestionTitle, subQuestions),
-			correctAnswer,
-			analysis,
-			userAnswer,
-		)
-		if err != nil {
-			return nil, fmt.Errorf("AI 判分失败: %w", err)
-		}
-		aiScore = &score
-		aiFeedback = feedback
-		correct = judgedCorrect
-	} else {
-		correct = compareAnswer(item.CorrectAnswer, userAnswer, item.QuestionType)
-	}
+	userAnswer, correct := evaluation.UserAnswer, evaluation.Correct
+	correctAnswer, analysis := evaluation.CorrectAnswer, evaluation.Analysis
+	aiScore, aiFeedback := evaluation.AIScore, evaluation.AIFeedback
 	answerRecord := model.UserQuestionAnswerRecord{
 		UserID:          userID,
 		BankID:          bankID,
@@ -1438,6 +1412,7 @@ func (s *BankService) SubmitQuestion(
 		CorrectAnswer:   correctAnswer,
 		AIScore:         aiScore,
 		AIFeedback:      aiFeedback,
+		GradingMethod:   evaluation.GradingMethod,
 		DurationSeconds: clampStudyDuration(req.DurationSeconds),
 	}
 	if err := repository.DB.Transaction(func(tx *gorm.DB) error {
@@ -1464,14 +1439,14 @@ func (s *BankService) SubmitQuestion(
 		if err := tx.Create(&answerRecord).Error; err != nil {
 			return err
 		}
-		return DefaultDailyQuestionService.MarkProgressIfAssigned(tx, userID, bankID, questionID)
+		if err := DefaultDailyQuestionService.MarkProgressIfAssigned(tx, userID, bankID, questionID); err != nil {
+			return err
+		}
+		if err := DefaultWrongBookService.recordQuestionResult(tx, userID, item, correct); err != nil {
+			return err
+		}
+		return s.refreshUserPracticeStatsWithDB(tx, userID, !wasCompleted)
 	}); err != nil {
-		return nil, err
-	}
-	if err := DefaultWrongBookService.RecordQuestionResult(userID, bankID, questionID, correct); err != nil {
-		return nil, err
-	}
-	if err := s.refreshUserPracticeStats(userID, !wasCompleted); err != nil {
 		return nil, err
 	}
 	return &dto.SubmitQuestionResultVO{
@@ -1483,6 +1458,7 @@ func (s *BankService) SubmitQuestion(
 		Analysis:       analysis,
 		AIScore:        aiScore,
 		AIFeedback:     aiFeedback,
+		GradingMethod:  evaluation.GradingMethod,
 		InWrongBook:    questionIsInWrongBook(true, &correct, manuallyAdded),
 		Record:         toQuestionAnswerRecordVO(answerRecord),
 	}, nil
@@ -1543,6 +1519,7 @@ func toQuestionAnswerRecordVO(record model.UserQuestionAnswerRecord) *dto.Questi
 		CorrectAnswer:   record.CorrectAnswer,
 		AIScore:         record.AIScore,
 		AIFeedback:      record.AIFeedback,
+		GradingMethod:   record.GradingMethod,
 		DurationSeconds: record.DurationSeconds,
 		AnsweredAt:      record.CreatedAt.Format("2006-01-02 15:04:05"),
 	}
@@ -1578,11 +1555,15 @@ func (s *BankService) refreshBankPracticeStats(bankID int64) error {
 }
 
 func (s *BankService) refreshUserPracticeStats(userID int64, countQuestion bool) error {
+	return s.refreshUserPracticeStatsWithDB(repository.DB, userID, countQuestion)
+}
+
+func (s *BankService) refreshUserPracticeStatsWithDB(db *gorm.DB, userID int64, countQuestion bool) error {
 	today := time.Now()
 	studyDate := time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, today.Location())
 
 	var daily model.UserStudyDaily
-	err := repository.DB.Where("user_id = ? AND study_date = ?", userID, studyDate).First(&daily).Error
+	err := db.Where("user_id = ? AND study_date = ?", userID, studyDate).First(&daily).Error
 	if err != nil {
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
@@ -1591,7 +1572,7 @@ func (s *BankService) refreshUserPracticeStats(userID int64, countQuestion bool)
 			UserID:    userID,
 			StudyDate: studyDate,
 		}
-		if err := repository.DB.Create(&daily).Error; err != nil {
+		if err := db.Create(&daily).Error; err != nil {
 			return err
 		}
 	}
@@ -1601,35 +1582,39 @@ func (s *BankService) refreshUserPracticeStats(userID int64, countQuestion bool)
 		updates["questions_count"] = gorm.Expr("questions_count + ?", 1)
 	}
 	if len(updates) > 0 {
-		if err := repository.DB.Model(&model.UserStudyDaily{}).
+		if err := db.Model(&model.UserStudyDaily{}).
 			Where("id = ?", daily.ID).
 			Updates(updates).Error; err != nil {
 			return err
 		}
 	}
 
-	return s.recalculateUserPracticeSummary(userID, studyDate)
+	return s.recalculateUserPracticeSummaryWithDB(db, userID, studyDate)
 }
 
 func (s *BankService) recalculateUserPracticeSummary(userID int64, studyDate time.Time) error {
-	totalCompleted, totalCorrect, err := DefaultUserService.questionStats(userID, time.Time{}, time.Time{})
+	return s.recalculateUserPracticeSummaryWithDB(repository.DB, userID, studyDate)
+}
+
+func (s *BankService) recalculateUserPracticeSummaryWithDB(db *gorm.DB, userID int64, studyDate time.Time) error {
+	totalCompleted, totalCorrect, err := DefaultUserService.questionStatsWithDB(db, userID, time.Time{}, time.Time{})
 	if err != nil {
 		return err
 	}
 	accuracyRate := percentage(totalCorrect, totalCompleted)
 
 	now := time.Now()
-	currentWeekCompleted, _, err := DefaultUserService.questionStats(userID, now.AddDate(0, 0, -7), time.Time{})
+	currentWeekCompleted, _, err := DefaultUserService.questionStatsWithDB(db, userID, now.AddDate(0, 0, -7), time.Time{})
 	if err != nil {
 		return err
 	}
-	previousWeekCompleted, _, err := DefaultUserService.questionStats(userID, now.AddDate(0, 0, -14), now.AddDate(0, 0, -7))
+	previousWeekCompleted, _, err := DefaultUserService.questionStatsWithDB(db, userID, now.AddDate(0, 0, -14), now.AddDate(0, 0, -7))
 	if err != nil {
 		return err
 	}
 
 	var studyDays int64
-	if err := repository.DB.Model(&model.UserStudyDaily{}).
+	if err := db.Model(&model.UserStudyDaily{}).
 		Where("user_id = ? AND (questions_count > 0 OR study_seconds > 0 OR study_hours > 0)", userID).
 		Distinct("study_date").
 		Count(&studyDays).Error; err != nil {
@@ -1637,18 +1622,18 @@ func (s *BankService) recalculateUserPracticeSummary(userID int64, studyDate tim
 	}
 
 	var todayDaily model.UserStudyDaily
-	if err := repository.DB.Where("user_id = ? AND study_date = ?", userID, studyDate).First(&todayDaily).Error; err != nil {
+	if err := db.Where("user_id = ? AND study_date = ?", userID, studyDate).First(&todayDaily).Error; err != nil {
 		return err
 	}
 	defeatRate := estimateDefeatRate(todayDaily.QuestionsCount, accuracyRate)
 
-	if err := repository.DB.Model(&model.UserStudyDaily{}).
+	if err := db.Model(&model.UserStudyDaily{}).
 		Where("id = ?", todayDaily.ID).
 		Update("defeat_rate", defeatRate).Error; err != nil {
 		return err
 	}
 
-	return repository.DB.Model(&model.UserAccount{}).
+	return db.Model(&model.UserAccount{}).
 		Where("id = ?", userID).
 		Updates(map[string]interface{}{
 			"total_questions": int(totalCompleted),

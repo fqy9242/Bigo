@@ -44,6 +44,13 @@ const server = createServer(async (request, response) => {
     respond({ correct: true, selectedOption: 'A' })
   } else if (url.endsWith('/1161/submit')) {
     respond(null, 500, 'AI 服务暂时不可用')
+  } else if (url.endsWith('/1162/submit')) {
+    assert.deepEqual(body, {
+      gradingMethod: 'manual',
+      manualCorrect: false,
+      userAnswer: '纸上作答'
+    })
+    respond({ correct: false, gradingMethod: 'manual', record: { id: 8, gradingMethod: 'manual' } })
   } else {
     response.statusCode = 404
     respond(null, 404, 'Unexpected test request')
@@ -137,6 +144,14 @@ try {
     correct: true,
     selectedOption: 'A'
   })
+  const manual = await api.fetchSubmitQuestion(6, 1162, {
+    gradingMethod: 'manual',
+    manualCorrect: false,
+    userAnswer: '纸上作答'
+  })
+  assert.equal(manual.correct, false)
+  assert.equal(manual.record.gradingMethod, 'manual')
+  assert.equal(requests['/api/v1/banks/6/questions/1162/submit'], 1)
   await assert.rejects(api.fetchSubmitQuestion(6, 1161, { userAnswer: '失败测试' }), {
     message: 'AI 服务暂时不可用'
   })
