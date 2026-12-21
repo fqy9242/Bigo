@@ -1,5 +1,47 @@
 import request from '@/utils/http'
 
+export interface RecoveryCodeResponse {
+  challengeId: string
+  expiresIn: number
+  message: string
+}
+export function fetchPasswordResetCode(account: string) {
+  return request.post<RecoveryCodeResponse>({
+    url: '/auth/password-reset/request',
+    params: { account }
+  })
+}
+export function fetchResetPassword(params: {
+  challengeId: string
+  code: string
+  password: string
+  confirmPassword: string
+}) {
+  return request.post<boolean>({ url: '/auth/password-reset/confirm', params })
+}
+export function fetchAccountSecurity() {
+  return request.get<{ account: string; recoveryEmail: string }>({ url: '/auth/security' })
+}
+export function fetchRecoveryEmailCode(email: string, currentPassword: string) {
+  return request.post<RecoveryCodeResponse>({
+    url: '/auth/recovery-email/request',
+    params: { email, currentPassword }
+  })
+}
+export function fetchConfirmRecoveryEmail(challengeId: string, code: string) {
+  return request.post<boolean>({
+    url: '/auth/recovery-email/confirm',
+    params: { challengeId, code }
+  })
+}
+export function fetchChangePassword(params: {
+  currentPassword: string
+  password: string
+  confirmPassword: string
+}) {
+  return request.post<boolean>({ url: '/auth/change-password', params })
+}
+
 /**
  * 登录
  */

@@ -89,6 +89,7 @@ func main() {
 
 			// 注册题库路由
 			bankHandler := handler.NewBankHandler()
+			handler.NewAuthRecoveryHandler().RegisterProtectedRoutes(protectedV1)
 			bankHandler.RegisterRoutes(protectedV1)
 
 			paperManagementHandler := handler.NewPaperManagementHandler()

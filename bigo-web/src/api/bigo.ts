@@ -521,6 +521,20 @@ export function fetchDeletePaper(paperId: number) {
   })
 }
 
+export function fetchDeleteAllPapers() {
+  return request.post<{ deletedCount: number }>({
+    url: '/papers/delete-all',
+    params: { confirm: true }
+  })
+}
+
+export function fetchClearWrongBookItems(bookId?: number) {
+  return request.post<{ deletedCount: number }>({
+    url: bookId ? `/wrong-books/${bookId}/clear` : '/wrong-books/clear-all',
+    params: { confirm: true }
+  })
+}
+
 export async function fetchPaperPdf(paperId: number): Promise<Blob> {
   const userStore = useUserStore()
   const accessToken = userStore.accessToken

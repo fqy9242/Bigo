@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"bigo-backend-go/internal/model"
 	"bigo-backend-go/internal/model/dto"
@@ -218,7 +219,7 @@ func (s *WrongBookService) Delete(userID, bookID int64) error {
 		if err := tx.Unscoped().Where("wrong_book_id = ?", book.ID).Delete(&model.WrongBookAIMessage{}).Error; err != nil {
 			return err
 		}
-		if err := tx.Unscoped().Where("wrong_book_id = ?", book.ID).Delete(&model.WrongBookItem{}).Error; err != nil {
+		if err := tx.Where("wrong_book_id = ?", book.ID).Delete(&model.WrongBookItem{}).Error; err != nil {
 			return err
 		}
 		return tx.Delete(book).Error
@@ -752,6 +753,71 @@ func (s *WrongBookService) DeleteItem(userID, bookID, itemID int64) error {
 		return errors.New("错题不存在")
 	}
 	return nil
+}
+
+// bookID=0 clears every owned book, while keeping names and reminder settings.
+func (s *WrongBookService) ClearItems(userID, bookID int64) (*dto.BulkDeleteResultVO, error) {
+	if userID <= 0 || bookID < 0 {
+		return nil, errors.New("请求参数错误")
+	}
+	var count int64
+	err := repository.DB.Transaction(func(tx *gorm.DB) error {
+		var books []model.WrongBook
+		query := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("user_id = ?", userID)
+		if bookID > 0 {
+			query = query.Where("id = ?", bookID)
+		}
+		if err := query.Order("id").Find(&books).Error; err != nil {
+			return err
+		}
+		if bookID > 0 && len(books) == 0 {
+			return errors.New("错题本不存在或无权限")
+		}
+		if len(books) == 0 {
+			return nil
+		}
+		ids := make([]int64, 0, len(books))
+		includesDefault := bookID == 0
+		for _, book := range books {
+			ids = append(ids, book.ID)
+			includesDefault = includesDefault || book.IsDefault
+		}
+		var questionIDs []int64
+		if err := tx.Model(&model.WrongBookItem{}).Where("wrong_book_id IN ? AND question_id IS NOT NULL", ids).Pluck("question_id", &questionIDs).Error; err != nil {
+			return err
+		}
+		result := tx.Where("wrong_book_id IN ?", ids).Delete(&model.WrongBookItem{})
+		if result.Error != nil {
+			return result.Error
+		}
+		count = result.RowsAffected
+		if err := dismissClearedWrongQuestions(tx, userID, questionIDs, includesDefault); err != nil {
+			return err
+		}
+		return tx.Model(&model.WrongBook{}).Where("id IN ? AND user_id = ?", ids, userID).Update("cleared_at", time.Now()).Error
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &dto.BulkDeleteResultVO{DeletedCount: count}, nil
+}
+
+func dismissClearedWrongQuestions(tx *gorm.DB, userID int64, questionIDs []int64, includeLegacy bool) error {
+	if !includeLegacy && len(questionIDs) == 0 {
+		return nil
+	}
+	remaining := tx.Model(&model.WrongBookItem{}).Select("question_id").Where("user_id = ? AND question_id IS NOT NULL", userID)
+	progress := tx.Model(&model.UserQuestionProgress{}).Where("user_id = ? AND question_id NOT IN (?)", userID, remaining)
+	bookmarks := tx.Where("user_id = ? AND question_id NOT IN (?)", userID, remaining)
+	if !includeLegacy {
+		progress = progress.Where("question_id IN ?", questionIDs)
+		bookmarks = bookmarks.Where("question_id IN ?", questionIDs)
+	}
+	// Keep the previous answer, correctness, and activity timestamps intact.
+	if err := progress.UpdateColumn("wrong_book_dismissed", true).Error; err != nil {
+		return err
+	}
+	return bookmarks.Delete(&model.UserWrongQuestionBookmark{}).Error
 }
 
 func (s *WrongBookService) UpdateItem(
@@ -1314,7 +1380,7 @@ func (s *WrongBookService) syncLegacyItems(userID int64, book *model.WrongBook) 
 	type legacyKey struct{ BankID, QuestionID int64 }
 	sources := make(map[legacyKey]string)
 	var relocatedQuestionIDs []int64
-	if err := repository.DB.Model(&model.WrongBookItem{}).
+	if err := repository.DB.Unscoped().Model(&model.WrongBookItem{}).
 		Where("user_id = ? AND wrong_book_id <> ? AND question_id IS NOT NULL", userID, book.ID).
 		Pluck("question_id", &relocatedQuestionIDs).Error; err != nil {
 		return err
@@ -1324,14 +1390,22 @@ func (s *WrongBookService) syncLegacyItems(userID int64, book *model.WrongBook) 
 		relocated[questionID] = struct{}{}
 	}
 	var progresses []model.UserQuestionProgress
-	if err := repository.DB.Where("user_id = ? AND completed = ? AND correct_flag = ?", userID, true, false).Find(&progresses).Error; err != nil {
+	progressQuery := repository.DB.Where("user_id = ? AND completed = ? AND correct_flag = ? AND wrong_book_dismissed = ?", userID, true, false, false)
+	if book.ClearedAt != nil {
+		progressQuery = progressQuery.Where("updated_at > ?", *book.ClearedAt)
+	}
+	if err := progressQuery.Find(&progresses).Error; err != nil {
 		return err
 	}
 	for _, progress := range progresses {
 		sources[legacyKey{progress.BankID, progress.QuestionID}] = wrongBookSourceAutomatic
 	}
 	var bookmarks []model.UserWrongQuestionBookmark
-	if err := repository.DB.Where("user_id = ?", userID).Find(&bookmarks).Error; err != nil {
+	bookmarkQuery := repository.DB.Where("user_id = ?", userID)
+	if book.ClearedAt != nil {
+		bookmarkQuery = bookmarkQuery.Where("updated_at > ?", *book.ClearedAt)
+	}
+	if err := bookmarkQuery.Find(&bookmarks).Error; err != nil {
 		return err
 	}
 	for _, bookmark := range bookmarks {

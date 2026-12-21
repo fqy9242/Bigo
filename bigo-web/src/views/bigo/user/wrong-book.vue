@@ -8,6 +8,14 @@
         </div>
       </div>
       <div class="hero-actions">
+        <ElButton
+          type="danger"
+          plain
+          :disabled="!bookManager || bookManager.booksLoading"
+          :loading="bookManager?.clearingItems"
+          @click="bookManager?.clearAll()"
+          >全部删除</ElButton
+        >
         <ElButton :loading="banksLoading || detailLoading" @click="refreshAll">
           <ElIcon><Refresh /></ElIcon>
           刷新
@@ -140,7 +148,7 @@
       </div>
     </section>
 
-    <WrongBookManager />
+    <WrongBookManager ref="bookManager" @cleared="refreshAll" />
   </div>
 </template>
 
@@ -162,6 +170,7 @@
   defineOptions({ name: 'BigoUserWrongBook' })
 
   const router = useRouter()
+  const bookManager = ref<InstanceType<typeof WrongBookManager>>()
   const banks = ref<Api.Bigo.BankItem[]>([])
   const selectedBankId = ref<number>()
   const selectedBankDetail = ref<Api.Bigo.BankDetail>()

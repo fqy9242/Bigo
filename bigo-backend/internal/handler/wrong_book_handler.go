@@ -25,6 +25,8 @@ func (h *WrongBookHandler) RegisterRoutes(r *gin.RouterGroup) {
 	{
 		group.GET("", h.List)
 		group.POST("", h.Create)
+		group.POST("/clear-all", h.ClearAll)
+		group.POST("/:bookId/clear", h.Clear)
 		group.PUT("/default-import", h.SetDefaultImport)
 		group.PUT("/:bookId", h.Update)
 		group.DELETE("/:bookId", h.Delete)
@@ -42,6 +44,27 @@ func (h *WrongBookHandler) RegisterRoutes(r *gin.RouterGroup) {
 		group.GET("/:bookId/ai/history", h.AIHistory)
 		group.POST("/:bookId/ai-add", h.AIAdd)
 	}
+}
+
+func (h *WrongBookHandler) ClearAll(c *gin.Context) { h.clearItems(c, 0) }
+func (h *WrongBookHandler) Clear(c *gin.Context) {
+	bookID, ok := positivePathID(c, "bookId")
+	if ok {
+		h.clearItems(c, bookID)
+	}
+}
+func (h *WrongBookHandler) clearItems(c *gin.Context, bookID int64) {
+	var req dto.ConfirmBulkDeleteRequest
+	if err := c.ShouldBindJSON(&req); err != nil || !req.Confirm {
+		response.Error(c, 400, "请先确认删除全部错题")
+		return
+	}
+	result, err := h.service.ClearItems(c.GetInt64("userID"), bookID)
+	if err != nil {
+		response.Error(c, 400, err.Error())
+		return
+	}
+	response.Success(c, result)
 }
 
 func (h *WrongBookHandler) SetDefaultImport(c *gin.Context) {

@@ -8,6 +8,7 @@ type UserAccount struct {
 	ID             int64   `gorm:"primaryKey;autoIncrement" json:"id"`
 	Account        string  `gorm:"column:account;type:varchar(64);not null;uniqueIndex" json:"account"`
 	Password       string  `gorm:"column:password;type:varchar(128);not null" json:"-"`
+	RecoveryEmail  string  `gorm:"column:recovery_email;type:varchar(254);not null;default:''" json:"-"`
 	Nickname       string  `gorm:"column:nickname;type:varchar(64);not null" json:"nickname"`
 	AvatarURL      string  `gorm:"column:avatar_url;type:varchar(255)" json:"avatarUrl"`
 	LevelNum       int     `gorm:"column:level_num;not null;default:1" json:"levelNum"`

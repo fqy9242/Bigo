@@ -5,17 +5,18 @@ import "time"
 // WrongBook is a user-owned collection of questions with an optional spaced-review schedule.
 type WrongBook struct {
 	BaseEntity
-	ID               int64   `gorm:"primaryKey;autoIncrement" json:"id"`
-	UserID           int64   `gorm:"column:user_id;not null;index" json:"userId"`
-	Name             string  `gorm:"column:name;type:varchar(64);not null" json:"name"`
-	Description      string  `gorm:"column:description;type:varchar(255)" json:"description"`
-	IsDefault        bool    `gorm:"column:is_default;not null;default:false;index" json:"isDefault"`
-	IsImportDefault  bool    `gorm:"column:is_import_default;not null;default:false;index" json:"isImportDefault"`
-	DefaultKey       *string `gorm:"column:default_key;type:varchar(64);uniqueIndex" json:"-"`
-	ReminderEnabled  bool    `gorm:"column:reminder_enabled;not null;default:false" json:"reminderEnabled"`
-	ReminderDaysJSON string  `gorm:"column:reminder_days_json;type:varchar(255);not null" json:"-"`
-	EmailEnabled     bool    `gorm:"column:email_enabled;not null;default:false" json:"emailEnabled"`
-	ReminderEmail    string  `gorm:"column:reminder_email;type:varchar(254)" json:"reminderEmail"`
+	ID               int64      `gorm:"primaryKey;autoIncrement" json:"id"`
+	UserID           int64      `gorm:"column:user_id;not null;index" json:"userId"`
+	Name             string     `gorm:"column:name;type:varchar(64);not null" json:"name"`
+	Description      string     `gorm:"column:description;type:varchar(255)" json:"description"`
+	IsDefault        bool       `gorm:"column:is_default;not null;default:false;index" json:"isDefault"`
+	IsImportDefault  bool       `gorm:"column:is_import_default;not null;default:false;index" json:"isImportDefault"`
+	DefaultKey       *string    `gorm:"column:default_key;type:varchar(64);uniqueIndex" json:"-"`
+	ReminderEnabled  bool       `gorm:"column:reminder_enabled;not null;default:false" json:"reminderEnabled"`
+	ReminderDaysJSON string     `gorm:"column:reminder_days_json;type:varchar(255);not null" json:"-"`
+	EmailEnabled     bool       `gorm:"column:email_enabled;not null;default:false" json:"emailEnabled"`
+	ReminderEmail    string     `gorm:"column:reminder_email;type:varchar(254)" json:"reminderEmail"`
+	ClearedAt        *time.Time `gorm:"column:cleared_at" json:"-"`
 }
 
 func (WrongBook) TableName() string {

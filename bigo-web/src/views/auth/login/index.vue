@@ -58,6 +58,14 @@
           </ElButton>
 
           <div class="register-row">
+            <RouterLink
+              class="register-link"
+              :to="{ name: 'ForgetPassword', query: { account: formData.account } }"
+              >忘记密码？</RouterLink
+            >
+          </div>
+
+          <div class="register-row">
             <span>没有账号？</span>
             <RouterLink class="register-link" :to="{ name: 'Register' }">立即注册</RouterLink>
           </div>
@@ -85,7 +93,7 @@
   const loginPortal = ref<LoginPortal>('user')
 
   const formData = reactive({
-    account: '',
+    account: typeof route.query.account === 'string' ? route.query.account : '',
     password: ''
   })
 

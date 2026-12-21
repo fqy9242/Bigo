@@ -1089,11 +1089,18 @@ func (s *BankService) AddQuestionToWrongBook(userID int64, bankID int64, questio
 			BankID:     bankID,
 			QuestionID: questionID,
 		}
-		bookmarkResult := tx.
+		bookmarkResult := tx.Unscoped().
 			Where("user_id = ? AND bank_id = ? AND question_id = ?", userID, bankID, questionID).
 			FirstOrCreate(&bookmark)
 		if bookmarkResult.Error != nil {
 			return bookmarkResult.Error
+		}
+		bookmarkWasRemoved := bookmark.DeletedAt.Valid
+		if bookmarkWasRemoved {
+			bookmark.DeletedAt = gorm.DeletedAt{}
+			if err := tx.Unscoped().Save(&bookmark).Error; err != nil {
+				return err
+			}
 		}
 
 		var progress model.UserQuestionProgress
@@ -1104,7 +1111,7 @@ func (s *BankService) AddQuestionToWrongBook(userID int64, bankID int64, questio
 			return progressErr
 		}
 		wasCompleted = progressErr == nil && progress.Completed
-		alreadyMarkedWrong := bookmarkResult.RowsAffected == 0 &&
+		alreadyMarkedWrong := !bookmarkWasRemoved && !progress.WrongBookDismissed && bookmarkResult.RowsAffected == 0 &&
 			progressErr == nil &&
 			progress.Completed &&
 			progress.CorrectFlag != nil &&
@@ -1179,6 +1186,7 @@ func markQuestionManuallyWrong(
 	progress.Completed = true
 	progress.CorrectFlag = &wrong
 	progress.SelectedAnswer = manualWrongAnswerLabel
+	progress.WrongBookDismissed = false
 	return model.UserQuestionAnswerRecord{
 		UserID:        userID,
 		BankID:        question.BankID,
@@ -1283,7 +1291,7 @@ func (s *BankService) ExportWrongBookPDF(
 
 	wrongProgressSubQuery := repository.DB.Model(&model.UserQuestionProgress{}).
 		Select("question_id").
-		Where("user_id = ? AND bank_id = ? AND completed = ? AND correct_flag = ?", userID, bankID, true, false)
+		Where("user_id = ? AND bank_id = ? AND completed = ? AND correct_flag = ? AND wrong_book_dismissed = ?", userID, bankID, true, false, false)
 	bookmarkSubQuery := repository.DB.Model(&model.UserWrongQuestionBookmark{}).
 		Select("question_id").
 		Where("user_id = ? AND bank_id = ?", userID, bankID)
@@ -1432,6 +1440,7 @@ func (s *BankService) SubmitQuestion(
 			existingProgress.Completed = true
 			existingProgress.CorrectFlag = &correct
 			existingProgress.SelectedAnswer = userAnswer
+			existingProgress.WrongBookDismissed = false
 			if err := tx.Save(&existingProgress).Error; err != nil {
 				return err
 			}
@@ -2431,7 +2440,7 @@ func applyQuestionProgress(
 		vo.Completed = progress.Completed
 		vo.Correct = progress.CorrectFlag
 	}
-	vo.InWrongBook = questionIsInWrongBook(vo.Completed, vo.Correct, manuallyAdded)
+	vo.InWrongBook = !progress.WrongBookDismissed && questionIsInWrongBook(vo.Completed, vo.Correct, manuallyAdded)
 }
 
 func questionIsInWrongBook(completed bool, correct *bool, manuallyAdded bool) bool {

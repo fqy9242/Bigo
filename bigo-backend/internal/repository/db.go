@@ -59,6 +59,7 @@ func autoMigrate() {
 	err := DB.AutoMigrate(
 		&model.UserAccount{},
 		&model.AuthTokenSession{},
+		&model.AuthRecoveryChallenge{},
 		&model.CourseSubject{},
 		&model.CourseCategory{},
 		&model.SysRole{},

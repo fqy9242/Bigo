@@ -95,13 +95,14 @@ func (QuestionItem) TableName() string {
 // UserQuestionProgress stores per-user answer state for shared and private banks.
 type UserQuestionProgress struct {
 	BaseEntity
-	ID             int64  `gorm:"primaryKey;autoIncrement" json:"id"`
-	UserID         int64  `gorm:"column:user_id;not null;uniqueIndex:idx_user_question_progress;index" json:"userId"`
-	BankID         int64  `gorm:"column:bank_id;not null;index" json:"bankId"`
-	QuestionID     int64  `gorm:"column:question_id;not null;uniqueIndex:idx_user_question_progress;index" json:"questionId"`
-	Completed      bool   `gorm:"column:completed;not null;default:false" json:"completed"`
-	CorrectFlag    *bool  `gorm:"column:correct_flag" json:"correctFlag"`
-	SelectedAnswer string `gorm:"column:selected_answer;type:longtext" json:"selectedAnswer"`
+	ID                 int64  `gorm:"primaryKey;autoIncrement" json:"id"`
+	UserID             int64  `gorm:"column:user_id;not null;uniqueIndex:idx_user_question_progress;index" json:"userId"`
+	BankID             int64  `gorm:"column:bank_id;not null;index" json:"bankId"`
+	QuestionID         int64  `gorm:"column:question_id;not null;uniqueIndex:idx_user_question_progress;index" json:"questionId"`
+	Completed          bool   `gorm:"column:completed;not null;default:false" json:"completed"`
+	CorrectFlag        *bool  `gorm:"column:correct_flag" json:"correctFlag"`
+	SelectedAnswer     string `gorm:"column:selected_answer;type:longtext" json:"selectedAnswer"`
+	WrongBookDismissed bool   `gorm:"column:wrong_book_dismissed;not null;default:false" json:"-"`
 }
 
 func (UserQuestionProgress) TableName() string {

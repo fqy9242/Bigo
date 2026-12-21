@@ -18,6 +18,20 @@
         <ElButton type="primary" @click="openCreateDialog"
           ><ElIcon><Plus /></ElIcon>新建错题本</ElButton
         >
+        <ElDropdown
+          :disabled="clearingItems || booksLoading || !books.length"
+          @command="clearItems"
+        >
+          <ElButton type="danger" plain :loading="clearingItems">全部删除</ElButton>
+          <template #dropdown>
+            <ElDropdownMenu>
+              <ElDropdownItem command="current" :disabled="!selectedBook"
+                >当前错题本全部题目</ElDropdownItem
+              >
+              <ElDropdownItem command="all">所有错题本全部题目</ElDropdownItem>
+            </ElDropdownMenu>
+          </template>
+        </ElDropdown>
       </div>
     </header>
 
@@ -77,7 +91,7 @@
               type="danger"
               plain
               @click="removeBook(selectedBook)"
-              >删除</ElButton
+              >删除错题本</ElButton
             >
           </div>
         </div>
@@ -446,6 +460,7 @@
 
 <script setup lang="ts">
   import {
+    fetchClearWrongBookItems,
     fetchCreateWrongBook,
     fetchDeleteWrongBook,
     fetchDeleteWrongBookItem,
@@ -469,10 +484,12 @@
   import '@/assets/styles/core/md.scss'
 
   const router = useRouter()
+  const emit = defineEmits<{ (event: 'cleared'): void }>()
   const books = ref<Api.Bigo.WrongBook[]>([])
   const selectedBookId = ref<number>()
   const items = ref<Api.Bigo.WrongBookItem[]>([])
   const booksLoading = ref(false)
+  const clearingItems = ref(false)
   const itemsLoading = ref(false)
   const includeMastered = ref(false)
   const reviewScope = ref<'all' | 'today' | 'tomorrow'>('all')
@@ -670,6 +687,43 @@
     await loadBooks(false)
     ElMessage.success('错题本已删除')
   }
+  async function clearItems(scope: 'current' | 'all'): Promise<void> {
+    if (
+      booksLoading.value ||
+      clearingItems.value ||
+      (scope !== 'current' && scope !== 'all') ||
+      (scope === 'current' && !selectedBook.value)
+    )
+      return
+    const targetBookId = scope === 'current' ? selectedBookId.value : undefined
+    const target = scope === 'current' ? `“${selectedBook.value!.name}”` : '所有错题本'
+    const count = (scope === 'current' ? [selectedBook.value!] : books.value).reduce(
+      (sum, book) => sum + book.itemCount + book.masteredCount,
+      0
+    )
+    clearingItems.value = true
+    try {
+      try {
+        await ElMessageBox.confirm(
+          `删除${target}中的全部 ${count} 道题目（包括已掌握和未显示的题目）？错题本及提醒设置保留。`,
+          '删除全部错题',
+          { type: 'warning', confirmButtonText: '确认全部删除', cancelButtonText: '取消' }
+        )
+      } catch {
+        return
+      }
+      const result = await fetchClearWrongBookItems(targetBookId)
+      itemsRequestGuard.begin()
+      items.value = []
+      await loadBooks()
+      await loadItems()
+      emit('cleared')
+      ElMessage.success(`已删除 ${result.deletedCount} 道错题`)
+    } finally {
+      clearingItems.value = false
+    }
+  }
+  defineExpose({ clearAll: () => clearItems('all'), clearingItems, booksLoading })
   async function removeItem(item: Api.Bigo.WrongBookItem): Promise<void> {
     if (!selectedBookId.value) return
     await ElMessageBox.confirm('确定从当前错题本移除这道题吗？', '移除题目', { type: 'warning' })

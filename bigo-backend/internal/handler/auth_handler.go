@@ -19,6 +19,7 @@ func NewAuthHandler() *AuthHandler {
 }
 
 func (h *AuthHandler) RegisterRoutes(r *gin.RouterGroup) {
+	NewAuthRecoveryHandler().RegisterPublicRoutes(r)
 	authGroup := r.Group("/auth")
 	{
 		authGroup.POST("/login", h.Login)

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"bigo-backend-go/internal/model"
 	"bigo-backend-go/internal/model/dto"
@@ -161,14 +162,66 @@ func (s *PaperManagementService) Download(userID, paperID int64) ([]byte, string
 }
 
 func (s *PaperManagementService) Delete(userID, paperID int64) error {
-	paper, err := ownedPaperExam(userID, paperID)
+	_, err := s.deleteOwnedPapers(userID, &paperID)
+	return err
+}
+
+func (s *PaperManagementService) DeleteAll(userID int64) (*dto.BulkDeleteResultVO, error) {
+	count, err := s.deleteOwnedPapers(userID, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if err := DefaultPaperGradeHistoryService.DeleteForPapers(userID, []int64{paper.ID}); err != nil {
-		return err
+	return &dto.BulkDeleteResultVO{DeletedCount: count}, nil
+}
+
+func (s *PaperManagementService) deleteOwnedPapers(userID int64, paperID *int64) (int64, error) {
+	if userID <= 0 {
+		return 0, errors.New("请先登录")
 	}
-	return repository.DB.Delete(paper).Error
+	var count int64
+	err := repository.DB.Transaction(func(tx *gorm.DB) error {
+		query := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("user_id = ?", userID)
+		if paperID != nil {
+			query = query.Where("id = ?", *paperID)
+		}
+		var papers []model.PaperExam
+		if err := query.Order("id").Find(&papers).Error; err != nil {
+			return err
+		}
+		if len(papers) == 0 {
+			if paperID != nil {
+				return errors.New("试卷不存在或无权限")
+			}
+			return nil
+		}
+		ids := make([]int64, 0, len(papers))
+		for _, paper := range papers {
+			ids = append(ids, paper.ID)
+		}
+		var active int64
+		if err := tx.Model(&model.PaperGradeTask{}).Where("user_id = ? AND paper_id IN ? AND status IN ?", userID, ids, []string{gradeTaskQueued, gradeTaskRunning}).Count(&active).Error; err != nil {
+			return err
+		}
+		if active > 0 {
+			return errors.New("有试卷正在后台阅卷，请完成后再删除")
+		}
+		// Tombstone all related records in one transaction. Private objects remain
+		// retained for recovery; their API access checks require a live parent paper.
+		gradeIDs := tx.Unscoped().Model(&model.PaperGrade{}).Select("id").Where("user_id = ? AND paper_id IN ?", userID, ids)
+		if err := tx.Where("user_id = ? AND grade_id IN (?)", userID, gradeIDs).Delete(&model.PaperGradeImage{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("user_id = ? AND paper_id IN ?", userID, ids).Delete(&model.PaperGradeTask{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("user_id = ? AND paper_id IN ?", userID, ids).Delete(&model.PaperGrade{}).Error; err != nil {
+			return err
+		}
+		result := tx.Where("user_id = ? AND id IN ?", userID, ids).Delete(&model.PaperExam{})
+		count = result.RowsAffected
+		return result.Error
+	})
+	return count, err
 }
 
 func (s *PaperManagementService) Grade(

@@ -7,6 +7,7 @@
     "pnpm": ">=8.8.0"
   },
   "scripts": {
+    "test:bigo:bulk-recovery": "tsx scripts/bigo-bulk-recovery.test.ts",
     "dev": "vite --open",
     "build": "vue-tsc --noEmit && vite build",
     "test:bigo": "tsx scripts/bigo-open-answer.test.ts",

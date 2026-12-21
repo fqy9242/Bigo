@@ -7,6 +7,15 @@
         <p>统一管理题库试卷和错题复习卷，提交答卷并查看阅卷结果。</p>
       </div>
       <div class="heading-actions">
+        <ElButton
+          type="danger"
+          plain
+          :loading="deletingAll"
+          :disabled="loading || !allCount"
+          @click="deleteAllPapers"
+        >
+          <ElIcon><Delete /></ElIcon>全部删除
+        </ElButton>
         <ElButton @click="historyVisible = true">
           <ElIcon><Clock /></ElIcon>
           阅卷记录
@@ -127,7 +136,7 @@
 
 <script setup lang="ts">
   import { Clock, Delete, Document, Download, Refresh, Search, View } from '@element-plus/icons-vue'
-  import { fetchDeletePaper, fetchPaperPdf, fetchPapers } from '@/api/bigo'
+  import { fetchDeleteAllPapers, fetchDeletePaper, fetchPaperPdf, fetchPapers } from '@/api/bigo'
   import PaperGradeHistory from '@/components/business/paper-grade-history/index.vue'
   import PaperGradeTasks from '@/components/business/paper-grade-tasks/index.vue'
   import { buildPaperDownloadFilename } from '@/utils/bigo/wrong-book'
@@ -139,6 +148,7 @@
   const loading = ref(false)
   const downloadingId = ref<number>()
   const historyVisible = ref(false)
+  const deletingAll = ref(false)
   const keywordInput = ref('')
   const keyword = ref('')
   const sourceType = ref<'all' | 'bank' | 'wrong_book'>('all')
@@ -243,6 +253,35 @@
     if (papers.value.length === 1 && page.value > 1) page.value--
     await loadPapers()
     ElMessage.success('试卷已删除')
+  }
+
+  async function deleteAllPapers(): Promise<void> {
+    if (deletingAll.value || !allCount.value) return
+    deletingAll.value = true
+    try {
+      try {
+        await ElMessageBox.confirm(
+          `将删除全部 ${allCount.value} 份试卷及阅卷记录，包括其他分页和筛选条件下的试卷。是否继续？`,
+          '删除全部试卷',
+          { type: 'warning', confirmButtonText: '确认全部删除', cancelButtonText: '取消' }
+        )
+      } catch {
+        return
+      }
+      const result = await fetchDeleteAllPapers()
+      loadRevision++
+      historyVisible.value = false
+      page.value = 1
+      status.value = 'all'
+      sourceType.value = 'all'
+      keyword.value = ''
+      keywordInput.value = ''
+      papers.value = []
+      await loadPapers()
+      ElMessage.success(`已删除 ${result.deletedCount} 份试卷`)
+    } finally {
+      deletingAll.value = false
+    }
   }
 
   onActivated(loadPapers)

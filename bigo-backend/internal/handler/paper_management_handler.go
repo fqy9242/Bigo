@@ -23,6 +23,7 @@ func (h *PaperManagementHandler) RegisterRoutes(r *gin.RouterGroup) {
 	group := r.Group("/papers")
 	{
 		group.GET("", h.List)
+		group.POST("/delete-all", h.DeleteAll)
 		group.GET("/:paperId", h.Detail)
 		group.GET("/:paperId/pdf", h.Download)
 		group.POST("/:paperId/grade", h.Grade)
@@ -30,6 +31,20 @@ func (h *PaperManagementHandler) RegisterRoutes(r *gin.RouterGroup) {
 		group.POST("/:paperId/manual-grade", h.ManualGrade)
 		group.DELETE("/:paperId", h.Delete)
 	}
+}
+
+func (h *PaperManagementHandler) DeleteAll(c *gin.Context) {
+	var req dto.ConfirmBulkDeleteRequest
+	if err := c.ShouldBindJSON(&req); err != nil || !req.Confirm {
+		response.Error(c, 400, "请先确认删除全部试卷")
+		return
+	}
+	result, err := h.service.DeleteAll(c.GetInt64("userID"))
+	if err != nil {
+		response.Error(c, 400, err.Error())
+		return
+	}
+	response.Success(c, result)
 }
 
 func (h *PaperManagementHandler) ManualGradeForm(c *gin.Context) {

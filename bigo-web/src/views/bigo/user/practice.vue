@@ -1486,7 +1486,9 @@
   }
 
   const isWrongBookQuestion = (question: Api.Bigo.QuestionItem) => {
-    return question.inWrongBook === true || question.correct === false
+    return typeof question.inWrongBook === 'boolean'
+      ? question.inWrongBook
+      : question.correct === false
   }
 
   const refreshQuestions = () => {
