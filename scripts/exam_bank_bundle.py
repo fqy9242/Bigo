@@ -10,6 +10,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+from urllib.parse import urlsplit
 
 
 FIELDS = ('question_title', 'question_type', 'question_chapter',
@@ -54,6 +55,17 @@ def validate(bundle):
     banks = bundle.get('banks', [])
     if not banks or bundle.get('expectedBankCount') != len(banks):
         raise ValueError('Unexpected bank count')
+    approved_images = set()
+    if 'assets' in bundle:
+        seen_hashes = set()
+        for asset in bundle['assets']:
+            url = urlsplit(asset['url'])
+            if (not re.fullmatch('[0-9a-f]{64}', asset['sha256']) or asset['sha256'] in seen_hashes
+                    or url.scheme != 'https' or not url.hostname or url.username or url.password
+                    or url.query or url.fragment or url.port not in [None, 443]):
+                raise ValueError('Invalid permanent mirrored asset receipt')
+            seen_hashes.add(asset['sha256'])
+            approved_images.add(asset['url'])
     total, seen = 0, set()
     for bank in banks:
         for field in ['name', 'subjectName', 'categoryName']:
@@ -83,8 +95,10 @@ def validate(bundle):
                 text(value)
                 if '```mermaid' in value:
                     raise ValueError('Unrendered diagram')
-                if re.search(r'!\[[^\]]*\]\((?!https://bigo\.codeflux\.top/exam-assets/)[^\s)]+', value):
-                    raise ValueError('Unmirrored question image')
+                for match in re.finditer(r'!\[[^\]]*\]\(([^\s)]+)', value):
+                    approved = match[1] in approved_images if 'assets' in bundle else match[1].startswith('https://bigo.codeflux.top/exam-assets/')
+                    if not approved:
+                        raise ValueError('Unmirrored question image')
             total += 1
     if bundle.get('expectedQuestionCount') != total:
         raise ValueError('Unexpected total question count')

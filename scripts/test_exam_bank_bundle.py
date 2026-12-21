@@ -40,6 +40,20 @@ class ExamBundleTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 validate(data)
 
+    def test_mirrored_asset_manifest_is_exact_and_permanent(self):
+        data = fixture()
+        data['assets'] = [{'sha256': 'a' * 64, 'url': 'https://example.oss.example.org/question.png'}]
+        data['banks'][0]['questions'][0]['title'] += '\n![题图](https://example.oss.example.org/question.png)'
+        self.assertEqual(validate(data), 2)
+        invalid = copy.deepcopy(data)
+        invalid['assets'][0]['url'] += '?temporary-token=example'
+        with self.assertRaises(ValueError):
+            validate(invalid)
+        invalid = copy.deepcopy(data)
+        invalid['assets'][0]['url'] = 'https://example.oss.example.org/other.png'
+        with self.assertRaises(ValueError):
+            validate(invalid)
+
     def test_plan_rolls_back_by_default_and_preserves_latex(self):
         sql = generate(fixture())
         self.assertIn('NO_BACKSLASH_ESCAPES', sql)

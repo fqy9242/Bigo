@@ -8,6 +8,8 @@
 
 每个题库包含 `name`、`subjectName`、`categoryName` 和 `questions`。每道题包含连续的 `number`、`type`、Markdown 格式的 `title`、`chapter`、`options` 数组、`answer` 和 `analysis`。判断题固定按 True/False（或正确/错误）排列，答案使用 `true`/`false`；单选答案使用原始选项字母。题图需事先镜像，图示代码需先渲染成 PNG。
 
+使用 OSS 等现有存储时，顶层 `assets` 提供每张镜像图的 `sha256` 和永久 HTTPS `url`。题目中的图片必须与这份清单逐个匹配，拒绝带临时签名参数的图片链接。
+
 ## 校验及生成
 
 ```powershell
