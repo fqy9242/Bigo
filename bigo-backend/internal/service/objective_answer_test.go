@@ -37,6 +37,12 @@ func TestObjectiveAnswersCompareLabelsRatherThanOptionText(t *testing.T) {
 		{"√", "正确", "judge", true},
 		{"False", "错误", "judge", true},
 		{"True", "错误", "judge", false},
+		{"A", "true", "judge", true},
+		{"B", "false", "judge", true},
+		{"A", "正确", "judge", true},
+		{"B", "F", "judge", true},
+		{"A", "false", "judge", false},
+		{"B", "true", "judge", false},
 	}
 	for _, test := range tests {
 		if got := objectivePaperAnswerMatches(test.answer, test.reference, test.kind); got != test.want {

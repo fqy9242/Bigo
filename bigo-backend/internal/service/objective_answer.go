@@ -28,9 +28,11 @@ func objectiveAnswerKey(value, questionType string) string {
 	value = strings.Trim(value, "*`_ \t\r\n")
 	if normalizeQuestionType(questionType) == "judge" {
 		switch strings.ToLower(strings.Trim(value, "()（）[]【】。.")) {
-		case "正确", "对", "是", "true", "t", "√", "✓", "1":
+		// The practice client submits the original A/B option label for
+		// true/false questions, including imported English T/F questions.
+		case "a", "正确", "对", "是", "true", "t", "√", "✓", "1":
 			return "true"
-		case "错误", "错", "否", "false", "f", "×", "✗", "0":
+		case "b", "错误", "错", "否", "false", "f", "×", "✗", "0":
 			return "false"
 		}
 	}
