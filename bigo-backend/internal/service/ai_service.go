@@ -2366,12 +2366,17 @@ func normalizeQuestionType(value string) string {
 }
 
 var optionLabelPattern = regexp.MustCompile(`(?i)^(?:[（(]\s*[A-H]\s*[)）]|[A-H]\s*[.．、:：)）])\s*`)
+var optionVertexSequencePattern = regexp.MustCompile(`(?i)^[A-H](?:\s*[、,，]\s*[A-H])+$`)
 
 func cleanOptionList(options []string) []string {
 	results := make([]string, 0, len(options))
 	for _, option := range options {
 		value := strings.TrimSpace(option)
-		value = optionLabelPattern.ReplaceAllString(value, "")
+		// Bare vertex sequences such as "e、c" are the option's actual
+		// contents. They must survive repeated reads, edits and PDF exports.
+		if !optionVertexSequencePattern.MatchString(value) {
+			value = optionLabelPattern.ReplaceAllString(value, "")
+		}
 		if value != "" {
 			results = append(results, value)
 		}
