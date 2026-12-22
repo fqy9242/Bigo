@@ -180,6 +180,12 @@ assert.equal(
   '分式按钮必须实际写入分子和分母'
 )
 assert.equal(editorEnv.fractionVisible.value, false)
+actual('insertFraction', editorEnv, editorSource)()
+assert.equal(
+  editorDraft.value.answers[0],
+  String.raw`\frac{a}{1+ax}`,
+  '重复回车或点击不能重复插入已经关闭的分式弹窗'
+)
 editorEnv.inputs[0].selectionEnd = editorDraft.value.answers[0].length
 actual('insertSymbol', editorEnv, editorSource)(0, 'sqrt')
 await Promise.resolve()

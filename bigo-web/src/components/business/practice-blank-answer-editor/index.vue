@@ -291,6 +291,7 @@
     fractionVisible.value = true
   }
   const insertFraction = () => {
+    if (!fractionVisible.value) return
     if (!numerator.value.trim() || !denominator.value.trim()) {
       ElMessage.warning('请填写分子和分母')
       return
