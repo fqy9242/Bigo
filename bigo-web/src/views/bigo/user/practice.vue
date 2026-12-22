@@ -69,7 +69,12 @@
             <div class="question-card-head flex items-center justify-between gap-3">
               <div class="flex items-center gap-2">
                 <ElTag>{{ questionTypeLabel(currentQuestionType) }}</ElTag>
-                <ElTag effect="plain" type="info">{{ questionChapter(currentQuestion) }}</ElTag>
+                <ElTag
+                  v-if="questionChapter(currentQuestion) !== questionTypeLabel(currentQuestionType)"
+                  effect="plain"
+                  type="info"
+                  >{{ questionChapter(currentQuestion) }}</ElTag
+                >
               </div>
               <div class="question-head-actions flex items-center gap-1">
                 <ElButton
@@ -156,21 +161,36 @@
             </ElSpace>
           </div>
 
-          <div v-if="isBlankQuestion(currentQuestionType)" class="mt-4">
-            <ElInput
-              v-model.trim="blankAnswer"
-              placeholder="请输入填空答案"
-              :disabled="answering || questionAnswered || memorizeMode"
-              @keyup.enter="submitBlankAnswer"
+          <div v-if="isBlankQuestion(currentQuestionType)">
+            <PracticeBlankAnswerEditor
+              :key="`${bankId}:${currentQuestion.id}`"
+              v-model="blankAnswer"
+              :question-title="currentQuestion.title"
+              :disabled="answering || questionAnswered"
+              :readonly="memorizeMode"
+              :submitting="answering"
+              :manual-choice="manualOpenChoice"
+              :upload-image="uploadAnswerImage"
+              @submit="submitBlankAnswer"
+              @manual="submitBlankManualAnswer"
             />
-            <ElButton
-              class="mt-3"
-              type="primary"
-              :disabled="answering || questionAnswered || memorizeMode"
-              @click="submitBlankAnswer"
-            >
-              提交答案
-            </ElButton>
+            <ElCollapse v-if="!questionAnswered && !memorizeMode" class="open-self-check mt-3">
+              <ElCollapseItem title="对照参考答案" name="blank-reference">
+                <div
+                  class="markdown-body"
+                  v-highlight
+                  v-html="
+                    renderQuestionMarkdown(currentQuestion.answer || '本题暂未设置参考答案。')
+                  "
+                />
+                <div
+                  v-if="currentQuestion.analysis"
+                  class="markdown-body mt-3"
+                  v-highlight
+                  v-html="renderQuestionMarkdown(currentQuestion.analysis)"
+                />
+              </ElCollapseItem>
+            </ElCollapse>
           </div>
 
           <div v-if="isOpenQuestion(currentQuestionType)" class="mt-4">
@@ -247,6 +267,7 @@
             <div class="practice-preferences">
               <ElCheckbox v-model="memorizeMode">背题模式</ElCheckbox>
               <ElCheckbox
+                v-if="isChoiceQuestion(currentQuestionType)"
                 :model-value="shuffleOptions"
                 :disabled="answering"
                 title="关闭后按题库原始顺序显示选项"
@@ -312,9 +333,10 @@
             <div v-if="aiScore !== undefined" class="result-item mt-2"
               ><strong>AI 得分：</strong>{{ aiScore }}</div
             >
-            <div v-if="aiFeedback" class="result-item mt-2"
-              ><strong>AI 反馈：</strong>{{ aiFeedback }}</div
-            >
+            <div v-if="aiFeedback" class="result-item mt-2">
+              <strong>AI 反馈：</strong>
+              <div class="markdown-body" v-highlight v-html="renderQuestionMarkdown(aiFeedback)" />
+            </div>
           </div>
 
           <ElCollapse
@@ -363,7 +385,12 @@
                     v-html="renderQuestionMarkdown(record.userAnswer || '-')"
                   />
                   <div v-if="record.aiFeedback" class="answer-record-feedback">
-                    <strong>AI 反馈：</strong>{{ record.aiFeedback }}
+                    <strong>AI 反馈：</strong>
+                    <div
+                      class="markdown-body"
+                      v-highlight
+                      v-html="renderQuestionMarkdown(record.aiFeedback)"
+                    />
                   </div>
                 </div>
               </div>
@@ -578,6 +605,8 @@
   } from '@/api/bigo'
   import BigoMarkdownEditor from '@/components/business/bigo-markdown-editor/index.vue'
   import PracticeQuestionEditor from '@/components/business/practice-question-editor/index.vue'
+  import PracticeBlankAnswerEditor from '@/components/business/practice-blank-answer-editor/index.vue'
+  import { blankAnswerSubmission } from '@/utils/bigo/blank-answer'
   import {
     canEditPracticeBank,
     editedQuestionReference,
@@ -1899,13 +1928,35 @@
     ) {
       return
     }
-    const value = blankAnswer.value.trim()
-    if (!value) {
-      ElMessage.warning('请先填写答案')
+    const prepared = blankAnswerSubmission(blankAnswer.value, currentQuestion.value.title)
+    if (!prepared.userAnswer || prepared.missing.length) {
+      ElMessage.warning(
+        prepared.missing.length
+          ? `请填写第 ${prepared.missing.join('、')} 空，或上传手写作答`
+          : '请先填写答案或上传手写作答'
+      )
       return
     }
 
-    await submitAnswer({ selectedOption: value })
+    await submitAnswer({
+      userAnswer: prepared.userAnswer,
+      gradingMethod: prepared.needsAI ? 'ai' : undefined
+    })
+  }
+
+  const submitBlankManualAnswer = async (correct: boolean) => {
+    if (!isBlankQuestion(currentQuestionType.value) || questionAnswered.value || answering.value)
+      return
+    manualOpenChoice.value = correct
+    try {
+      await submitAnswer({
+        gradingMethod: 'manual',
+        manualCorrect: correct,
+        userAnswer: blankAnswerSubmission(blankAnswer.value, currentQuestion.value.title).userAnswer
+      })
+    } finally {
+      manualOpenChoice.value = undefined
+    }
   }
 
   const submitOpenAnswer = async () => {
