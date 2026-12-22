@@ -42,6 +42,25 @@ assert.equal(
   '改成答错时不能复用旧的答对占位文字'
 )
 assert.equal(
+  buildPaperPracticeAnswer({
+    ...context,
+    questionTitle: String.raw`$y^{\prime}=(\quad)$，$y^{\prime\prime}=$____`,
+    blankAnswer: '线下作答（手动标记答对）'
+  }),
+  '',
+  '从已作答状态恢复的填空占位文字也不能当成公式再次提交'
+)
+assert.equal(
+  buildPaperPracticeAnswer({
+    ...context,
+    questionType: 'open',
+    openAnswerSlots: [{ key: 'sub1', label: '小问1', isSubQuestion: true }],
+    openSubAnswers: { sub1: '线下作答（手动标记答错）' }
+  }),
+  '',
+  '线下占位文字不能包装成小问答案后残留相反判定'
+)
+assert.equal(
   buildPaperPracticeAnswer({ ...context, previousAnswer: '![手写](https://example.com/a.png)' }),
   '![手写](https://example.com/a.png)'
 )

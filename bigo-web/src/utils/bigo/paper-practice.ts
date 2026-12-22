@@ -15,6 +15,13 @@ export function isWrittenPracticeQuestion(type: unknown): boolean {
   return ['blank', 'open'].includes(normalizeQuestionType(type))
 }
 
+function isOfflinePlaceholder(value: unknown): boolean {
+  const text = String(value || '')
+    .trim()
+    .replace(/^\$([^$]*)\$$/, '$1')
+  return /^(?:线下|纸上)作答(?:（手动标记答(?:对|错)）)?$/.test(text)
+}
+
 export function buildPaperPracticeAnswer(context: {
   questionType: unknown
   questionTitle: string
@@ -26,13 +33,24 @@ export function buildPaperPracticeAnswer(context: {
   if (!isWrittenPracticeQuestion(context.questionType)) return ''
   const typed =
     normalizeQuestionType(context.questionType) === 'blank'
-      ? blankAnswerSubmission(context.blankAnswer, context.questionTitle).userAnswer
-      : buildOpenUserAnswer(context.openAnswerSlots, context.openSubAnswers)
+      ? blankAnswerSubmission(
+          isOfflinePlaceholder(context.blankAnswer) ? '' : context.blankAnswer,
+          context.questionTitle
+        ).userAnswer
+      : buildOpenUserAnswer(
+          context.openAnswerSlots,
+          Object.fromEntries(
+            Object.entries(context.openSubAnswers).map(([key, value]) => [
+              key,
+              isOfflinePlaceholder(value) ? '' : value
+            ])
+          )
+        )
   if (typed.trim()) return typed
   const previous = String(context.previousAnswer || '').trim()
   // The server creates the new offline placeholder using the NEW verdict.
   // Carry forward real written/image answers, never an old "marked correct" label.
-  return /^(?:线下|纸上)作答(?:（手动标记答(?:对|错)）)?$/.test(previous) ? '' : previous
+  return isOfflinePlaceholder(previous) ? '' : previous
 }
 
 export function mergePracticeAnswerRecords<T extends { id: number; questionId: number }>(
