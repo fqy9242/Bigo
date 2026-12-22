@@ -7,6 +7,7 @@
     "pnpm": ">=8.8.0"
   },
   "scripts": {
+    "test:bigo:paper-self": "tsx scripts/bigo-paper-self-assessment.test.ts",
     "test:bigo:blank": "tsx scripts/bigo-blank-answer.test.ts",
     "test:bigo:bulk-recovery": "tsx scripts/bigo-bulk-recovery.test.ts",
     "dev": "vite --open",

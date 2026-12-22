@@ -111,6 +111,56 @@
             </div>
           </template>
 
+          <PracticeSelfAssessment
+            v-if="isWrittenPracticeQuestion(currentQuestionType)"
+            v-model:mode="writtenAnswerMode"
+            :answered="questionAnswered"
+            :correct="answerCorrect"
+            :editing="paperReassessmentEditing"
+            :busy="answering"
+            :manual-choice="manualOpenChoice"
+            :reference-visible="paperReferenceVisible"
+            @reference="paperReferenceVisible = !paperReferenceVisible"
+            @edit="paperReassessmentEditing = true"
+            @manual="submitPaperSelfAssessment"
+          />
+          <div
+            v-if="
+              isWrittenPracticeQuestion(currentQuestionType) &&
+              writtenAnswerMode === 'paper' &&
+              paperReferenceVisible
+            "
+            class="paper-reference markdown-body mb-4"
+            aria-label="参考答案与解析"
+          >
+            <div
+              v-highlight
+              v-html="
+                renderQuestionMarkdown(
+                  isOpenQuestion(currentQuestionType)
+                    ? buildOpenReferenceAnswer() || '本题暂未设置参考答案。'
+                    : currentQuestion.answer || '本题暂未设置参考答案。'
+                )
+              "
+            />
+            <div
+              v-if="
+                isOpenQuestion(currentQuestionType)
+                  ? buildOpenReferenceAnalysis()
+                  : currentQuestion.analysis
+              "
+              class="mt-3"
+              v-highlight
+              v-html="
+                renderQuestionMarkdown(
+                  isOpenQuestion(currentQuestionType)
+                    ? buildOpenReferenceAnalysis()
+                    : currentQuestion.analysis
+                )
+              "
+            />
+          </div>
+
           <div
             class="question-title markdown-body"
             v-highlight
@@ -161,7 +211,7 @@
             </ElSpace>
           </div>
 
-          <div v-if="isBlankQuestion(currentQuestionType)">
+          <div v-if="isBlankQuestion(currentQuestionType)" v-show="writtenAnswerMode === 'online'">
             <PracticeBlankAnswerEditor
               :key="`${bankId}:${currentQuestion.id}`"
               v-model="blankAnswer"
@@ -193,7 +243,11 @@
             </ElCollapse>
           </div>
 
-          <div v-if="isOpenQuestion(currentQuestionType)" class="mt-4">
+          <div
+            v-if="isOpenQuestion(currentQuestionType)"
+            v-show="writtenAnswerMode === 'online'"
+            class="mt-4"
+          >
             <div class="open-answer-title">作答</div>
             <div v-for="slot in openAnswerSlots" :key="slot.key" class="open-answer-block">
               <div class="open-answer-head">{{ slot.label }}</div>
@@ -606,6 +660,15 @@
   import BigoMarkdownEditor from '@/components/business/bigo-markdown-editor/index.vue'
   import PracticeQuestionEditor from '@/components/business/practice-question-editor/index.vue'
   import PracticeBlankAnswerEditor from '@/components/business/practice-blank-answer-editor/index.vue'
+  import PracticeSelfAssessment from '@/components/business/practice-self-assessment/index.vue'
+  import {
+    buildPaperPracticeAnswer,
+    mergePracticeAnswerRecords,
+    isWrittenPracticeQuestion,
+    normalizeWrittenAnswerMode,
+    writtenAnswerModeKey,
+    type WrittenAnswerMode
+  } from '@/utils/bigo/paper-practice'
   import { blankAnswerSubmission } from '@/utils/bigo/blank-answer'
   import {
     canEditPracticeBank,
@@ -731,6 +794,28 @@
   const aiFeedback = ref('')
   const answering = ref(false)
   const manualOpenChoice = ref<boolean>()
+  const writtenAnswerMode = ref<WrittenAnswerMode>('paper')
+  const paperReassessmentEditing = ref(false)
+  const paperReferenceVisible = ref(false)
+  const writtenAnswerStorageKey = computed(() => writtenAnswerModeKey(userStore.info?.userId))
+  watch(
+    writtenAnswerStorageKey,
+    (key) => {
+      try {
+        writtenAnswerMode.value = normalizeWrittenAnswerMode(window.localStorage.getItem(key))
+      } catch {
+        writtenAnswerMode.value = 'paper'
+      }
+    },
+    { immediate: true }
+  )
+  watch(writtenAnswerMode, (value) => {
+    try {
+      window.localStorage.setItem(writtenAnswerStorageKey.value, value)
+    } catch {
+      /* The current session remains usable when local storage is unavailable. */
+    }
+  })
   const submitError = ref('')
   const answerRecordsLoading = ref(false)
   const answerRecords = ref<Api.Bigo.QuestionAnswerRecord[]>([])
@@ -1959,6 +2044,44 @@
     }
   }
 
+  const submitPaperSelfAssessment = async (correct: boolean) => {
+    if (
+      !isWrittenPracticeQuestion(currentQuestionType.value) ||
+      answering.value ||
+      (questionAnswered.value && !paperReassessmentEditing.value)
+    )
+      return
+    const requestedBankId = bankId.value
+    const requestedQuestionId = currentQuestion.value.id
+    manualOpenChoice.value = correct
+    try {
+      await submitAnswer({
+        gradingMethod: 'manual',
+        manualCorrect: correct,
+        userAnswer: buildPaperPracticeAnswer({
+          questionType: currentQuestionType.value,
+          questionTitle: currentQuestion.value.title,
+          blankAnswer: blankAnswer.value,
+          openAnswerSlots: openAnswerSlots.value,
+          openSubAnswers: openSubAnswers.value,
+          previousAnswer: questionAnswered.value
+            ? currentQuestion.value.selectedOption ||
+              answerRecords.value.find((record) => record.questionId === requestedQuestionId)
+                ?.userAnswer
+            : undefined
+        })
+      })
+      if (
+        bankId.value === requestedBankId &&
+        currentQuestion.value.id === requestedQuestionId &&
+        !submitError.value
+      )
+        paperReassessmentEditing.value = false
+    } finally {
+      manualOpenChoice.value = undefined
+    }
+  }
+
   const submitOpenAnswer = async () => {
     if (
       !isOpenQuestion(currentQuestionType.value) ||
@@ -2328,6 +2451,14 @@
     }
   }
 
+  watch(
+    () => `${bankId.value}:${currentQuestion.value.id || 0}`,
+    () => {
+      paperReassessmentEditing.value = false
+      paperReferenceVisible.value = false
+    }
+  )
+
   const loadQuestionAnswerRecords = async () => {
     const requestedBankId = bankId.value
     const requestedQuestionId = Number(currentQuestion.value?.id || 0)
@@ -2343,7 +2474,11 @@
         bankId.value === requestedBankId &&
         Number(currentQuestion.value?.id || 0) === requestedQuestionId
       ) {
-        answerRecords.value = records || []
+        answerRecords.value = mergePracticeAnswerRecords(
+          answerRecords.value,
+          records || [],
+          requestedQuestionId
+        )
       }
     } finally {
       if (

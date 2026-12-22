@@ -108,42 +108,44 @@ func TestPracticeRollsBackHistoryWhenWrongBookSyncFails(t *testing.T) {
 }
 
 func TestManualPracticePersistsHistoryReviewAndStatsTogether(t *testing.T) {
-	for _, correct := range []bool{false, true} {
-		t.Run(map[bool]string{true: "correct", false: "wrong"}[correct], func(t *testing.T) {
-			mock := newTaskTestDB(t)
-			mock.ExpectQuery("SELECT .*FROM `question_bank`").WillReturnRows(sqlmock.NewRows([]string{"id", "owner_user_id"}).AddRow(6, 3))
-			mock.ExpectQuery("SELECT .*FROM `question_item`").WillReturnRows(sqlmock.NewRows([]string{"id", "bank_id", "question_type", "correct_answer"}).AddRow(11, 6, "open", "参考答案"))
-			mock.ExpectQuery("SELECT .*FROM `user_question_progress`").WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "bank_id", "question_id", "completed"}).AddRow(8, 3, 6, 11, true))
-			mock.ExpectQuery("SELECT count.*FROM `user_wrong_question_bookmark`").WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
-			mock.ExpectBegin()
-			mock.ExpectExec("UPDATE `user_question_progress`").WillReturnResult(sqlmock.NewResult(0, 1))
-			mock.ExpectExec("INSERT INTO `user_question_answer_record`.*grading_method").WillReturnResult(sqlmock.NewResult(12, 1))
-			mock.ExpectQuery("SELECT .*FROM `daily_question_assignment`").WillReturnRows(sqlmock.NewRows([]string{"id"}))
-			if !correct {
-				mock.ExpectQuery("SELECT .*FROM `wrong_book`").WillReturnRows(sqlmock.NewRows([]string{"id", "user_id"}).AddRow(4, 3))
-				mock.ExpectQuery("SELECT .*FROM `wrong_book_item`").WillReturnRows(sqlmock.NewRows([]string{"id", "wrong_book_id", "user_id"}).AddRow(22, 4, 3))
+	for _, questionType := range []string{"open", "blank"} {
+		for _, correct := range []bool{false, true} {
+			t.Run(questionType+"_"+map[bool]string{true: "correct", false: "wrong"}[correct], func(t *testing.T) {
+				mock := newTaskTestDB(t)
+				mock.ExpectQuery("SELECT .*FROM `question_bank`").WillReturnRows(sqlmock.NewRows([]string{"id", "owner_user_id"}).AddRow(6, 3))
+				mock.ExpectQuery("SELECT .*FROM `question_item`").WillReturnRows(sqlmock.NewRows([]string{"id", "bank_id", "question_type", "correct_answer"}).AddRow(11, 6, questionType, "参考答案"))
+				mock.ExpectQuery("SELECT .*FROM `user_question_progress`").WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "bank_id", "question_id", "completed"}).AddRow(8, 3, 6, 11, true))
+				mock.ExpectQuery("SELECT count.*FROM `user_wrong_question_bookmark`").WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+				mock.ExpectBegin()
+				mock.ExpectExec("UPDATE `user_question_progress`").WillReturnResult(sqlmock.NewResult(0, 1))
+				mock.ExpectExec("INSERT INTO `user_question_answer_record`.*grading_method").WillReturnResult(sqlmock.NewResult(12, 1))
+				mock.ExpectQuery("SELECT .*FROM `daily_question_assignment`").WillReturnRows(sqlmock.NewRows([]string{"id"}))
+				if !correct {
+					mock.ExpectQuery("SELECT .*FROM `wrong_book`").WillReturnRows(sqlmock.NewRows([]string{"id", "user_id"}).AddRow(4, 3))
+					mock.ExpectQuery("SELECT .*FROM `wrong_book_item`").WillReturnRows(sqlmock.NewRows([]string{"id", "wrong_book_id", "user_id"}).AddRow(22, 4, 3))
+					mock.ExpectExec("UPDATE `wrong_book_item`").WillReturnResult(sqlmock.NewResult(0, 1))
+					mock.ExpectExec("UPDATE wrong_book_item SET created_at").WillReturnResult(sqlmock.NewResult(0, 1))
+				}
+				mock.ExpectQuery("SELECT .*FROM `wrong_book_item`").WillReturnRows(sqlmock.NewRows([]string{"id", "wrong_book_id", "user_id", "review_stage"}).AddRow(22, 4, 3, 0))
+				mock.ExpectQuery("SELECT .*FROM `wrong_book`").WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "reminder_enabled", "reminder_days_json"}).AddRow(4, 3, true, "[1,7,14,30]"))
 				mock.ExpectExec("UPDATE `wrong_book_item`").WillReturnResult(sqlmock.NewResult(0, 1))
-				mock.ExpectExec("UPDATE wrong_book_item SET created_at").WillReturnResult(sqlmock.NewResult(0, 1))
-			}
-			mock.ExpectQuery("SELECT .*FROM `wrong_book_item`").WillReturnRows(sqlmock.NewRows([]string{"id", "wrong_book_id", "user_id", "review_stage"}).AddRow(22, 4, 3, 0))
-			mock.ExpectQuery("SELECT .*FROM `wrong_book`").WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "reminder_enabled", "reminder_days_json"}).AddRow(4, 3, true, "[1,7,14,30]"))
-			mock.ExpectExec("UPDATE `wrong_book_item`").WillReturnResult(sqlmock.NewResult(0, 1))
-			mock.ExpectQuery("SELECT .*FROM `user_study_daily`").WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "questions_count"}).AddRow(5, 3, 1))
-			for i := 0; i < 3; i++ {
-				mock.ExpectQuery("SELECT COUNT.*FROM `user_question_progress`").WillReturnRows(sqlmock.NewRows([]string{"completed", "correct"}).AddRow(1, 1))
-			}
-			mock.ExpectQuery("SELECT COUNT.*FROM `user_study_daily`").WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
-			mock.ExpectQuery("SELECT .*FROM `user_study_daily`").WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "questions_count"}).AddRow(5, 3, 1))
-			mock.ExpectExec("UPDATE `user_study_daily`").WillReturnResult(sqlmock.NewResult(0, 1))
-			mock.ExpectExec("UPDATE `user_account`").WillReturnResult(sqlmock.NewResult(0, 1))
-			mock.ExpectCommit()
-			result, err := (&BankService{}).SubmitQuestion(context.Background(), 3, 6, 11, dto.SubmitQuestionRequest{GradingMethod: "manual", ManualCorrect: &correct})
-			if err != nil || result == nil || result.Correct != correct || result.AIScore != nil || result.GradingMethod != "manual" || result.Record == nil || result.Record.ID != 12 || result.Record.GradingMethod != "manual" {
-				t.Fatalf("Manual submission did not persist the complete learning result: %+v %v", result, err)
-			}
-			if err := mock.ExpectationsWereMet(); err != nil {
-				t.Fatal(err)
-			}
-		})
+				mock.ExpectQuery("SELECT .*FROM `user_study_daily`").WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "questions_count"}).AddRow(5, 3, 1))
+				for i := 0; i < 3; i++ {
+					mock.ExpectQuery("SELECT COUNT.*FROM `user_question_progress`").WillReturnRows(sqlmock.NewRows([]string{"completed", "correct"}).AddRow(1, 1))
+				}
+				mock.ExpectQuery("SELECT COUNT.*FROM `user_study_daily`").WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
+				mock.ExpectQuery("SELECT .*FROM `user_study_daily`").WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "questions_count"}).AddRow(5, 3, 1))
+				mock.ExpectExec("UPDATE `user_study_daily`").WillReturnResult(sqlmock.NewResult(0, 1))
+				mock.ExpectExec("UPDATE `user_account`").WillReturnResult(sqlmock.NewResult(0, 1))
+				mock.ExpectCommit()
+				result, err := (&BankService{}).SubmitQuestion(context.Background(), 3, 6, 11, dto.SubmitQuestionRequest{GradingMethod: "manual", ManualCorrect: &correct})
+				if err != nil || result == nil || result.Correct != correct || result.AIScore != nil || result.GradingMethod != "manual" || result.Record == nil || result.Record.ID != 12 || result.Record.GradingMethod != "manual" {
+					t.Fatalf("Manual submission did not persist the complete learning result: %+v %v", result, err)
+				}
+				if err := mock.ExpectationsWereMet(); err != nil {
+					t.Fatal(err)
+				}
+			})
+		}
 	}
 }
