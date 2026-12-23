@@ -37,10 +37,6 @@
             <ArtSvgIcon icon="ri:user-3-line" />
             <span>账号与安全</span>
           </li>
-          <li class="btn-item" @click="toDocs()">
-            <ArtSvgIcon icon="ri:book-2-line" />
-            <span>{{ $t('topBar.user.docs') }}</span>
-          </li>
           <li class="btn-item" @click="toGithub()">
             <ArtSvgIcon icon="ri:github-line" />
             <span>{{ $t('topBar.user.github') }}</span>
@@ -85,17 +81,11 @@
   }
 
   /**
-   * 打开文档页面
-   */
-  const toDocs = (): void => {
-    window.open(WEB_LINKS.DOCS)
-  }
-
-  /**
    * 打开 GitHub 页面
    */
   const toGithub = (): void => {
-    window.open(WEB_LINKS.GITHUB)
+    closeUserMenu()
+    window.open(WEB_LINKS.GITHUB, '_blank', 'noopener,noreferrer')
   }
 
   /**
