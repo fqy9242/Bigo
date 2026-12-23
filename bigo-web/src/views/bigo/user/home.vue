@@ -11,6 +11,8 @@
       </ElButton>
     </header>
 
+    <HomeCountdown :refresh-token="countdownRefreshToken" />
+
     <section class="today-desk" aria-label="今日学习">
       <article class="daily-panel">
         <div class="section-heading">
@@ -230,6 +232,7 @@
   import { useMediaQuery } from '@vueuse/core'
   import { ArrowRight, Calendar, Check, Collection, DataAnalysis, EditPen, List, Notebook, Refresh, Setting, Timer, Warning } from '@element-plus/icons-vue'
   import BigoTodoCenter from '@/components/business/bigo-todo-center/index.vue'
+  import HomeCountdown from '@/components/business/home-countdown/index.vue'
   import { useUserStore } from '@/store/modules/user'
   import {
     fetchBankDetail,
@@ -256,6 +259,7 @@
   const userStore = useUserStore()
   const isCompact = useMediaQuery('(max-width: 720px)')
   const loading = ref(false)
+  const countdownRefreshToken = ref(0)
   const homeStats = ref<Api.Bigo.HomeStats>()
   const profile = ref<Api.Bigo.Profile>()
   const statsAnalysis = ref<Api.Bigo.StatsAnalysis>()
@@ -352,6 +356,7 @@
   }
 
   async function refreshAll(): Promise<void> {
+    countdownRefreshToken.value++
     loading.value = true
     const results = await Promise.allSettled([
       fetchHomeStats(), fetchProfile(), fetchStatsAnalysis(), fetchBankList('all'), fetchWrongBooks(), fetchDailyNotes(todayDate()), fetchTodos()

@@ -22,6 +22,9 @@ func (h *UserHandler) RegisterRoutes(r *gin.RouterGroup) {
 	userGroup := r.Group("/user")
 	{
 		userGroup.GET("/home/stats", h.HomeStats)
+		userGroup.GET("/home/countdown", h.HomeCountdown)
+		userGroup.PUT("/home/countdown", h.SaveHomeCountdown)
+		userGroup.DELETE("/home/countdown", h.ResetHomeCountdown)
 		userGroup.POST("/study-time", h.RecordStudyTime)
 		userGroup.GET("/profile", h.Profile)
 		userGroup.PUT("/profile", h.UpdateProfile)

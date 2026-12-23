@@ -62,6 +62,17 @@ declare namespace Api {
   }
 
   namespace Bigo {
+    interface SaveHomeCountdownPayload {
+      enabled: boolean
+      title: string
+      targetDate: string
+      quotes: string[]
+    }
+
+    interface HomeCountdown extends SaveHomeCountdownPayload {
+      configured: boolean
+      timeZone: string
+    }
     type QuestionType = 'single' | 'multi' | 'judge' | 'blank' | 'open' | string
     type WrongBookQuestionType = 'single' | 'multi' | 'judge' | 'blank' | 'open'
 

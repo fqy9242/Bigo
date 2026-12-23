@@ -98,6 +98,7 @@ func autoMigrate() {
 		&model.PaperGradeTask{},
 		&model.UserBadge{},
 		&model.UserStudyDaily{},
+		&model.UserHomeCountdown{},
 	)
 	if err != nil {
 		log.Fatalf("auto migrate failed: %v", err)

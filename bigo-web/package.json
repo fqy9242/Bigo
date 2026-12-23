@@ -7,6 +7,7 @@
     "pnpm": ">=8.8.0"
   },
   "scripts": {
+    "test:bigo:countdown": "tsx scripts/bigo-home-countdown.test.ts",
     "test:bigo:product-navigation": "tsx scripts/bigo-product-navigation.test.ts",
     "test:bigo:paper-self": "tsx scripts/bigo-paper-self-assessment.test.ts",
     "test:bigo:blank": "tsx scripts/bigo-blank-answer.test.ts",

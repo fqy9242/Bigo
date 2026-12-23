@@ -3,6 +3,28 @@ import { normalizeTranslationResult } from '@/utils/bigo/translation'
 import { useUserStore } from '@/store/modules/user'
 import { createPaperGradeRequestKey, waitForPaperGradeTask } from '@/utils/bigo/paper-grade-task'
 
+export function fetchHomeCountdown() {
+  return request.get<Api.Bigo.HomeCountdown>({
+    url: '/user/home/countdown',
+    showErrorMessage: false
+  })
+}
+
+export function fetchSaveHomeCountdown(payload: Api.Bigo.SaveHomeCountdownPayload) {
+  return request.put<Api.Bigo.HomeCountdown>({
+    url: '/user/home/countdown',
+    params: payload,
+    showErrorMessage: false
+  })
+}
+
+export function fetchResetHomeCountdown() {
+  return request.del<Api.Bigo.HomeCountdown>({
+    url: '/user/home/countdown',
+    showErrorMessage: false
+  })
+}
+
 export function fetchHomeStats() {
   return request.get<Api.Bigo.HomeStats>({
     url: '/user/home/stats'
