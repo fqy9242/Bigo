@@ -3,6 +3,47 @@ import { normalizeTranslationResult } from '@/utils/bigo/translation'
 import { useUserStore } from '@/store/modules/user'
 import { createPaperGradeRequestKey, waitForPaperGradeTask } from '@/utils/bigo/paper-grade-task'
 
+export function fetchStudyPlans(page = 1, size = 100, kind = '') {
+  return request.get<{ items: Api.Bigo.StudyPlan[]; total: number }>({
+    url: '/study-plans',
+    params: { page, size, kind }
+  })
+}
+export function fetchStudyPlan(id: number) {
+  return request.get<Api.Bigo.StudyPlan>({ url: `/study-plans/${id}` })
+}
+export function fetchCreateStudyPlan(document: Api.Bigo.StudyDocument) {
+  return request.post<Api.Bigo.StudyPlan>({
+    url: '/study-plans',
+    params: { document },
+    showErrorMessage: false
+  })
+}
+export function fetchSaveStudyPlan(id: number, revision: number, document: Api.Bigo.StudyDocument) {
+  return request.put<Api.Bigo.StudyPlan>({
+    url: `/study-plans/${id}`,
+    params: { revision, document },
+    showErrorMessage: false
+  })
+}
+export function fetchDeleteStudyPlan(id: number, revision: number) {
+  return request.del<boolean>({
+    url: `/study-plans/${id}`,
+    params: { revision },
+    showErrorMessage: false
+  })
+}
+export function fetchImportStudyPlan(file: File) {
+  const data = new FormData()
+  data.append('file', file)
+  return request.post<{ document: Api.Bigo.StudyDocument; warnings: string[] }>({
+    url: '/study-plans/import',
+    data,
+    timeout: 60000,
+    showErrorMessage: false
+  })
+}
+
 export function fetchHomeCountdown() {
   return request.get<Api.Bigo.HomeCountdown>({
     url: '/user/home/countdown',

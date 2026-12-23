@@ -2,6 +2,16 @@ import { AppRouteRecord } from '@/types/router'
 
 export const bigoUserRoutes: AppRouteRecord[] = [
   {
+    path: '/user-plans',
+    name: 'UserPlans',
+    component: '/bigo/user/study-plans',
+    meta: {
+      title: '学习规划',
+      icon: 'ri:route-line',
+      roles: ['R_USER', 'R_ADMIN', 'R_SUPER']
+    }
+  },
+  {
     path: '/user-security',
     name: 'UserSecurity',
     component: '/bigo/user/security',

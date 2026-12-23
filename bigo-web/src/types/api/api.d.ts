@@ -62,6 +62,47 @@ declare namespace Api {
   }
 
   namespace Bigo {
+    interface StudyNode {
+      id: string
+      parentId: string
+      title: string
+      kind: 'topic' | 'task' | 'milestone'
+      status: 'pending' | 'doing' | 'done' | 'paused'
+      progress: number
+      startDate: string
+      endDate: string
+      estimateMinutes: number
+      notes: string
+      priority: 'low' | 'medium' | 'high'
+      collapsed: boolean
+      dependsOn: string[]
+      color: string
+      side: 'auto' | 'left' | 'right'
+      link: string
+    }
+    interface StudyDocument {
+      version: 1
+      title: string
+      kind: 'plan' | 'mindmap'
+      startDate: string
+      endDate: string
+      dailyMinutes: number
+      rootId: string
+      nodes: StudyNode[]
+    }
+    interface StudyPlan {
+      id: number
+      title: string
+      kind: 'plan' | 'mindmap'
+      startDate: string
+      endDate: string
+      revision: number
+      taskCount: number
+      doneCount: number
+      progress: number
+      updatedAt: string
+      document?: StudyDocument
+    }
     interface SaveHomeCountdownPayload {
       enabled: boolean
       title: string

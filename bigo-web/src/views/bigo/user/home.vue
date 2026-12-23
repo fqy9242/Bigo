@@ -111,6 +111,11 @@
     </section>
 
     <section class="quick-grid">
+      <button type="button" class="quick-item" @click="router.push({ name: 'UserPlans' })">
+        <span class="quick-icon is-bank"><ElIcon><Calendar /></ElIcon></span>
+        <span class="quick-copy"><strong>学习规划</strong><small>任务、甘特图与思维导图</small></span>
+        <ElIcon class="quick-arrow"><ArrowRight /></ElIcon>
+      </button>
       <button type="button" class="quick-item" @click="todoVisible = true">
         <span class="quick-icon is-todo"><ElIcon><List /></ElIcon></span>
         <span class="quick-copy">
