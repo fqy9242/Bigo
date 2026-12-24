@@ -30,6 +30,7 @@
       @pointerup="endPointer"
       @pointercancel="cancelPointer"
       @lostpointercapture="cancelPointer"
+      @click="focusCanvas"
       @dragstart.prevent
       @wheel.prevent="wheel"
       @keydown="keyDown"
@@ -75,14 +76,15 @@
         >
           <textarea
             v-if="editingId === position.node.id"
-            ref="editInputs"
+            :ref="(element) => setEditInput(element, position.node.id)"
             v-model="editText"
             class="mind-node-input"
-            maxlength="140"
+            :maxlength="position.node.id === document.rootId ? 120 : 140"
             aria-label="编辑主题文字"
             @pointerdown.stop
-            @keydown.enter.exact.prevent="finishRename"
-            @keydown.esc.prevent.stop="editingId = ''"
+            @click.stop
+            @dblclick.stop
+            @keydown="renameKeyDown"
             @blur="finishRename"
           />
           <template v-else
@@ -153,7 +155,7 @@
     (event: 'reset-layout'): void
   }>()
   const host = ref<HTMLElement>()
-  const editInputs = ref<HTMLTextAreaElement[]>()
+  const editInput = ref<HTMLTextAreaElement>()
   const layout = computed(() => layoutMindmap(props.document))
   const zoom = ref(1),
     pan = reactive({ x: 0, y: 0 })
@@ -176,7 +178,7 @@
     reparenting: boolean
   }>()
   let panning:
-    | { x: number; y: number; startX: number; startY: number; pointerId: number }
+    | { x: number; y: number; startX: number; startY: number; pointerId: number; moved: boolean }
     | undefined
   const renderedLayout = computed(() => {
     const drag = dragging.value
@@ -216,36 +218,74 @@
     pan.y = y - (y - pan.y) * ratio
     zoom.value = next
   }
+  const setEditInput = (element: unknown, id: string) => {
+    if (editingId.value === id)
+      editInput.value = (element || undefined) as HTMLTextAreaElement | undefined
+  }
+  const cancelRename = () => {
+    editingId.value = ''
+    editInput.value = undefined
+  }
   const startRename = async (id: string) => {
-    const node = props.document.nodes.find((n) => n.id === id)
-    if (!node) return
-    emit('select', id)
-    editingId.value = id
-    editText.value = node.title
+    cancelPointer()
+    if (editingId.value !== id) {
+      finishRename()
+      const node = props.document.nodes.find((n) => n.id === id)
+      if (!node) return
+      emit('select', id)
+      editingId.value = id
+      editText.value = node.title
+    }
     await nextTick()
-    editInputs.value?.[0]?.focus()
-    editInputs.value?.[0]?.select()
+    if (editingId.value !== id) return
+    editInput.value?.focus({ preventScroll: true })
+    editInput.value?.select()
   }
   const finishRename = () => {
     const id = editingId.value
-    if (!id) return
-    editingId.value = ''
-    if (editText.value.trim()) emit('patch', id, { title: editText.value.trim() })
+    if (!id) return false
+    const title = editText.value.trim(),
+      node = props.document.nodes.find((n) => n.id === id)
+    cancelRename()
+    if (!title || !node || title === node.title) return false
+    emit('patch', id, { title })
+    return true
+  }
+  const renameKeyDown = (event: KeyboardEvent) => {
+    if (event.isComposing || event.keyCode === 229) return
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      cancelRename()
+    } else if (
+      event.key === 'Enter' &&
+      !event.shiftKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey
+    ) {
+      event.preventDefault()
+      event.stopPropagation()
+      if (finishRename()) emit('save')
+    }
+  }
+  const focusCanvas = () => {
+    if (!editingId.value) host.value?.focus({ preventScroll: true })
   }
   const startNode = (event: PointerEvent, id: string) => {
-    if (event.button !== 0 || event.isPrimary === false || editingId.value) return
+    if (event.button !== 0 || event.isPrimary === false) return
+    if (editingId.value) finishRename()
     const node = props.document.nodes.find((n) => n.id === id)
     if (!node) return
-    event.preventDefault()
     emit('select', id)
-    host.value?.focus({ preventScroll: true })
     if (id === props.document.rootId) {
       panning = {
         x: pan.x,
         y: pan.y,
         startX: event.clientX,
         startY: event.clientY,
-        pointerId: event.pointerId
+        pointerId: event.pointerId,
+        moved: false
       }
     } else {
       dragging.value = {
@@ -264,7 +304,6 @@
         reparenting: dragMode.value === 'reparent' || event.altKey
       }
     }
-    capturePointer(event)
   }
   const capturePointer = (event: PointerEvent) => {
     try {
@@ -277,29 +316,38 @@
     if (
       event.button !== 0 ||
       event.isPrimary === false ||
-      editingId.value ||
       (event.target as HTMLElement).closest('.mind-node')
     )
       return
-    event.preventDefault()
-    host.value?.focus({ preventScroll: true })
+    if (editingId.value) finishRename()
     panning = {
       x: pan.x,
       y: pan.y,
       startX: event.clientX,
       startY: event.clientY,
-      pointerId: event.pointerId
+      pointerId: event.pointerId,
+      moved: false
     }
-    capturePointer(event)
   }
   const movePointer = (event: PointerEvent) => {
     if (panning && event.pointerId === panning.pointerId) {
+      if (!panning.moved) {
+        if (Math.hypot(event.clientX - panning.startX, event.clientY - panning.startY) <= 6) return
+        panning.moved = true
+        capturePointer(event)
+        focusCanvas()
+      }
+      event.preventDefault()
       pan.x = panning.x + event.clientX - panning.startX
       pan.y = panning.y + event.clientY - panning.startY
     }
     const drag = dragging.value
     if (!drag || event.pointerId !== drag.pointerId) return
-    if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) > 6) drag.moved = true
+    if (!drag.moved && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) > 6) {
+      drag.moved = true
+      capturePointer(event)
+      focusCanvas()
+    }
     if (!drag.moved) return
     event.preventDefault()
     drag.dx = Math.max(
@@ -352,8 +400,15 @@
       event.pointerId !== (dragging.value?.pointerId ?? panning?.pointerId)
     )
       return
+    const pointerId = dragging.value?.pointerId ?? panning?.pointerId
     panning = undefined
     dragging.value = undefined
+    try {
+      if (pointerId !== undefined && host.value?.hasPointerCapture(pointerId))
+        host.value.releasePointerCapture(pointerId)
+    } catch {
+      /* Capture may already be released. */
+    }
   }
   const wheel = (event: WheelEvent) => {
     if (dragging.value || panning) return
@@ -418,7 +473,7 @@
   watch(
     () => props.document.rootId,
     () => {
-      editingId.value = ''
+      cancelRename()
       cancelPointer()
       void fit()
     }
@@ -574,12 +629,15 @@
   }
 
   .mind-node-input {
+    box-sizing: border-box;
     width: 100%;
     height: 100%;
     font-size: 13px;
     line-height: 18px;
     color: var(--el-text-color-primary);
+    cursor: text;
     resize: none;
+    user-select: text;
     background: var(--el-bg-color);
     border: 0;
     outline: none;

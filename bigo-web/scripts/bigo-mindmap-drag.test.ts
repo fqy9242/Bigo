@@ -63,6 +63,7 @@ const context = {
   dragMode: ref('move'),
   studyBranch: core.studyBranch,
   capturePointer: () => captured++,
+  focusCanvas: () => hostElement.focus(),
   window: { document: { elementFromPoint: () => null } },
   Math
 }
