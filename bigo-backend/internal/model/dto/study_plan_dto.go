@@ -16,6 +16,8 @@ type StudyNode struct {
 	DependsOn       []string `json:"dependsOn"`
 	Color           string   `json:"color"`
 	Side            string   `json:"side"`
+	OffsetX         int      `json:"offsetX,omitempty"`
+	OffsetY         int      `json:"offsetY,omitempty"`
 	Link            string   `json:"link"`
 }
 

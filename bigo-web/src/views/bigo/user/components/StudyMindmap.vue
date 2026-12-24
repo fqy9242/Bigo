@@ -1,6 +1,15 @@
 <template>
   <div class="mindmap-shell">
     <div class="mindmap-tools">
+      <ElSegmented
+        v-model="dragMode"
+        size="small"
+        :options="[
+          { label: '移动位置', value: 'move' },
+          { label: '调整层级', value: 'reparent' }
+        ]"
+        aria-label="拖动方式"
+      />
       <ElButton size="small" @click="emit('add', false)">子主题 · Tab</ElButton
       ><ElButton size="small" @click="emit('add', true)">同级主题 · Enter</ElButton>
       <ElButton size="small" @click="startRename(selectedId)">编辑文字</ElButton
@@ -9,6 +18,7 @@
       ><span class="mindmap-scale">{{ Math.round(zoom * 100) }}%</span
       ><ElButton size="small" @click="zoomAt(zoom * 1.2)">＋</ElButton
       ><ElButton size="small" @click="fit">适应画布</ElButton>
+      <ElButton size="small" @click="emit('reset-layout')">自动布局</ElButton>
     </div>
     <div
       ref="host"
@@ -19,25 +29,33 @@
       @pointermove="movePointer"
       @pointerup="endPointer"
       @pointercancel="cancelPointer"
+      @lostpointercapture="cancelPointer"
+      @dragstart.prevent
       @wheel.prevent="wheel"
       @keydown="keyDown"
     >
       <div
         class="mindmap-world"
         :style="{
-          width: `${layout.width}px`,
-          height: `${layout.height}px`,
+          width: `${renderedLayout.width}px`,
+          height: `${renderedLayout.height}px`,
           transform: `translate(${pan.x}px,${pan.y}px) scale(${zoom})`
         }"
       >
-        <svg class="mindmap-edges" :width="layout.width" :height="layout.height" aria-hidden="true">
-          <path v-for="edge in layout.edges" :key="edge.to" :d="edge.path" />
+        <svg
+          class="mindmap-edges"
+          :width="renderedLayout.width"
+          :height="renderedLayout.height"
+          aria-hidden="true"
+        >
+          <path v-for="edge in renderedLayout.edges" :key="edge.to" :d="edge.path" />
         </svg>
         <div
-          v-for="position in layout.positions"
+          v-for="position in renderedLayout.positions"
           :key="position.node.id"
           class="mind-node"
           :data-node-id="position.node.id"
+          draggable="false"
           :class="{
             'is-root': position.node.id === document.rootId,
             'is-selected': selectedId === position.node.id,
@@ -97,20 +115,27 @@
         </div>
       </div>
       <div v-if="dragging?.moved" class="mindmap-drag-hint">{{
-        dragging.over ? '松开移动到目标主题下' : '拖到其他主题上可调整层级；Esc取消'
+        dragging.reparenting
+          ? dragging.over
+            ? '松开移到绿色主题下'
+            : '拖到其他主题上调整层级；Esc取消'
+          : '松开保存位置 · Esc取消'
       }}</div>
     </div>
     <footer class="mindmap-help"
-      >双击编辑 · 拖动主题调整层级 · 空白处拖动画布 · Ctrl/⌘ + 滚轮缩放 · Ctrl/⌘ + Z 撤销</footer
+      >拖动主题移动位置（子分支一起移动）· 中心主题或空白处拖动画布 · 调整层级可切换上方模式或按住
+      Alt/Option · Ctrl/⌘ + Z 撤销</footer
     >
   </div>
 </template>
 
 <script setup lang="ts">
+  import { useEventListener } from '@vueuse/core'
   import {
     layoutMindmap,
     mindTitleLines,
     studyBranch,
+    translateMindmapBranch,
     type StudyDoc,
     type StudyNode
   } from '@/utils/bigo/study-plan'
@@ -125,6 +150,7 @@
     (event: 'undo'): void
     (event: 'redo'): void
     (event: 'edit'): void
+    (event: 'reset-layout'): void
   }>()
   const host = ref<HTMLElement>()
   const editInputs = ref<HTMLTextAreaElement[]>()
@@ -133,6 +159,7 @@
     pan = reactive({ x: 0, y: 0 })
   const editingId = ref(''),
     editText = ref('')
+  const dragMode = ref('move')
   const dragging = ref<{
     id: string
     x: number
@@ -140,8 +167,23 @@
     moved: boolean
     over: string
     branch: Set<string>
+    pointerId: number
+    offsetX: number
+    offsetY: number
+    dx: number
+    dy: number
+    scale: number
+    reparenting: boolean
   }>()
-  let panning: { x: number; y: number; startX: number; startY: number } | undefined
+  let panning:
+    | { x: number; y: number; startX: number; startY: number; pointerId: number }
+    | undefined
+  const renderedLayout = computed(() => {
+    const drag = dragging.value
+    return drag?.moved
+      ? translateMindmapBranch(layout.value, drag.branch, drag.dx, drag.dy)
+      : layout.value
+  })
   const childCounts = computed(() => {
     const map = new Map<string, number>()
     for (const n of props.document.nodes) map.set(n.parentId, (map.get(n.parentId) || 0) + 1)
@@ -191,53 +233,130 @@
     if (editText.value.trim()) emit('patch', id, { title: editText.value.trim() })
   }
   const startNode = (event: PointerEvent, id: string) => {
-    if (event.button !== 0 || editingId.value) return
+    if (event.button !== 0 || event.isPrimary === false || editingId.value) return
+    const node = props.document.nodes.find((n) => n.id === id)
+    if (!node) return
+    event.preventDefault()
     emit('select', id)
     host.value?.focus({ preventScroll: true })
-    if (id !== props.document.rootId) {
+    if (id === props.document.rootId) {
+      panning = {
+        x: pan.x,
+        y: pan.y,
+        startX: event.clientX,
+        startY: event.clientY,
+        pointerId: event.pointerId
+      }
+    } else {
       dragging.value = {
         id,
         x: event.clientX,
         y: event.clientY,
         moved: false,
         over: '',
-        branch: studyBranch(props.document, id)
+        branch: studyBranch(props.document, id),
+        pointerId: event.pointerId,
+        offsetX: node.offsetX || 0,
+        offsetY: node.offsetY || 0,
+        dx: 0,
+        dy: 0,
+        scale: zoom.value,
+        reparenting: dragMode.value === 'reparent' || event.altKey
       }
-      ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
+    }
+    capturePointer(event)
+  }
+  const capturePointer = (event: PointerEvent) => {
+    try {
+      host.value?.setPointerCapture(event.pointerId)
+    } catch {
+      /* Window listeners also complete the gesture. */
     }
   }
   const startPan = (event: PointerEvent) => {
-    if (event.button !== 0 || (event.target as HTMLElement).closest('.mind-node')) return
+    if (
+      event.button !== 0 ||
+      event.isPrimary === false ||
+      editingId.value ||
+      (event.target as HTMLElement).closest('.mind-node')
+    )
+      return
+    event.preventDefault()
     host.value?.focus({ preventScroll: true })
-    panning = { x: pan.x, y: pan.y, startX: event.clientX, startY: event.clientY }
-    host.value?.setPointerCapture(event.pointerId)
+    panning = {
+      x: pan.x,
+      y: pan.y,
+      startX: event.clientX,
+      startY: event.clientY,
+      pointerId: event.pointerId
+    }
+    capturePointer(event)
   }
   const movePointer = (event: PointerEvent) => {
-    if (panning) {
+    if (panning && event.pointerId === panning.pointerId) {
       pan.x = panning.x + event.clientX - panning.startX
       pan.y = panning.y + event.clientY - panning.startY
     }
     const drag = dragging.value
-    if (!drag) return
+    if (!drag || event.pointerId !== drag.pointerId) return
     if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) > 6) drag.moved = true
     if (!drag.moved) return
-    const target =
-      window.document
-        .elementFromPoint(event.clientX, event.clientY)
-        ?.closest<HTMLElement>('[data-node-id]')?.dataset.nodeId || ''
-    drag.over = target && !drag.branch.has(target) ? target : ''
+    event.preventDefault()
+    drag.dx = Math.max(
+      -20000 - drag.offsetX,
+      Math.min(20000 - drag.offsetX, Math.round((event.clientX - drag.x) / drag.scale))
+    )
+    drag.dy = Math.max(
+      -20000 - drag.offsetY,
+      Math.min(20000 - drag.offsetY, Math.round((event.clientY - drag.y) / drag.scale))
+    )
+    drag.reparenting = dragMode.value === 'reparent' || event.altKey
+    drag.over = ''
+    if (!drag.reparenting || !host.value) return
+    const rect = host.value.getBoundingClientRect(),
+      x = (event.clientX - rect.left - pan.x) / zoom.value,
+      y = (event.clientY - rect.top - pan.y) / zoom.value
+    const target = [...layout.value.positions]
+      .reverse()
+      .find(
+        (p) =>
+          !drag.branch.has(p.node.id) &&
+          x >= p.x &&
+          x <= p.x + p.width &&
+          y >= p.y &&
+          y <= p.y + p.height
+      )
+    drag.over = target?.node.id || ''
   }
-  const endPointer = () => {
+  const endPointer = (event?: PointerEvent) => {
+    if (event && event.pointerId !== (dragging.value?.pointerId ?? panning?.pointerId)) return
+    if (event) movePointer(event)
     panning = undefined
     const drag = dragging.value
     dragging.value = undefined
-    if (drag?.moved && drag.over) emit('reparent', drag.id, drag.over)
+    if (!drag?.moved) return
+    if (drag.reparenting) {
+      if (drag.over) {
+        emit('reparent', drag.id, drag.over)
+        emit('save')
+      }
+    } else if (drag.dx || drag.dy) {
+      emit('patch', drag.id, { offsetX: drag.offsetX + drag.dx, offsetY: drag.offsetY + drag.dy })
+      emit('save')
+    }
   }
-  const cancelPointer = () => {
+  const cancelPointer = (event?: Event) => {
+    if (
+      event &&
+      'pointerId' in event &&
+      event.pointerId !== (dragging.value?.pointerId ?? panning?.pointerId)
+    )
+      return
     panning = undefined
     dragging.value = undefined
   }
   const wheel = (event: WheelEvent) => {
+    if (dragging.value || panning) return
     if (event.ctrlKey || event.metaKey) {
       const rect = host.value!.getBoundingClientRect()
       zoomAt(
@@ -300,6 +419,7 @@
     () => props.document.rootId,
     () => {
       editingId.value = ''
+      cancelPointer()
       void fit()
     }
   )
@@ -307,6 +427,7 @@
     () => props.selectedId,
     async () => {
       await nextTick()
+      if (dragging.value || panning) return
       const p = layout.value.positions.find((p) => p.node.id === props.selectedId)
       if (!p || !host.value) return
       const x = p.x * zoom.value + pan.x,
@@ -325,6 +446,11 @@
   onMounted(() => {
     void fit()
   })
+  useEventListener(window, 'pointermove', movePointer, { passive: false })
+  useEventListener(window, 'pointerup', endPointer)
+  useEventListener(window, 'pointercancel', cancelPointer)
+  useEventListener(window, 'blur', cancelPointer)
+  onBeforeUnmount(cancelPointer)
 </script>
 
 <style scoped>
@@ -361,6 +487,7 @@
     min-height: 350px;
     overflow: hidden;
     touch-action: none;
+    cursor: grab;
     background: radial-gradient(var(--el-border-color) 0.7px, transparent 0.7px) 0 0 / 20px 20px;
     outline: none;
   }
@@ -370,6 +497,10 @@
     top: 0;
     left: 0;
     transform-origin: 0 0;
+  }
+
+  .mindmap-viewport:active {
+    cursor: grabbing;
   }
 
   .mindmap-edges {
@@ -415,7 +546,8 @@
   }
 
   .mind-node.is-dragging {
-    opacity: 0.45;
+    cursor: grabbing;
+    box-shadow: var(--el-box-shadow-light);
   }
 
   .mind-node.is-done small {

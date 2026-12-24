@@ -134,6 +134,9 @@ func normalizeStudyDocument(input dto.StudyDocument) (dto.StudyDocument, int, in
 		if node.Color != "" && !studyNodeColor.MatchString(node.Color) {
 			return fail("主题颜色格式错误")
 		}
+		if node.OffsetX < -20000 || node.OffsetX > 20000 || node.OffsetY < -20000 || node.OffsetY > 20000 {
+			return fail("导图位置超出范围，请使用自动布局或拖动画布")
+		}
 		if node.EstimateMinutes < 0 || node.EstimateMinutes > 60000 {
 			return fail("预计时间应为0—60000分钟")
 		}

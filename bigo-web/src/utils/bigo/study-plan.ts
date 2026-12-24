@@ -154,6 +154,12 @@ export function validateStudyDocument(doc: StudyDoc): string {
     totalNotes += Array.from(n.notes).length
     if (Array.from(n.notes).length > 12000 || totalNotes > 200000) return '主题备注过长，请拆分文档'
     if (n.color && !/^#[0-9a-fA-F]{6}$/.test(n.color)) return '主题颜色格式错误'
+    if (
+      [n.offsetX, n.offsetY].some(
+        (value) => value !== undefined && (!Number.isInteger(value) || Math.abs(value) > 20000)
+      )
+    )
+      return '导图位置超出范围，请使用自动布局或拖动画布'
     if (typeof n.link !== 'string' || (n.link && !safeStudyLink(n.link)))
       return '关联资料须为站内路径或HTTP(S)链接'
     if (
@@ -262,6 +268,8 @@ export function reparentStudyNode(doc: StudyDoc, id: string, parentId: string): 
     node = next.nodes.find((n) => n.id === id)
   if (!node) return next
   node.parentId = parentId
+  delete node.offsetX
+  delete node.offsetY
   next.nodes = next.nodes.filter((n) => n.id !== id)
   next.nodes.push(node)
   next.nodes.find((n) => n.id === parentId)!.collapsed = false
@@ -435,6 +443,55 @@ export interface MindPosition {
   height: number
   side: number
 }
+export interface MindLayout {
+  positions: MindPosition[]
+  edges: Array<{ from: string; to: string; path: string }>
+  width: number
+  height: number
+}
+export function resetMindmapOffsets(doc: StudyDoc): StudyDoc {
+  const next = cloneStudyDoc(doc)
+  for (const node of next.nodes) {
+    delete node.offsetX
+    delete node.offsetY
+  }
+  return next
+}
+function mindmapEdges(positions: MindPosition[]): MindLayout['edges'] {
+  const byId = new Map(positions.map((p) => [p.node.id, p])),
+    edges: MindLayout['edges'] = []
+  for (const p of positions) {
+    const parent = byId.get(p.node.parentId)
+    if (!parent) continue
+    const right = p.x + p.width / 2 >= parent.x + parent.width / 2
+    const x1 = right ? parent.x + parent.width : parent.x,
+      x2 = right ? p.x : p.x + p.width
+    const y1 = parent.y + parent.height / 2,
+      y2 = p.y + p.height / 2
+    edges.push({
+      from: parent.node.id,
+      to: p.node.id,
+      path: `M ${x1} ${y1} C ${(x1 + x2) / 2} ${y1}, ${(x1 + x2) / 2} ${y2}, ${x2} ${y2}`
+    })
+  }
+  return edges
+}
+export function translateMindmapBranch(
+  layout: MindLayout,
+  branch: Set<string>,
+  dx: number,
+  dy: number
+): MindLayout {
+  const positions = layout.positions.map((p) =>
+    branch.has(p.node.id) ? { ...p, x: p.x + dx, y: p.y + dy } : p
+  )
+  return {
+    positions,
+    edges: mindmapEdges(positions),
+    width: Math.max(layout.width, ...positions.map((p) => p.x + p.width + 40)),
+    height: Math.max(layout.height, ...positions.map((p) => p.y + p.height + 40))
+  }
+}
 export function mindTitleLines(title: string, capacity = 12): string[] {
   const lines: string[] = []
   let line = '',
@@ -453,12 +510,7 @@ export function mindTitleLines(title: string, capacity = 12): string[] {
   if (line || !lines.length) lines.push(line)
   return lines
 }
-export function layoutMindmap(doc: StudyDoc): {
-  positions: MindPosition[]
-  edges: Array<{ from: string; to: string; path: string }>
-  width: number
-  height: number
-} {
+export function layoutMindmap(doc: StudyDoc): MindLayout {
   const positions: MindPosition[] = [],
     children = new Map<string, StudyNode[]>()
   for (const n of doc.nodes) {
@@ -522,30 +574,30 @@ export function layoutMindmap(doc: StudyDoc): {
       cursor += h + 18
     }
   })
+  const nodesById = new Map(doc.nodes.map((node) => [node.id, node])),
+    offsets = new Map<string, { x: number; y: number }>()
+  const offsetFor = (id: string): { x: number; y: number } => {
+    if (offsets.has(id)) return offsets.get(id)!
+    const node = nodesById.get(id),
+      parent = node?.parentId ? offsetFor(node.parentId) : { x: 0, y: 0 }
+    const value = { x: parent.x + (node?.offsetX || 0), y: parent.y + (node?.offsetY || 0) }
+    offsets.set(id, value)
+    return value
+  }
+  for (const p of positions) {
+    const offset = offsetFor(p.node.id)
+    p.x += offset.x
+    p.y += offset.y
+  }
   const minX = Math.min(...positions.map((p) => p.x)) - 40,
     minY = Math.min(...positions.map((p) => p.y)) - 40
   for (const p of positions) {
     p.x -= minX
     p.y -= minY
   }
-  const byId = new Map(positions.map((p) => [p.node.id, p])),
-    edges = []
-  for (const p of positions) {
-    const parent = byId.get(p.node.parentId)
-    if (!parent) continue
-    const x1 = p.side > 0 ? parent.x + parent.width : parent.x,
-      x2 = p.side > 0 ? p.x : p.x + p.width,
-      y1 = parent.y + parent.height / 2,
-      y2 = p.y + p.height / 2
-    edges.push({
-      from: parent.node.id,
-      to: p.node.id,
-      path: `M ${x1} ${y1} C ${(x1 + x2) / 2} ${y1}, ${(x1 + x2) / 2} ${y2}, ${x2} ${y2}`
-    })
-  }
   return {
     positions,
-    edges,
+    edges: mindmapEdges(positions),
     width: Math.max(...positions.map((p) => p.x + p.width)) + 40,
     height: Math.max(...positions.map((p) => p.y + p.height)) + 40
   }

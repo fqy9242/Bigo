@@ -78,6 +78,8 @@ declare namespace Api {
       dependsOn: string[]
       color: string
       side: 'auto' | 'left' | 'right'
+      offsetX?: number
+      offsetY?: number
       link: string
     }
     interface StudyDocument {

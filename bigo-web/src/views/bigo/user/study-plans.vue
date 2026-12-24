@@ -179,6 +179,7 @@
             @edit="editNode"
             @date="openDailyReview"
             @history="openPlan"
+            @reset-layout="resetMindmapLayout"
             @more="loadMoreReviews"
             @save="saveDocument"
             @undo="undo"
@@ -204,6 +205,7 @@
             @patch="patchNode"
             @reparent="reparent"
             @add="addNode"
+            @reset-layout="resetMindmapLayout"
             @remove="removeBranch"
             @save="saveDocument"
             @undo="undo"
@@ -587,6 +589,7 @@
     renderMindmapSVG,
     reparentStudyNode,
     repairStudyDependencies,
+    resetMindmapOffsets,
     safeStudyLink,
     resizeStudyTask,
     shiftStudyBranch,
@@ -1004,6 +1007,12 @@
       commit(reparentStudyNode(document.value, id, parent))
     } catch (error) {
       ElMessage.warning(error instanceof Error ? error.message : String(error))
+    }
+  }
+  const resetMindmapLayout = () => {
+    if (document.value) {
+      commit(resetMindmapOffsets(document.value))
+      void saveDocument()
     }
   }
   const shiftBranch = (id: string, days: number) => {

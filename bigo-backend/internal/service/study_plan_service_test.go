@@ -166,3 +166,42 @@ func TestStudyReviewHierarchyAndDateHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestStudyMapOffsetsSurviveSaveAndImport(t *testing.T) {
+	doc := studyFixture()
+	doc.Nodes[1].OffsetX = 120
+	doc.Nodes[1].OffsetY = -80
+	clean, _, _, _, err := normalizeStudyDocument(doc)
+	if err != nil || clean.Nodes[1].OffsetX != 120 || clean.Nodes[1].OffsetY != -80 {
+		t.Fatalf("layout lost during normalization: %+v %v", clean, err)
+	}
+	data, _ := json.Marshal(clean)
+	imported, err := ParseStudyImport("layout.json", data)
+	if err != nil || imported.Document.Nodes[1].OffsetX != 120 || imported.Document.Nodes[1].OffsetY != -80 {
+		t.Fatalf("layout lost during import: %+v %v", imported, err)
+	}
+	for _, value := range []int{-20001, 20001} {
+		invalid := studyFixture()
+		invalid.Nodes[1].OffsetY = value
+		if _, _, _, _, err = normalizeStudyDocument(invalid); err == nil {
+			t.Fatal("invalid coordinate accepted")
+		}
+	}
+	mock := newTaskTestDB(t)
+	mock.ExpectBegin()
+	mock.ExpectExec("INSERT INTO `study_plan`").WillReturnResult(sqlmock.NewResult(91, 1))
+	mock.ExpectCommit()
+	created, err := DefaultStudyPlanService.Create(3, dto.SaveStudyPlanRequest{Document: doc})
+	if err != nil || created.Document.Nodes[1].OffsetX != 120 {
+		t.Fatalf("create lost layout: %+v %v", created, err)
+	}
+	bytes, _ := json.Marshal(created.Document)
+	mock.ExpectQuery("SELECT .* FROM `study_plan` WHERE \\(id = \\? AND user_id = \\?\\)").WithArgs(int64(91), int64(3), 1).WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "document_json", "revision", "updated_at"}).AddRow(91, 3, string(bytes), 1, time.Now()))
+	got, err := DefaultStudyPlanService.Get(3, 91)
+	if err != nil || got.Document.Nodes[1].OffsetX != 120 || got.Document.Nodes[1].OffsetY != -80 {
+		t.Fatalf("reload lost layout: %+v %v", got, err)
+	}
+	if err = mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}

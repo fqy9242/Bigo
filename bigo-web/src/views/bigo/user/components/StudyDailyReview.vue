@@ -65,6 +65,7 @@
           @save="emit('save')"
           @undo="emit('undo')"
           @redo="emit('redo')"
+          @reset-layout="emit('reset-layout')"
         />
         <template v-else
           ><div class="review-outline-actions"
@@ -144,6 +145,7 @@
     (e: 'save'): void
     (e: 'undo'): void
     (e: 'redo'): void
+    (e: 'reset-layout'): void
   }>()
   const mode = ref('outline'),
     subject = ref(''),
