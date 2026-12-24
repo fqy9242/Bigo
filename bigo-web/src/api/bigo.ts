@@ -12,6 +12,13 @@ export function fetchStudyPlans(page = 1, size = 100, kind = '') {
 export function fetchStudyPlan(id: number) {
   return request.get<Api.Bigo.StudyPlan>({ url: `/study-plans/${id}` })
 }
+export function fetchStudyReviews(date = '', page = 1) {
+  return request.get<{ items: Api.Bigo.StudyPlan[]; total: number }>({
+    url: '/study-plans',
+    params: { kind: 'review', date, page, size: 100 },
+    showErrorMessage: false
+  })
+}
 export function fetchCreateStudyPlan(document: Api.Bigo.StudyDocument) {
   return request.post<Api.Bigo.StudyPlan>({
     url: '/study-plans',

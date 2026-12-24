@@ -122,11 +122,45 @@ func TestStudyPlanRevisionAndUserScope(t *testing.T) {
 
 func TestStudyPlanListIsMetadataOnly(t *testing.T) {
 	mock := newTaskTestDB(t)
-	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `study_plan` WHERE user_id = \\?").WithArgs(int64(3)).WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
-	mock.ExpectQuery("SELECT id,user_id,title,kind,start_date,end_date,revision,task_count,done_count,progress,updated_at FROM `study_plan` WHERE user_id = \\?").WithArgs(int64(3), 100).WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "title", "revision"}).AddRow(81, 3, "考研", 2))
+	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `study_plan` WHERE user_id = \\?").WithArgs(int64(3), "review").WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
+	mock.ExpectQuery("SELECT id,user_id,title,kind,start_date,end_date,revision,task_count,done_count,progress,updated_at FROM `study_plan` WHERE user_id = \\?").WithArgs(int64(3), "review", 100).WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "title", "revision"}).AddRow(81, 3, "考研", 2))
 	list, err := DefaultStudyPlanService.List(3, 1, 100, "")
 	if err != nil || list.Total != 1 || len(list.Items) != 1 || list.Items[0].Document != nil {
 		t.Fatalf("metadata list: %+v %v", list, err)
+	}
+	if err = mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStudyReviewHierarchyAndDateHistory(t *testing.T) {
+	doc := studyFixture()
+	doc.Kind = "review"
+	doc.StartDate = "2028-02-29"
+	doc.EndDate = doc.StartDate
+	doc.Nodes = []dto.StudyNode{{ID: "root", Title: "复盘", Kind: "topic"}, {ID: "math", ParentID: "root", Title: "数学", Kind: "topic"}, {ID: "limit", ParentID: "math", Title: "函数与极限", Kind: "topic", Notes: "### 尚未弄懂\n极限存在的条件"}}
+	clean, count, done, progress, err := normalizeStudyDocument(doc)
+	if err != nil || count != 0 || done != 0 || progress != 0 || clean.Nodes[2].ParentID != "math" {
+		t.Fatalf("review must keep knowledge hierarchy without creating learning results: %+v %v", clean, err)
+	}
+	doc.EndDate = "2028-03-01"
+	if _, _, _, _, err = normalizeStudyDocument(doc); err == nil {
+		t.Fatal("review spans several days")
+	}
+	doc.EndDate = doc.StartDate
+	doc.Nodes[2].Kind = "task"
+	if _, _, _, _, err = normalizeStudyDocument(doc); err == nil {
+		t.Fatal("review became a scored task")
+	}
+	mock := newTaskTestDB(t)
+	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `study_plan` WHERE user_id = \\? AND kind = \\? AND start_date = \\?").WithArgs(int64(3), "review", "2028-02-29").WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
+	mock.ExpectQuery("SELECT id,user_id,title,kind,start_date,end_date,revision,task_count,done_count,progress,updated_at FROM `study_plan` .*ORDER BY start_date DESC,updated_at DESC,id DESC").WithArgs(int64(3), "review", "2028-02-29", 100).WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "kind", "start_date"}).AddRow(9, 3, "review", "2028-02-29"))
+	list, err := DefaultStudyPlanService.List(3, 1, 100, "review", "2028-02-29")
+	if err != nil || list.Total != 1 || list.Items[0].Kind != "review" {
+		t.Fatalf("date scoped review list: %+v %v", list, err)
+	}
+	if _, err = DefaultStudyPlanService.List(3, 1, 100, "review", "2027-02-29"); err == nil {
+		t.Fatal("invalid review date accepted")
 	}
 	if err = mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)

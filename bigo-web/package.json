@@ -7,6 +7,7 @@
     "pnpm": ">=8.8.0"
   },
   "scripts": {
+    "test:bigo:study-practical": "tsx scripts/bigo-study-practical.test.ts",
     "test:bigo:study-plan": "tsx scripts/bigo-study-plan.test.ts",
     "test:bigo:countdown": "tsx scripts/bigo-home-countdown.test.ts",
     "test:bigo:product-navigation": "tsx scripts/bigo-product-navigation.test.ts",

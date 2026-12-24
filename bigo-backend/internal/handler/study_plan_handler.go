@@ -44,7 +44,7 @@ func studyError(c *gin.Context, err error) {
 func (h *StudyPlanHandler) List(c *gin.Context) {
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	size, _ := strconv.Atoi(c.DefaultQuery("size", "100"))
-	r, e := service.DefaultStudyPlanService.List(c.GetInt64("userID"), page, size, c.Query("kind"))
+	r, e := service.DefaultStudyPlanService.List(c.GetInt64("userID"), page, size, c.Query("kind"), c.Query("date"))
 	if e != nil {
 		studyError(c, e)
 		return

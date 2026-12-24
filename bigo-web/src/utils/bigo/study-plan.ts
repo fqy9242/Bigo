@@ -101,7 +101,7 @@ export function validateStudyDocument(doc: StudyDoc): string {
   if (
     !doc ||
     doc.version !== 1 ||
-    !['plan', 'mindmap'].includes(doc.kind) ||
+    !['plan', 'mindmap', 'review'].includes(doc.kind) ||
     typeof doc.title !== 'string' ||
     !doc.title.trim() ||
     Array.from(doc.title).length > 120 ||
@@ -111,6 +111,8 @@ export function validateStudyDocument(doc: StudyDoc): string {
   )
     return '规划格式错误或主题数量超过1000'
   const ids = new Map<string, StudyNode>()
+  if (doc.kind === 'review' && (!doc.startDate || doc.startDate !== doc.endDate))
+    return '请选择复盘日期'
   const hasChildren = new Set(doc.nodes.map((node) => node?.parentId))
   let totalNotes = 0
   if (!Number.isInteger(doc.dailyMinutes) || doc.dailyMinutes < 0 || doc.dailyMinutes > 1440)
@@ -127,6 +129,7 @@ export function validateStudyDocument(doc: StudyDoc): string {
     )
       return '主题名称或标识错误'
     ids.set(n.id, n)
+    if (doc.kind === 'review' && n.kind !== 'topic') return '复盘只记录知识主题，不设置任务状态'
     if (
       !['topic', 'task', 'milestone'].includes(n.kind) ||
       !['pending', 'doing', 'done', 'paused'].includes(n.status)
@@ -400,79 +403,25 @@ export function createExamTemplate(
   title: string,
   start: string,
   end: string,
-  subjects: string[],
-  dailyMinutes = 240
+  goals: string[],
+  dailyMinutes = 0
 ): StudyDoc {
-  if (
-    studyDay(start) === undefined ||
-    studyDay(end) === undefined ||
-    end < start ||
-    !subjects.length
-  )
-    throw new Error('请选择起止日期和科目')
-  const days = Math.round((studyDay(end)! - studyDay(start)!) / STUDY_DAY) + 1
-  if (days > 3660) throw new Error('规划日期跨度最多10年')
   const doc = newStudyDocument(title, 'plan')
   Object.assign(doc, { startDate: start, endDate: end, dailyMinutes })
-  doc.nodes[0].notes =
-    '这是可编辑的备考起点，不是固定进度要求。预估分配保留约15%机动时间；可按基础和实际情况拖动调整，勾选只记录规划进度，不改变真实作答成绩。'
-  const names = ['基础梳理', '强化突破', '真题训练', '冲刺复盘'],
-    ratios = [0.4, 0.3, 0.2, 0.1]
-  const count = Math.min(4, Math.max(1, Math.floor(days / 7))),
-    stages = names.slice(4 - count),
-    shares = ratios.slice(4 - count),
-    total = shares.reduce((a, b) => a + b, 0)
-  const weights = subjects.map((s) =>
-      /408|计算机/.test(s)
-        ? 0.35
-        : /数/.test(s)
-          ? 0.35
-          : /英/.test(s)
-            ? 0.2
-            : /政治/.test(s)
-              ? 0.1
-              : 0.2
-    ),
-    weightTotal = weights.reduce((a, b) => a + b, 0)
-  let offset = 0
-  stages.forEach((stage, index) => {
-    const length =
-      index === count - 1 ? days - offset : Math.max(1, Math.floor((days * shares[index]) / total))
-    const phase = makeStudyNode(stage, doc.rootId)
-    doc.nodes.push(phase)
-    subjects.forEach((subject, subjectIndex) => {
-      const branch = makeStudyNode(subject, phase.id)
-      doc.nodes.push(branch)
-      const labels =
-        stage === '基础梳理'
-          ? /英语/.test(subject)
-            ? ['词汇与长难句基础', '阅读和翻译基础训练', '整理方法与易错点']
-            : ['核心概念与方法', '分章节练习与例题', '整理错题与知识框架']
-          : stage === '强化突破'
-            ? ['突破薄弱模块', '专项与综合训练', '回做错题并总结方法']
-            : stage === '真题训练'
-              ? ['按年份限时真题', '对照评分点复盘', '回做高频错题']
-              : ['整卷模拟与节奏', '核心知识与错题回顾', '考前清单与调整']
-      const number = Math.min(3, length)
-      let partOffset = 0
-      for (let i = 0; i < number; i++) {
-        const part =
-          i === number - 1 ? length - partOffset : Math.max(1, Math.floor(length / number))
-        const task = makeStudyNode(labels[i], branch.id, 'task')
-        task.startDate = addStudyDays(start, offset + partOffset)
-        task.endDate = addStudyDays(task.startDate, part - 1)
-        task.estimateMinutes = Math.min(
-          60000,
-          Math.round(((part * dailyMinutes * weights[subjectIndex]) / weightTotal) * 0.85)
-        )
-        const prior = doc.nodes.filter((n) => n.parentId === branch.id && n.kind === 'task').at(-1)
-        if (prior) task.dependsOn = [prior.id]
-        doc.nodes.push(task)
-        partOffset += part
-      }
-    })
-    offset += length
-  })
+  if (
+    (start || end) &&
+    (studyDay(start) === undefined || studyDay(end) === undefined || end < start)
+  )
+    throw new Error('请选择有效的目标日期')
+  const first = start || studyToday()
+  const monday = addStudyDays(first, -((new Date(studyDay(first)!).getUTCDay() + 6) % 7))
+  const last = addStudyDays(monday, 6)
+  for (const title of [...new Set(goals.map((value) => value.trim()).filter(Boolean))]) {
+    const task = makeStudyNode(title, doc.rootId, 'task')
+    task.startDate = first
+    task.endDate = end && end < last ? end : last
+    doc.nodes.push(task)
+  }
   const error = validateStudyDocument(doc)
   if (error) throw new Error(error)
   return doc
@@ -627,7 +576,7 @@ export function renderMindmapSVG(doc: StudyDoc): string {
 }
 export function exportStudyMarkdown(doc: StudyDoc): string {
   return (
-    `# ${doc.title}\n\n` +
+    `# ${doc.title}\n\n${doc.nodes.find((n) => n.id === doc.rootId)?.notes ? doc.nodes.find((n) => n.id === doc.rootId)!.notes + '\n\n' : ''}` +
     studyRows(doc, true)
       .filter((r) => r.depth)
       .map(

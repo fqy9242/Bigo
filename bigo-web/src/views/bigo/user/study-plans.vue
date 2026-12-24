@@ -1,16 +1,26 @@
 <template>
   <div class="study-plans-page" @keydown="workspaceKey">
     <header class="planning-heading"
-      ><div><h1>学习规划</h1><p>把目标拆成行动，也把知识连成体系。</p></div
+      ><div><h1>学习规划</h1><p>这周做好几件事，每天留下一点收获。</p></div
       ><ElSpace wrap
-        ><ElButton @click="openCreate('mindmap')">新建导图</ElButton
-        ><ElButton @click="openCreate('plan')">新建规划</ElButton
-        ><ElButton type="primary" @click="openCreate('template')">考研规划模板</ElButton
-        ><ElButton @click="fileInput?.click()">导入</ElButton></ElSpace
+        ><ElButton @click="projectsVisible = !projectsVisible">切换规划</ElButton
+        ><ElButton :loading="reviewLoading" @click="openDailyReview(studyToday())"
+          >每日复盘</ElButton
+        ><ElButton type="primary" @click="openCreate('plan')">新建计划</ElButton
+        ><ElDropdown @command="headingCommand"
+          ><ElButton>更多</ElButton
+          ><template #dropdown
+            ><ElDropdownMenu
+              ><ElDropdownItem command="mindmap">新建思维导图</ElDropdownItem
+              ><ElDropdownItem command="template">考研起步</ElDropdownItem
+              ><ElDropdownItem command="import">导入文件</ElDropdownItem></ElDropdownMenu
+            ></template
+          ></ElDropdown
+        ></ElSpace
       ></header
     >
-    <div class="planning-workspace">
-      <aside class="planning-projects">
+    <div class="planning-workspace" :class="{ 'rail-open': projectsVisible }">
+      <aside v-if="projectsVisible" class="planning-projects">
         <div class="project-list-heading"
           ><strong>我的规划与导图</strong
           ><ElButton text size="small" :loading="listLoading" @click="loadPlans"
@@ -25,7 +35,7 @@
             type="button"
             class="project-item"
             :class="{ active: item.id === currentId }"
-            :disabled="loading || saving"
+            :disabled="loading || saving || creating || reviewLoading"
             @click="openPlan(item.id)"
             ><span>{{ item.kind === 'mindmap' ? '导图' : '规划' }}</span
             ><strong>{{ item.title }}</strong
@@ -46,7 +56,14 @@
             ><div
               ><h2>{{ document.title }}</h2
               ><span
-                >{{ document.kind === 'mindmap' ? '思维导图' : '学习计划' }} ·
+                >{{
+                  document.kind === 'review'
+                    ? '每日复盘'
+                    : document.kind === 'mindmap'
+                      ? '思维导图'
+                      : '学习计划'
+                }}
+                ·
                 {{
                   saving
                     ? '正在保存…'
@@ -56,8 +73,7 @@
                         ? '有未保存更改'
                         : '已保存'
                 }}
-                · v{{ revision }}</span
-              ></div
+              </span></div
             ><ElSpace wrap
               ><ElButton :disabled="!history.past.length || saving" @click="undo">撤销</ElButton
               ><ElButton :disabled="!history.future.length || saving" @click="redo">重做</ElButton
@@ -103,7 +119,10 @@
             ><ElButton v-else text @click="restoreDraftCopy">另存草稿</ElButton
             ><ElButton text @click="discardDraft">舍弃草稿</ElButton></div
           >
-          <section class="planning-summary" aria-label="规划进度"
+          <section
+            v-if="document.kind !== 'review' && view !== 'week'"
+            class="planning-summary"
+            aria-label="规划进度"
             ><div
               ><small>规划完成度</small><strong>{{ summary.percent }}<span>%</span></strong></div
             ><div
@@ -117,8 +136,15 @@
               ><small>逾期未完成</small><strong>{{ overdueTasks.length }}</strong></button
             ></section
           >
-          <div v-if="warnings.length" class="planning-warnings"
-            ><ElIcon><Warning /></ElIcon><span>{{ warnings.join('；') }}</span
+          <div v-if="document.kind !== 'review' && warnings.length" class="planning-warnings"
+            ><ElIcon><Warning /></ElIcon><span>{{ warnings[0] }}</span
+            ><ElPopover v-if="warnings.length > 1" trigger="click" width="320"
+              ><template #reference
+                ><ElButton text size="small"
+                  >还有 {{ warnings.length - 1 }} 条提示</ElButton
+                ></template
+              ><p v-for="item in warnings" :key="item">{{ item }}</p></ElPopover
+            >
             ><ElButton
               v-if="warnings.some((item) => item.includes('前置'))"
               text
@@ -127,14 +153,50 @@
               >顺延后续</ElButton
             ></div
           >
-          <div class="planning-view-tools"
+          <div v-if="document.kind !== 'review'" class="planning-view-tools"
             ><ElSegmented v-model="view" :options="views" /><ElSpace wrap
-              ><ElButton size="small" @click="addNode(false)">添加子主题</ElButton
-              ><ElButton size="small" @click="editNode(selectedId)">编辑所选</ElButton></ElSpace
+              ><ElButton v-if="view === 'mindmap'" size="small" @click="addNode(false)"
+                >添加子主题</ElButton
+              ><ElButton v-else-if="view !== 'week'" size="small" @click="promptTask"
+                >添加学习目标</ElButton
+              ></ElSpace
             ></div
           >
+          <StudyDailyReview
+            v-if="document.kind === 'review'"
+            :key="currentId"
+            :document="document"
+            :selected-id="selectedId"
+            :history="reviews"
+            :has-more="reviews.length < totalReviews"
+            :upload-image="uploadImage"
+            @replace="commit"
+            @patch="patchNode"
+            @select="selectedId = $event"
+            @add="addNode"
+            @remove="removeBranch"
+            @reparent="reparent"
+            @edit="editNode"
+            @date="openDailyReview"
+            @history="openPlan"
+            @more="loadMoreReviews"
+            @save="saveDocument"
+            @undo="undo"
+            @redo="redo"
+          />
+          <StudyWeekBoard
+            v-else-if="view === 'week'"
+            :key="currentId"
+            :document="document"
+            @add="addWeeklyTask"
+            @schedule="scheduleWeeklyTask"
+            @carry="carryWeeklyTasks"
+            @patch="patchNode"
+            @edit="editNode"
+            @all="showTasks('all')"
+          />
           <StudyMindmap
-            v-if="view === 'mindmap'"
+            v-else-if="view === 'mindmap'"
             :key="currentId"
             :document="document"
             :selected-id="selectedId"
@@ -244,16 +306,21 @@
             </ElTable>
           </div>
           <footer class="planning-footnote"
-            >规划进度来自任务自评，不改动刷题成绩。编辑后10秒空闲自动保存；Ctrl/⌘ +
-            S立即保存。JSON保存完整数据，其他格式用于结构或图片分享。</footer
+            >{{
+              document.kind === 'review'
+                ? '复盘按日期保存；知识点、笔记与导图共用一份内容。'
+                : '计划可以随时调整，不改动刷题成绩。'
+            }}
+            {{ document.kind === 'review' ? '停止输入1分钟后保存' : '编辑后10秒空闲保存' }}，也可按
+            Ctrl/⌘ + S 保存。</footer
           >
         </template>
         <div v-else-if="!loading" class="planning-empty"
-          ><ElIcon><Guide /></ElIcon><h2>先看全局，再走好今天这一步</h2
-          ><p>用甘特图安排时间，用思维导图梳理方向；两种视图共享同一份内容。</p
+          ><ElIcon><Guide /></ElIcon><h2>这周，先做好几件事</h2
+          ><p>不用先建阶段、章节和子任务。写下你的目标，就可以开始。</p
           ><ElSpace wrap
-            ><ElButton type="primary" @click="openCreate('template')">从考研模板开始</ElButton
-            ><ElButton @click="openCreate('mindmap')">画一张知识导图</ElButton></ElSpace
+            ><ElButton type="primary" @click="openCreate('plan')">写下本周目标</ElButton
+            ><ElButton @click="openDailyReview(studyToday())">先记一下今天的收获</ElButton></ElSpace
           ></div
         >
       </main>
@@ -272,80 +339,87 @@
             type="textarea"
             :autosize="{ minRows: 1, maxRows: 4 }"
             maxlength="140" /></ElFormItem
-        ><ElFormItem label="类型"
-          ><ElSelect v-model="nodeDraft.kind" :disabled="selectedId === document?.rootId"
-            ><ElOption label="分组 / 知识点" value="topic" /><ElOption
-              label="学习任务"
-              value="task" /><ElOption label="里程碑" value="milestone" /></ElSelect
-        ></ElFormItem>
-        <template v-if="nodeDraft.kind !== 'topic'"
-          ><ElFormItem label="状态"
-            ><ElSelect v-model="nodeDraft.status"
-              ><ElOption
-                v-for="item in statuses"
-                :key="item.value"
-                :label="item.label"
-                :value="item.value" /></ElSelect></ElFormItem
-          ><ElFormItem label="进度"
-            ><ElSlider v-model="nodeDraft.progress" :max="100" show-input /></ElFormItem
-          ><ElFormItem label="预估用时（小时）"
-            ><ElInputNumber v-model="nodeHours" :min="0" :max="1000" :step="0.5" /></ElFormItem
-          ><ElFormItem label="优先级"
-            ><ElRadioGroup v-model="nodeDraft.priority"
-              ><ElRadioButton value="low">低</ElRadioButton
-              ><ElRadioButton value="medium">中</ElRadioButton
-              ><ElRadioButton value="high">高</ElRadioButton></ElRadioGroup
-            ></ElFormItem
-          ></template
-        >
-        <ElFormItem :label="nodeDraft.kind === 'milestone' ? '里程碑日期' : '计划起止日期（可选）'"
-          ><ElDatePicker
-            v-if="nodeDraft.kind === 'milestone'"
-            v-model="nodeDraft.startDate"
-            type="date"
-            value-format="YYYY-MM-DD" /><ElDatePicker
-            v-else
-            v-model="nodeDates"
-            type="daterange"
-            value-format="YYYY-MM-DD"
-            start-placeholder="开始"
-            end-placeholder="结束"
-        /></ElFormItem>
-        <ElFormItem
-          v-if="nodeDraft.kind !== 'topic' && !childIds.has(selectedId)"
-          label="前置任务（按日期顺延）"
-          ><ElSelect
-            v-model="nodeDraft.dependsOn"
-            multiple
-            filterable
-            clearable
-            :multiple-limit="20"
-            placeholder="可选"
-            ><ElOption
-              v-for="task in dependencyOptions"
-              :key="task.id"
-              :value="task.id"
-              :label="task.title" /></ElSelect
-        ></ElFormItem>
-        <ElFormItem label="导图分支方向"
-          ><ElRadioGroup v-model="nodeDraft.side"
-            ><ElRadioButton value="auto">自动</ElRadioButton
-            ><ElRadioButton value="left">左侧</ElRadioButton
-            ><ElRadioButton value="right">右侧</ElRadioButton></ElRadioGroup
-          ></ElFormItem
-        ><ElFormItem label="主题边框颜色"
-          ><ElColorPicker
-            v-model="nodeDraft.color"
-            :predefine="['#7899c0', '#80a58b', '#af956d', '#9d91b2', '#87939f']" /></ElFormItem
-        ><ElFormItem label="关联资料链接（可选）"
-          ><ElInput v-model="nodeDraft.link" placeholder="题库、笔记、云盘或外部网页链接" /><a
-            v-if="safeLink(nodeDraft.link)"
-            :href="nodeDraft.link"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="node-resource-link"
-            >打开关联资料</a
-          ></ElFormItem
+        ><ElCollapse
+          ><ElCollapseItem name="advanced" title="更多设置（可选）"
+            ><ElFormItem label="类型"
+              ><ElSelect
+                v-model="nodeDraft.kind"
+                :disabled="selectedId === document?.rootId || document?.kind === 'review'"
+                ><ElOption label="分组 / 知识点" value="topic" /><ElOption
+                  label="学习任务"
+                  value="task" /><ElOption label="里程碑" value="milestone" /></ElSelect
+            ></ElFormItem>
+            <template v-if="nodeDraft.kind !== 'topic'"
+              ><ElFormItem label="状态"
+                ><ElSelect v-model="nodeDraft.status"
+                  ><ElOption
+                    v-for="item in statuses"
+                    :key="item.value"
+                    :label="item.label"
+                    :value="item.value" /></ElSelect></ElFormItem
+              ><ElFormItem label="进度"
+                ><ElSlider v-model="nodeDraft.progress" :max="100" show-input /></ElFormItem
+              ><ElFormItem label="预估用时（小时）"
+                ><ElInputNumber v-model="nodeHours" :min="0" :max="1000" :step="0.5" /></ElFormItem
+              ><ElFormItem label="优先级"
+                ><ElRadioGroup v-model="nodeDraft.priority"
+                  ><ElRadioButton value="low">低</ElRadioButton
+                  ><ElRadioButton value="medium">中</ElRadioButton
+                  ><ElRadioButton value="high">高</ElRadioButton></ElRadioGroup
+                ></ElFormItem
+              ></template
+            >
+            <ElFormItem
+              :label="nodeDraft.kind === 'milestone' ? '里程碑日期' : '计划起止日期（可选）'"
+              ><ElDatePicker
+                v-if="nodeDraft.kind === 'milestone'"
+                v-model="nodeDraft.startDate"
+                type="date"
+                value-format="YYYY-MM-DD" /><ElDatePicker
+                v-else
+                v-model="nodeDates"
+                type="daterange"
+                value-format="YYYY-MM-DD"
+                start-placeholder="开始"
+                end-placeholder="结束"
+            /></ElFormItem>
+            <ElFormItem
+              v-if="nodeDraft.kind !== 'topic' && !childIds.has(selectedId)"
+              label="前置任务（按日期顺延）"
+              ><ElSelect
+                v-model="nodeDraft.dependsOn"
+                multiple
+                filterable
+                clearable
+                :multiple-limit="20"
+                placeholder="可选"
+                ><ElOption
+                  v-for="task in dependencyOptions"
+                  :key="task.id"
+                  :value="task.id"
+                  :label="task.title" /></ElSelect
+            ></ElFormItem>
+            <ElFormItem label="导图分支方向"
+              ><ElRadioGroup v-model="nodeDraft.side"
+                ><ElRadioButton value="auto">自动</ElRadioButton
+                ><ElRadioButton value="left">左侧</ElRadioButton
+                ><ElRadioButton value="right">右侧</ElRadioButton></ElRadioGroup
+              ></ElFormItem
+            ><ElFormItem label="主题边框颜色"
+              ><ElColorPicker
+                v-model="nodeDraft.color"
+                :predefine="['#7899c0', '#80a58b', '#af956d', '#9d91b2', '#87939f']" /></ElFormItem
+            ><ElFormItem label="关联资料链接（可选）"
+              ><ElInput v-model="nodeDraft.link" placeholder="题库、笔记、云盘或外部网页链接" /><a
+                v-if="safeLink(nodeDraft.link)"
+                :href="nodeDraft.link"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="node-resource-link"
+                >打开关联资料</a
+              ></ElFormItem
+            >
+          </ElCollapseItem></ElCollapse
         >
         <ElFormItem label="备注 / 复盘"
           ><BigoMarkdownEditor
@@ -376,7 +450,7 @@
         createKind === 'settings'
           ? '规划设置'
           : createKind === 'template'
-            ? '考研规划向导'
+            ? '考研起步'
             : createKind === 'mindmap'
               ? '新建思维导图'
               : '新建学习规划'
@@ -391,38 +465,44 @@
           label-position="top"
           ><ElFormItem label="名称"
             ><ElInput v-model="createDraft.title" maxlength="120" /></ElFormItem
-          ><ElFormItem v-if="createKind !== 'mindmap'" label="规划起止日期"
+          ><ElFormItem
+            v-if="createKind !== 'mindmap'"
+            :label="
+              document?.kind === 'review' && createKind === 'settings'
+                ? '复盘日期'
+                : '目标日期（可选）'
+            "
             ><ElDatePicker
-              v-model="createDates"
-              type="daterange"
+              v-model="createDeadline"
+              type="date"
               value-format="YYYY-MM-DD"
-              start-placeholder="从哪一天开始"
-              end-placeholder="目标日期" /></ElFormItem
-          ><ElFormItem v-if="createKind === 'settings'" label="文档类型"
+              placeholder="例如考研日期，也可以先不填" /></ElFormItem
+          ><ElFormItem
+            v-if="createKind === 'settings' && document?.kind !== 'review'"
+            label="文档类型"
             ><ElRadioGroup v-model="createDraft.kind"
               ><ElRadioButton value="plan">学习计划</ElRadioButton
               ><ElRadioButton value="mindmap">知识导图</ElRadioButton></ElRadioGroup
             ></ElFormItem
-          ><ElFormItem v-if="createKind === 'template'" label="科目（可自行添加）"
-            ><ElSelect
-              v-model="createDraft.subjects"
-              multiple
-              filterable
-              allow-create
-              default-first-option
-              ><ElOption
-                v-for="name in ['408', '数学二', '英语二', '政治']"
-                :key="name"
-                :label="name"
-                :value="name" /></ElSelect></ElFormItem
-          ><ElFormItem label="每日可用时间（小时）"
-            ><ElInputNumber
-              v-model="createHours"
-              :min="0"
-              :max="24"
-              :step="0.5" /></ElFormItem></ElForm
+          ><ElFormItem
+            v-if="createKind === 'plan' || createKind === 'template'"
+            label="本周想完成什么？（一行一件，可留空）"
+            ><ElInput
+              v-model="createDraft.goals"
+              type="textarea"
+              :rows="4"
+              maxlength="4200"
+              placeholder="数学二：学完函数与极限&#10;408：推进CPU这一章，复盘错题&#10;英语二：精读两篇阅读" /></ElFormItem
+          ><ElCollapse v-if="createKind !== 'mindmap' && document?.kind !== 'review'"
+            ><ElCollapseItem title="可选：每日可用时间" name="time"
+              ><ElFormItem label="每天大约可用几小时（0表示不估算）"
+                ><ElInputNumber
+                  v-model="createHours"
+                  :min="0"
+                  :max="24"
+                  :step="0.5" /></ElFormItem></ElCollapseItem></ElCollapse></ElForm
         ><p class="planning-footnote"
-          >模板按所选日期拆解阶段和科目，保留约15%机动时间。它只是可调整的起点，不会替你设置考试日期或改变首页倒计时。</p
+          >只创建你写下的目标，不自动拆阶段或给每件事估时。细节以后需要时再补。</p
         ></div
       >
       <template #footer
@@ -473,6 +553,7 @@
   import {
     fetchStudyPlans,
     fetchStudyPlan,
+    fetchStudyReviews,
     fetchCreateStudyPlan,
     fetchSaveStudyPlan,
     fetchDeleteStudyPlan,
@@ -483,6 +564,16 @@
   import BigoMarkdownEditor from '@/components/business/bigo-markdown-editor/index.vue'
   import StudyMindmap from './components/StudyMindmap.vue'
   import StudyTimeline from './components/StudyTimeline.vue'
+  import StudyWeekBoard from './components/StudyWeekBoard.vue'
+  import StudyDailyReview from './components/StudyDailyReview.vue'
+  import {
+    addStudyTask,
+    carryStudyWeek,
+    scheduleStudyWeek,
+    studyWeekStart,
+    studyWeekTasks
+  } from '@/utils/bigo/study-week'
+  import { newDailyStudyReview } from '@/utils/bigo/study-review'
   import {
     addStudyNode,
     cloneStudyDoc,
@@ -500,6 +591,7 @@
     resizeStudyTask,
     shiftStudyBranch,
     studyBranch,
+    studyDay,
     studyProgress,
     studyRange,
     studyRows,
@@ -515,6 +607,7 @@
     router = useRouter(),
     userStore = useUserStore()
   const compact = useMediaQuery('(max-width: 900px)')
+  const projectsVisible = ref(false)
   const owner = computed(() => Number(userStore.info?.userId || 0))
   const plans = ref<Api.Bigo.StudyPlan[]>([]),
     totalPlans = ref(0),
@@ -533,10 +626,11 @@
     loadError = ref(''),
     saveError = ref('')
   const history = reactive(new StudyHistory())
-  const view = ref('timeline'),
+  const view = ref('week'),
     views = [
-      { label: '任务清单', value: 'list' },
-      { label: '甘特图', value: 'timeline' },
+      { label: '周计划', value: 'week' },
+      { label: '全部目标', value: 'list' },
+      { label: '时间线', value: 'timeline' },
       { label: '思维导图', value: 'mindmap' }
     ]
   const taskSearch = ref(''),
@@ -630,9 +724,12 @@
     if (saveTimer) clearTimeout(saveTimer)
     saveTimer = undefined
     if (dirty.value && !saveError.value)
-      saveTimer = setTimeout(() => {
-        void saveDocument()
-      }, 10000)
+      saveTimer = setTimeout(
+        () => {
+          void saveDocument()
+        },
+        document.value?.kind === 'review' ? 60000 : 10000
+      )
   }
   const commit = (next: StudyDoc) => {
     if (!document.value || loading.value) return
@@ -661,7 +758,8 @@
     draftCandidate.value = undefined
     history.past = []
     history.future = []
-    view.value = plan.kind === 'mindmap' ? 'mindmap' : 'timeline'
+    view.value = plan.kind === 'review' ? 'review' : plan.kind === 'mindmap' ? 'mindmap' : 'week'
+    projectsVisible.value = false
     nodeVisible.value = false
     void router.replace({ query: { project: String(plan.id) } })
   }
@@ -698,6 +796,54 @@
         loadError.value = error instanceof Error ? error.message : '规划列表加载失败'
     } finally {
       if (!disposed && owner.value === user) listLoading.value = false
+    }
+  }
+  const reviews = ref<Api.Bigo.StudyPlan[]>([]),
+    totalReviews = ref(0),
+    reviewLoading = ref(false),
+    reviewHistoryLoading = ref(false)
+  const loadReviews = async (more = false) => {
+    const user = owner.value
+    if (reviewHistoryLoading.value) return
+    reviewHistoryLoading.value = true
+    try {
+      const page = more ? Math.floor(reviews.value.length / 100) + 1 : 1
+      const result = await fetchStudyReviews('', page)
+      if (disposed || owner.value !== user) return
+      reviews.value = more
+        ? [
+            ...reviews.value,
+            ...result.items.filter((item) => !reviews.value.some((old) => old.id === item.id))
+          ]
+        : result.items
+      totalReviews.value = result.total
+    } catch (error) {
+      if (!disposed && owner.value === user)
+        ElMessage.warning(error instanceof Error ? error.message : '复盘历史加载失败')
+    } finally {
+      if (!disposed && owner.value === user) reviewHistoryLoading.value = false
+    }
+  }
+  const loadMoreReviews = () => loadReviews(true)
+  const openDailyReview = async (date: string) => {
+    if (studyDay(date) === undefined || reviewLoading.value || loading.value || creating.value)
+      return
+    const user = owner.value
+    reviewLoading.value = true
+    try {
+      if (dirty.value && !(await saveDocument()))
+        throw new Error('先保存当前更改，或另存草稿后再切换')
+      const result = await fetchStudyReviews(date)
+      if (disposed || owner.value !== user) return
+      if (result.items.length) {
+        await openPlan(result.items[0].id, false, true)
+        if (!disposed && owner.value === user) await loadReviews()
+      } else await createFromDocument(newDailyStudyReview(date))
+    } catch (error) {
+      if (!disposed && owner.value === user)
+        ElMessage.warning(error instanceof Error ? error.message : '复盘暂未打开，请重试')
+    } finally {
+      if (!disposed && owner.value === user) reviewLoading.value = false
     }
   }
   const saveDocument = async (): Promise<boolean> => {
@@ -737,8 +883,9 @@
     saveError.value = ''
     await saveDocument()
   }
-  const openPlan = async (id: number, discard = false) => {
-    if (loading.value || saving.value) return
+  const openPlan = async (id: number, discard = false, fromReview = false) => {
+    if (loading.value || saving.value || creating.value || (reviewLoading.value && !fromReview))
+      return
     if (!discard && dirty.value && !(await saveDocument()))
       return void ElMessage.warning('当前更改尚未保存，请重试、另存或重新载入后切换')
     const version = ++requestVersion,
@@ -797,7 +944,8 @@
       result = await fetchCreateStudyPlan(value)
     if (disposed || owner.value !== user) return
     adopt(result)
-    await loadPlans()
+    if (result.kind === 'review') await loadReviews()
+    else await loadPlans()
   }
   const copyPlan = async () => {
     if (!document.value || creating.value) return
@@ -845,7 +993,7 @@
       )
       commit(result.document)
       selectedId.value = result.id
-      editNode(result.id)
+      if (document.value.kind !== 'review') editNode(result.id)
     } catch (error) {
       ElMessage.warning(String(error))
     }
@@ -864,6 +1012,64 @@
       commit(shiftStudyBranch(document.value, id, days))
     } catch (error) {
       ElMessage.warning(String(error))
+    }
+  }
+  const addWeeklyTask = (title: string, week: string) => {
+    if (!document.value) return
+    try {
+      const result = addStudyTask(document.value, title, week)
+      commit(result.document)
+      selectedId.value = result.id
+    } catch (error) {
+      ElMessage.warning(error instanceof Error ? error.message : '添加失败')
+    }
+  }
+  const scheduleWeeklyTask = (id: string, week: string) => {
+    if (!document.value) return
+    try {
+      commit(scheduleStudyWeek(document.value, id, week))
+    } catch (error) {
+      ElMessage.warning(error instanceof Error ? error.message : '调整失败')
+    }
+  }
+  const carryWeeklyTasks = async (week: string) => {
+    if (!document.value) return
+    const id = currentId.value,
+      user = owner.value
+    const count = studyWeekTasks(document.value, week).filter(
+      (n) => !['done', 'paused'].includes(n.status) && !childIds.value.has(n.id)
+    ).length
+    if (!count) return
+    try {
+      await ElMessageBox.confirm(
+        `把这一周的 ${count} 件未完成目标顺延7天？已完成和暂停的保持不变，可撤销。`,
+        '调整下周安排',
+        { confirmButtonText: '顺延', cancelButtonText: '保持原样' }
+      )
+      if (!disposed && owner.value === user && currentId.value === id && document.value)
+        commit(carryStudyWeek(document.value, week))
+    } catch (error) {
+      if (error instanceof Error) ElMessage.warning(error.message)
+    }
+  }
+  const promptTask = async () => {
+    const id = currentId.value,
+      user = owner.value
+    try {
+      const { value } = await ElMessageBox.prompt(
+        '一句话写下要完成的事，细节以后再补。',
+        '添加学习目标',
+        {
+          inputPlaceholder: '例如：学完函数与极限，回做易错题',
+          inputValidator: (value) => !!value?.trim() && Array.from(value.trim()).length <= 140,
+          confirmButtonText: '加入本周',
+          cancelButtonText: '取消'
+        }
+      )
+      if (!disposed && owner.value === user && currentId.value === id)
+        addWeeklyTask(value, studyWeekStart(studyToday()))
+    } catch {
+      /* Cancelled. */
     }
   }
   const resizeTask = (id: string, start: string, end: string) => {
@@ -976,11 +1182,28 @@
   const createDraft = reactive({
       title: '我的备考规划',
       kind: 'plan' as StudyDoc['kind'],
-      subjects: ['408', '数学二', '英语二', '政治']
+      goals: ''
     }),
     createDates = ref<string[]>([]),
-    createHours = ref(4)
+    createHours = ref(0)
+  const createDeadline = computed({
+    get: () => createDates.value?.[1] || '',
+    set: (value: string) => {
+      if (!value) createDates.value = []
+      else if (createKind.value === 'settings' && document.value?.kind === 'review')
+        createDates.value = [value, value]
+      else {
+        const start = createDates.value?.[0] || studyToday()
+        createDates.value = [start < value ? start : value, value]
+      }
+    }
+  })
+  const headingCommand = (command: string) => {
+    if (command === 'import') fileInput.value?.click()
+    else if (command === 'mindmap' || command === 'template') void openCreate(command)
+  }
   const openCreate = async (kind: typeof createKind.value) => {
+    if (reviewLoading.value || creating.value || loading.value) return
     const user = owner.value
     createKind.value = kind
     createError.value = ''
@@ -996,7 +1219,11 @@
       createDraft.title = kind === 'mindmap' ? '我的知识框架' : '我的备考规划'
       createDraft.kind = kind === 'mindmap' ? 'mindmap' : 'plan'
       createDates.value = []
-      createHours.value = 4
+      createHours.value = 0
+      createDraft.goals =
+        kind === 'template'
+          ? '数学二：学完函数与极限\n408：完成CPU章节并回做错题\n英语二：精读两篇阅读'
+          : ''
       if (kind === 'template') {
         try {
           const goal = await fetchHomeCountdown()
@@ -1031,7 +1258,8 @@
           kind: createDraft.kind,
           startDate: createDates.value?.[0] || '',
           endDate: createDates.value?.[1] || '',
-          dailyMinutes: Math.round((createHours.value || 0) * 60)
+          dailyMinutes:
+            document.value.kind === 'review' ? 0 : Math.round((createHours.value || 0) * 60)
         })
         next.nodes.find((n) => n.id === next.rootId)!.title = title
         const error = validateStudyDocument(next)
@@ -1039,16 +1267,16 @@
         commit(next)
       } else {
         const value =
-          createKind.value === 'template'
+          createKind.value !== 'mindmap'
             ? createExamTemplate(
                 title,
                 createDates.value?.[0] || '',
                 createDates.value?.[1] || '',
-                createDraft.subjects,
+                createDraft.goals.split('\n'),
                 Math.round(createHours.value * 60)
               )
             : newStudyDocument(title, createDraft.kind)
-        if (createKind.value !== 'template')
+        if (createKind.value === 'mindmap')
           Object.assign(value, {
             startDate: createDates.value?.[0] || '',
             endDate: createDates.value?.[1] || '',
@@ -1211,8 +1439,14 @@
   onMounted(async () => {
     window.addEventListener('beforeunload', beforeUnload)
     await loadPlans()
+    const reviewDate = String(route.query.review || '')
+    if (reviewDate && studyDay(reviewDate) !== undefined) {
+      await openDailyReview(reviewDate)
+      return
+    }
     const id = Number(route.query.project || 0) || plans.value[0]?.id
     if (id) await openPlan(id)
+    if (document.value?.kind === 'review') await loadReviews()
   })
   onBeforeUnmount(() => {
     disposed = true
@@ -1239,6 +1473,10 @@
     importVisible.value = false
     imported.value = undefined
     draftCandidate.value = undefined
+    reviews.value = []
+    totalReviews.value = 0
+    reviewLoading.value = false
+    reviewHistoryLoading.value = false
     void loadPlans()
   })
 </script>
@@ -1277,8 +1515,12 @@
 
   .planning-workspace {
     display: grid;
-    grid-template-columns: minmax(180px, 230px) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
     gap: 16px;
+  }
+
+  .planning-workspace.rail-open {
+    grid-template-columns: minmax(180px, 230px) minmax(0, 1fr);
   }
 
   .planning-projects {
@@ -1526,14 +1768,15 @@
     display: none;
   }
 
-  /* stylelint-disable-next-line media-feature-range-notation */
+  /* stylelint-disable media-feature-range-notation -- Keep older Safari compatible. */
 
   @media (max-width: 900px) {
     .study-plans-page {
       padding: 12px;
     }
 
-    .planning-workspace {
+    .planning-workspace,
+    .planning-workspace.rail-open {
       grid-template-columns: minmax(0, 1fr);
     }
 

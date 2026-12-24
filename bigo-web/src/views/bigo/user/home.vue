@@ -111,6 +111,11 @@
     </section>
 
     <section class="quick-grid">
+      <button type="button" class="quick-item" @click="router.push({ name: 'UserPlans', query: { review: studyToday() } })">
+        <span class="quick-icon is-todo"><ElIcon><Notebook /></ElIcon></span>
+        <span class="quick-copy"><strong>每日复盘</strong><small>记下今日所学，整理知识导图</small></span>
+        <ElIcon class="quick-arrow"><ArrowRight /></ElIcon>
+      </button>
       <button type="button" class="quick-item" @click="router.push({ name: 'UserPlans' })">
         <span class="quick-icon is-bank"><ElIcon><Calendar /></ElIcon></span>
         <span class="quick-copy"><strong>学习规划</strong><small>任务、甘特图与思维导图</small></span>
@@ -256,6 +261,7 @@
   } from '@/api/bigo'
   import { renderQuestionMarkdown } from '@/utils/bigo/markdown'
   import { buildPracticeResumeQuery } from '@/utils/bigo/practice-session'
+  import { studyToday } from '@/utils/bigo/study-plan'
   import { formatStudyDuration, STUDY_TIME_RECORDED_EVENT } from '@/utils/bigo/study-time'
 
   defineOptions({ name: 'BigoUserHome' })

@@ -83,7 +83,7 @@ declare namespace Api {
     interface StudyDocument {
       version: 1
       title: string
-      kind: 'plan' | 'mindmap'
+      kind: 'plan' | 'mindmap' | 'review'
       startDate: string
       endDate: string
       dailyMinutes: number
@@ -93,7 +93,7 @@ declare namespace Api {
     interface StudyPlan {
       id: number
       title: string
-      kind: 'plan' | 'mindmap'
+      kind: 'plan' | 'mindmap' | 'review'
       startDate: string
       endDate: string
       revision: number

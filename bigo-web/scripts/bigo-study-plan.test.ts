@@ -34,8 +34,8 @@ const template = p.createExamTemplate(
   240
 )
 assert.equal(p.validateStudyDocument(template), '')
-assert.ok(template.nodes.length > 50)
-assert.equal(p.studyRange(template, template.rootId)?.end, '2027-12-20')
+assert.equal(template.nodes.length, 5, '只保留输入的四个目标，不再强制细分')
+assert.equal(template.endDate, '2027-12-20')
 assert.equal(p.studyProgress(template).percent, 0)
 const task = template.nodes.find((n) => n.kind === 'task')!
 const completed = p.patchStudyNode(template, task.id, { status: 'done' })
@@ -48,7 +48,7 @@ const graph = p.layoutMindmap(template)
 assert.equal(graph.positions.length, template.nodes.length)
 assert.equal(graph.edges.length, template.nodes.length - 1)
 assert.ok(graph.positions.every((n) => n.x >= 0 && n.y >= 0))
-const collapsed = p.patchStudyNode(template, template.nodes[1].id, { collapsed: true })
+const collapsed = p.patchStudyNode(template, template.rootId, { collapsed: true })
 assert.ok(p.layoutMindmap(collapsed).positions.length < template.nodes.length)
 const bad = p.cloneStudyDoc(doc)
 bad.nodes.find((n) => n.id === one.id)!.parentId = two.id

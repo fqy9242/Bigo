@@ -39,7 +39,7 @@ func normalizeStudyDocument(input dto.StudyDocument) (dto.StudyDocument, int, in
 	fail := func(message string) (dto.StudyDocument, int, int, int, error) {
 		return doc, 0, 0, 0, errors.New(message)
 	}
-	if doc.Version != 1 || (doc.Kind != "plan" && doc.Kind != "mindmap") {
+	if doc.Version != 1 || (doc.Kind != "plan" && doc.Kind != "mindmap" && doc.Kind != "review") {
 		return fail("不支持的规划文档格式")
 	}
 	doc.Title = strings.TrimSpace(doc.Title)
@@ -79,11 +79,17 @@ func normalizeStudyDocument(input dto.StudyDocument) (dto.StudyDocument, int, in
 	if err := checkRange(doc.StartDate, doc.EndDate); err != nil {
 		return fail(err.Error())
 	}
+	if doc.Kind == "review" && (doc.StartDate == "" || doc.StartDate != doc.EndDate) {
+		return fail("请选择复盘日期，一篇复盘对应一天")
+	}
 	doc.Nodes = append([]dto.StudyNode(nil), input.Nodes...)
 	byID := map[string]int{}
 	totalNotes := 0
 	for i := range doc.Nodes {
 		node := &doc.Nodes[i]
+		if doc.Kind == "review" && node.Kind != "topic" {
+			return fail("复盘只记录知识主题，不设置任务状态")
+		}
 		if !studyNodeID.MatchString(node.ID) {
 			return fail("主题标识格式错误")
 		}
@@ -257,7 +263,7 @@ func studyPlanVO(item model.StudyPlan) dto.StudyPlanVO {
 	return dto.StudyPlanVO{ID: item.ID, Title: item.Title, Kind: item.Kind, StartDate: item.StartDate, EndDate: item.EndDate, Revision: item.Revision, TaskCount: item.TaskCount, DoneCount: item.DoneCount, Progress: item.Progress, UpdatedAt: item.UpdatedAt.Format(time.RFC3339)}
 }
 
-func (s *StudyPlanService) List(userID int64, page, size int, kind string) (*dto.StudyPlanPage, error) {
+func (s *StudyPlanService) List(userID int64, page, size int, kind string, dates ...string) (*dto.StudyPlanPage, error) {
 	if userID <= 0 {
 		return nil, errors.New("请先登录")
 	}
@@ -269,17 +275,32 @@ func (s *StudyPlanService) List(userID int64, page, size int, kind string) (*dto
 	}
 	query := repository.DB.Model(&model.StudyPlan{}).Where("user_id = ?", userID)
 	if kind != "" {
-		if kind != "plan" && kind != "mindmap" {
+		if kind != "plan" && kind != "mindmap" && kind != "review" {
 			return nil, errors.New("规划类型错误")
 		}
 		query = query.Where("kind = ?", kind)
+	} else {
+		query = query.Where("kind <> ?", "review")
+	}
+	if len(dates) > 0 && dates[0] != "" {
+		if kind != "review" {
+			return nil, errors.New("日期筛选仅用于每日复盘")
+		}
+		if _, err := studyDate(dates[0]); err != nil {
+			return nil, err
+		}
+		query = query.Where("start_date = ?", dates[0])
 	}
 	var total int64
 	if err := query.Count(&total).Error; err != nil {
 		return nil, err
 	}
 	var items []model.StudyPlan
-	if err := query.Select("id,user_id,title,kind,start_date,end_date,revision,task_count,done_count,progress,updated_at").Order("updated_at DESC,id DESC").Offset((page - 1) * size).Limit(size).Find(&items).Error; err != nil {
+	order := "updated_at DESC,id DESC"
+	if kind == "review" {
+		order = "start_date DESC,updated_at DESC,id DESC"
+	}
+	if err := query.Select("id,user_id,title,kind,start_date,end_date,revision,task_count,done_count,progress,updated_at").Order(order).Offset((page - 1) * size).Limit(size).Find(&items).Error; err != nil {
 		return nil, err
 	}
 	result := &dto.StudyPlanPage{Items: []dto.StudyPlanVO{}, Total: total}
