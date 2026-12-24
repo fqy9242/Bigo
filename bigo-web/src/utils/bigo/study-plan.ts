@@ -492,12 +492,13 @@ export function translateMindmapBranch(
     height: Math.max(layout.height, ...positions.map((p) => p.y + p.height + 40))
   }
 }
+const mindCharSize = (char: string) => (/[MW@#%&]/.test(char) ? 1 : /[ -~]/.test(char) ? 0.58 : 1)
 export function mindTitleLines(title: string, capacity = 12): string[] {
   const lines: string[] = []
   let line = '',
     width = 0
   for (const char of Array.from(title)) {
-    const size = 1
+    const size = mindCharSize(char)
     if (char === '\n' || width + size > capacity) {
       lines.push(line)
       line = ''
@@ -518,9 +519,22 @@ export function layoutMindmap(doc: StudyDoc): MindLayout {
     list.push(n)
     children.set(n.parentId, list)
   }
+  const ownWidth = (node: StudyNode) =>
+    Math.max(
+      node.id === doc.rootId ? 180 : node.kind === 'topic' ? 88 : 128,
+      Math.ceil(
+        Math.max(
+          ...mindTitleLines(node.title, node.id === doc.rootId ? 14 : 12).map((line) =>
+            Array.from(line).reduce((sum, char) => sum + mindCharSize(char), 0)
+          )
+        ) *
+          14 +
+          (node.id === doc.rootId ? 32 : 24)
+      )
+    )
   const ownHeight = (node: StudyNode) =>
     Math.max(
-      64,
+      node.id === doc.rootId ? 48 : node.kind === 'topic' ? 40 : 56,
       mindTitleLines(node.title, node.id === doc.rootId ? 14 : 12).length * 18 +
         (node.kind === 'topic' ? 24 : 40)
     )
@@ -540,14 +554,16 @@ export function layoutMindmap(doc: StudyDoc): MindLayout {
   measure(doc.rootId)
   const root = doc.nodes.find((n) => n.id === doc.rootId)!
   const rootHeight = ownHeight(root)
-  positions.push({ node: root, x: 0, y: 0, width: 210, height: rootHeight, side: 1 })
+  const rootWidth = ownWidth(root)
+  positions.push({ node: root, x: 0, y: 0, width: rootWidth, height: rootHeight, side: 1 })
   const place = (node: StudyNode, depth: number, y: number, side: number) => {
-    const height = ownHeight(node)
+    const height = ownHeight(node),
+      width = ownWidth(node)
     positions.push({
       node,
-      x: side > 0 ? 210 + 70 + (depth - 1) * 260 : -260 * depth,
+      x: side > 0 ? rootWidth + 64 + (depth - 1) * 260 : -64 - width - (depth - 1) * 260,
       y: y - height / 2,
-      width: 190,
+      width,
       height,
       side
     })

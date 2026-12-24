@@ -155,9 +155,10 @@
           >
           <div v-if="document.kind !== 'review'" class="planning-view-tools"
             ><ElSegmented v-model="view" :options="views" /><ElSpace wrap
-              ><ElButton v-if="view === 'mindmap'" size="small" @click="addNode(false)"
-                >添加子主题</ElButton
-              ><ElButton v-else-if="view !== 'week'" size="small" @click="promptTask"
+              ><ElButton
+                v-if="view !== 'week' && view !== 'mindmap'"
+                size="small"
+                @click="promptTask"
                 >添加学习目标</ElButton
               ></ElSpace
             ></div
@@ -171,6 +172,8 @@
             :has-more="reviews.length < totalReviews"
             :upload-image="uploadImage"
             @replace="commit"
+            @create-topic="createMindTopic"
+            @clean-empty="clearEmptyTopics"
             @patch="patchNode"
             @select="selectedId = $event"
             @add="addNode"
@@ -204,7 +207,8 @@
             @select="selectedId = $event"
             @patch="patchNode"
             @reparent="reparent"
-            @add="addNode"
+            @create-topic="createMindTopic"
+            @clean-empty="clearEmptyTopics"
             @reset-layout="resetMindmapLayout"
             @remove="removeBranch"
             @save="saveDocument"
@@ -577,7 +581,13 @@
   } from '@/utils/bigo/study-week'
   import { newDailyStudyReview } from '@/utils/bigo/study-review'
   import {
-    addStudyNode,
+    draftMindTopic,
+    insertMindTopic,
+    emptyMindTopicIds,
+    cleanEmptyMindTopics,
+    type MindTopicCreate
+  } from '@/utils/bigo/mindmap-interactions'
+  import {
     cloneStudyDoc,
     createExamTemplate,
     deleteStudyBranch,
@@ -986,19 +996,60 @@
   const patchNode = (id: string, patch: Partial<StudyNode>) => {
     if (document.value) commit(patchStudyNode(document.value, id, patch))
   }
-  const addNode = (sibling: boolean) => {
+  const createMindTopic = (payload: MindTopicCreate) => {
     if (!document.value) return
     try {
-      const result = addStudyNode(
+      commit(insertMindTopic(document.value, payload, payload.title))
+      selectedId.value = payload.id
+    } catch (error) {
+      ElMessage.warning(error instanceof Error ? error.message : '主题未添加')
+    }
+  }
+  const addNode = async (sibling: boolean) => {
+    if (!document.value) return
+    const id = currentId.value,
+      user = owner.value
+    try {
+      const draft = draftMindTopic(
         document.value,
         selectedId.value || document.value.rootId,
         sibling
       )
-      commit(result.document)
-      selectedId.value = result.id
-      if (document.value.kind !== 'review') editNode(result.id)
+      const { value } = await ElMessageBox.prompt(
+        '先写下主题名称，再添加到大纲。',
+        sibling ? '添加同级主题' : '添加子主题',
+        {
+          inputPlaceholder: '例如：函数与极限',
+          inputValidator: (value) => !!value?.trim() && Array.from(value.trim()).length <= 140,
+          confirmButtonText: '添加',
+          cancelButtonText: '取消'
+        }
+      )
+      if (!disposed && owner.value === user && currentId.value === id)
+        createMindTopic({ ...draft, title: value.trim() })
     } catch (error) {
-      ElMessage.warning(String(error))
+      if (error instanceof Error) ElMessage.warning(error.message)
+    }
+  }
+  const clearEmptyTopics = async () => {
+    if (!document.value) return
+    const count = emptyMindTopicIds(document.value).size,
+      id = currentId.value,
+      user = owner.value
+    if (!count) return
+    try {
+      await ElMessageBox.confirm(
+        `整理 ${count} 个没有笔记或实际内容的占位主题？中心主题、有笔记的主题和有内容的分支会保留，可撤销。`,
+        '整理空白主题',
+        { confirmButtonText: '整理', cancelButtonText: '保留' }
+      )
+      if (disposed || owner.value !== user || currentId.value !== id || !document.value) return
+      const next = cleanEmptyMindTopics(document.value)
+      commit(next)
+      if (!next.nodes.some((n) => n.id === selectedId.value)) selectedId.value = next.rootId
+      void saveDocument()
+    } catch {
+      /* Cancel leaves the original document untouched. */
     }
   }
   const reparent = (id: string, parent: string) => {

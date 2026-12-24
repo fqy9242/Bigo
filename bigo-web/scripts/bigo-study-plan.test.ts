@@ -220,6 +220,7 @@ const keyboard = actual(
   'keyDown',
   {
     emit: (...a: any[]) => events.push(a),
+    beginTopic: (sibling: boolean) => events.push(['add', sibling]),
     props: { selectedId: 'task' },
     cancelPointer: () => {},
     finishRename: () => {},

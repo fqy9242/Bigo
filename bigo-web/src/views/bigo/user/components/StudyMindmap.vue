@@ -1,30 +1,39 @@
 <template>
   <div class="mindmap-shell">
     <div class="mindmap-tools">
-      <ElSegmented
-        v-model="dragMode"
-        size="small"
-        :options="[
-          { label: '移动位置', value: 'move' },
-          { label: '调整层级', value: 'reparent' }
-        ]"
-        aria-label="拖动方式"
-      />
-      <ElButton size="small" @click="emit('add', false)">子主题 · Tab</ElButton
-      ><ElButton size="small" @click="emit('add', true)">同级主题 · Enter</ElButton>
-      <ElButton size="small" @click="startRename(selectedId)">编辑文字</ElButton
-      ><ElButton size="small" @click="emit('edit')">主题详情</ElButton>
-      <span class="mindmap-spacer" /><ElButton size="small" @click="zoomAt(zoom / 1.2)">−</ElButton
-      ><span class="mindmap-scale">{{ Math.round(zoom * 100) }}%</span
-      ><ElButton size="small" @click="zoomAt(zoom * 1.2)">＋</ElButton
-      ><ElButton size="small" @click="fit">适应画布</ElButton>
-      <ElButton size="small" @click="emit('reset-layout')">自动布局</ElButton>
+      <ElButton size="small" type="primary" plain @click="beginTopic(false)"
+        >＋ 子主题 <kbd>Tab</kbd></ElButton
+      >
+      <ElButton size="small" @click="beginTopic(true)">同级主题 <kbd>Enter</kbd></ElButton>
+      <ElButton size="small" @click="openDetails">笔记</ElButton>
+      <ElDropdown @command="menuCommand"
+        ><ElButton size="small">更多</ElButton
+        ><template #dropdown
+          ><ElDropdownMenu>
+            <ElDropdownItem command="rename">编辑名称 · F2</ElDropdownItem>
+            <ElDropdownItem command="layout">自动排版</ElDropdownItem>
+            <ElDropdownItem command="mode">{{
+              dragMode === 'move' ? '切换为调整层级' : '切换为自由移动'
+            }}</ElDropdownItem>
+            <ElDropdownItem v-if="emptyCount" command="cleanup" divided
+              >整理 {{ emptyCount }} 个空白主题</ElDropdownItem
+            >
+          </ElDropdownMenu></template
+        ></ElDropdown
+      >
+      <ElTag v-if="dragMode === 'reparent'" size="small" closable @close="dragMode = 'move'"
+        >调整层级中</ElTag
+      >
+      <span class="mindmap-spacer" />
+      <ElButton v-if="emptyCount" size="small" text @click="emit('clean-empty')"
+        >整理空白（{{ emptyCount }}）</ElButton
+      >
     </div>
     <div
       ref="host"
       class="mindmap-viewport"
       tabindex="0"
-      aria-label="思维导图画布；Tab添加子主题，Enter添加同级主题，F2编辑，Delete删除，Ctrl或Command加Z撤销"
+      aria-label="思维导图画布；Tab子主题，Enter同级，直接输入编辑，方向键选择，Delete删除"
       @pointerdown="startPan"
       @pointermove="movePointer"
       @pointerup="endPointer"
@@ -34,6 +43,7 @@
       @dragstart.prevent
       @wheel.prevent="wheel"
       @keydown="keyDown"
+      @contextmenu.prevent="contextMenu = undefined"
     >
       <div
         class="mindmap-world"
@@ -59,10 +69,11 @@
           draggable="false"
           :class="{
             'is-root': position.node.id === document.rootId,
-            'is-selected': selectedId === position.node.id,
+            'is-selected': activeId === position.node.id,
             'is-drop': dragging?.over === position.node.id,
             'is-dragging': dragging?.id === position.node.id && dragging.moved,
-            'is-done': position.node.status === 'done'
+            'is-done': position.node.status === 'done',
+            'is-editing': editingId === position.node.id
           }"
           :style="{
             left: `${position.x}px`,
@@ -73,21 +84,32 @@
           }"
           @pointerdown.stop="startNode($event, position.node.id)"
           @dblclick.stop="startRename(position.node.id)"
+          @contextmenu.prevent.stop="openContext($event, position.node.id)"
         >
           <textarea
-            v-if="editingId === position.node.id"
+            v-if="activeId === position.node.id"
             :ref="(element) => setEditInput(element, position.node.id)"
             v-model="editText"
             class="mind-node-input"
+            :class="{ 'is-proxy': editingId !== position.node.id }"
             :maxlength="position.node.id === document.rootId ? 120 : 140"
-            aria-label="编辑主题文字"
+            tabindex="-1"
+            :aria-label="
+              editingId === position.node.id
+                ? '编辑主题名称'
+                : `选中${position.node.title}，可直接输入编辑`
+            "
+            placeholder="输入主题名称"
             @pointerdown.stop
             @click.stop
             @dblclick.stop
-            @keydown="renameKeyDown"
-            @blur="finishRename"
+            @contextmenu.stop
+            @beforeinput="beginTyping($event, position.node.id)"
+            @compositionstart="beginTyping($event, position.node.id)"
+            @keydown.stop="editorKeyDown($event, position.node.id)"
+            @blur="finishOnBlur(position.node.id)"
           />
-          <template v-else
+          <template v-if="editingId !== position.node.id"
             ><span class="mind-node-title"
               ><span
                 v-for="(line, index) in mindTitleLines(
@@ -98,7 +120,8 @@
                 class="mind-title-line"
                 >{{ line }}</span
               ></span
-            ><small v-if="position.node.kind !== 'topic'"
+            >
+            <small v-if="position.node.kind !== 'topic'"
               >{{
                 position.node.kind === 'milestone' ? '◇ 里程碑' : statusLabel(position.node.status)
               }}
@@ -106,33 +129,84 @@
             ></template
           >
           <button
+            v-if="activeId === position.node.id && !editingId"
+            class="mind-add"
+            type="button"
+            aria-label="添加子主题"
+            title="添加子主题 · Tab"
+            :style="
+              position.side < 0 && position.node.id !== document.rootId
+                ? { left: '-11px', right: 'auto' }
+                : {}
+            "
+            @pointerdown.stop
+            @click.stop="beginTopic(false)"
+            >＋</button
+          >
+          <button
             v-if="childCounts.get(position.node.id)"
             class="mind-collapse"
             type="button"
             :aria-label="position.node.collapsed ? '展开子主题' : '折叠子主题'"
             @pointerdown.stop
-            @click.stop="emit('patch', position.node.id, { collapsed: !position.node.collapsed })"
-            >{{ position.node.collapsed ? `+${childCounts.get(position.node.id)}` : '−' }}</button
+            @click.stop="toggleFold(position.node.id)"
+            >{{ position.node.collapsed ? `▸ ${childCounts.get(position.node.id)}` : '▾' }}</button
           >
         </div>
+      </div>
+      <div class="mindmap-zoom" @pointerdown.stop @click.stop>
+        <button aria-label="缩小" @click="zoomAt(zoom / 1.2)">−</button
+        ><button title="恢复100%" @click="zoomAt(1)">{{ Math.round(zoom * 100) }}%</button
+        ><button aria-label="放大" @click="zoomAt(zoom * 1.2)">＋</button
+        ><button @click="centerRoot">中心</button><button @click="fit">全图</button>
       </div>
       <div v-if="dragging?.moved" class="mindmap-drag-hint">{{
         dragging.reparenting
           ? dragging.over
-            ? '松开移到绿色主题下'
-            : '拖到其他主题上调整层级；Esc取消'
+            ? '松开移入此主题'
+            : '拖到其他主题上调整层级'
           : '松开保存位置 · Esc取消'
       }}</div>
     </div>
     <footer class="mindmap-help"
-      >拖动主题移动位置（子分支一起移动）· 中心主题或空白处拖动画布 · 调整层级可切换上方模式或按住
-      Alt/Option · Ctrl/⌘ + Z 撤销</footer
+      >Tab 子主题 · Enter 同级 · 直接输入或双击编辑 · 方向键选择 · Alt/Option 拖动改层级</footer
+    >
+    <Teleport to="body"
+      ><div
+        v-if="contextMenu"
+        class="mindmap-context-menu"
+        role="menu"
+        :style="{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }"
+        @pointerdown.stop
+        @keydown.esc.stop.prevent="contextMenu = undefined"
+      >
+        <button role="menuitem" @click="menuCommand('child')">添加子主题 <kbd>Tab</kbd></button
+        ><button role="menuitem" @click="menuCommand('sibling')">添加同级 <kbd>Enter</kbd></button>
+        <button role="menuitem" @click="menuCommand('rename')">编辑名称 <kbd>F2</kbd></button
+        ><button role="menuitem" @click="menuCommand('notes')">笔记 / 详情</button>
+        <button
+          role="menuitem"
+          :disabled="contextMenu.id === document.rootId"
+          class="is-danger"
+          @click="menuCommand('remove')"
+          >删除分支 <kbd>Del</kbd></button
+        >
+      </div></Teleport
     >
   </div>
 </template>
 
 <script setup lang="ts">
   import { useEventListener } from '@vueuse/core'
+  import { ElMessage } from 'element-plus'
+  import {
+    draftMindTopic,
+    previewMindTopic,
+    emptyMindTopicIds,
+    mindNeighbor,
+    type MindTopicDraft,
+    type MindTopicCreate
+  } from '@/utils/bigo/mindmap-interactions'
   import {
     layoutMindmap,
     mindTitleLines,
@@ -146,22 +220,44 @@
     (event: 'select', id: string): void
     (event: 'patch', id: string, patch: Partial<StudyNode>): void
     (event: 'reparent', id: string, parentId: string): void
-    (event: 'add', sibling: boolean): void
     (event: 'remove'): void
     (event: 'save'): void
     (event: 'undo'): void
     (event: 'redo'): void
     (event: 'edit'): void
     (event: 'reset-layout'): void
+    (event: 'create-topic', payload: MindTopicCreate): void
+    (event: 'clean-empty'): void
   }>()
   const host = ref<HTMLElement>()
   const editInput = ref<HTMLTextAreaElement>()
-  const layout = computed(() => layoutMindmap(props.document))
-  const zoom = ref(1),
-    pan = reactive({ x: 0, y: 0 })
+  const pendingTopic = ref<MindTopicDraft>()
   const editingId = ref(''),
     editText = ref('')
+  const activeId = computed(
+    () =>
+      pendingTopic.value?.id ||
+      (props.document.nodes.some((n) => n.id === props.selectedId)
+        ? props.selectedId
+        : props.document.rootId)
+  )
+  const canvasDocument = computed(() => {
+    const doc = previewMindTopic(props.document, pendingTopic.value, editText.value)
+    return editingId.value && !pendingTopic.value
+      ? {
+          ...doc,
+          nodes: doc.nodes.map((node) =>
+            node.id === editingId.value ? { ...node, title: editText.value.trim() || '主题' } : node
+          )
+        }
+      : doc
+  })
+  const layout = computed(() => layoutMindmap(canvasDocument.value))
+  const zoom = ref(1),
+    pan = reactive({ x: 0, y: 0 })
   const dragMode = ref('move')
+  const contextMenu = ref<{ id: string; x: number; y: number }>()
+  const emptyCount = computed(() => emptyMindTopicIds(props.document).size)
   const dragging = ref<{
     id: string
     x: number
@@ -188,12 +284,13 @@
   })
   const childCounts = computed(() => {
     const map = new Map<string, number>()
-    for (const n of props.document.nodes) map.set(n.parentId, (map.get(n.parentId) || 0) + 1)
+    for (const n of canvasDocument.value.nodes) map.set(n.parentId, (map.get(n.parentId) || 0) + 1)
     return map
   })
   const statusLabel = (status: string) =>
     ({ pending: '未开始', doing: '进行中', done: '已完成', paused: '暂停' })[status] || ''
   const fit = async () => {
+    finishRename()
     await nextTick()
     if (!host.value) return
     zoom.value = Math.max(
@@ -207,6 +304,15 @@
     pan.x = (host.value.clientWidth - layout.value.width * zoom.value) / 2
     pan.y = (host.value.clientHeight - layout.value.height * zoom.value) / 2
   }
+  const centerRoot = async () => {
+    await nextTick()
+    if (!host.value) return
+    const root = layout.value.positions.find((p) => p.node.id === props.document.rootId)
+    if (!root) return
+    zoom.value = 1
+    pan.x = host.value.clientWidth / 2 - root.x - root.width / 2
+    pan.y = host.value.clientHeight / 2 - root.y - root.height / 2
+  }
   const zoomAt = (
     value: number,
     x = (host.value?.clientWidth || 800) / 2,
@@ -219,18 +325,19 @@
     zoom.value = next
   }
   const setEditInput = (element: unknown, id: string) => {
-    if (editingId.value === id)
+    if (editingId.value === id || activeId.value === id)
       editInput.value = (element || undefined) as HTMLTextAreaElement | undefined
   }
   const cancelRename = () => {
     editingId.value = ''
-    editInput.value = undefined
+    editText.value = ''
+    pendingTopic.value = undefined
   }
   const startRename = async (id: string) => {
     cancelPointer()
     if (editingId.value !== id) {
       finishRename()
-      const node = props.document.nodes.find((n) => n.id === id)
+      const node = canvasDocument.value.nodes.find((n) => n.id === id)
       if (!node) return
       emit('select', id)
       editingId.value = id
@@ -245,14 +352,31 @@
     const id = editingId.value
     if (!id) return false
     const title = editText.value.trim(),
+      draft = pendingTopic.value,
       node = props.document.nodes.find((n) => n.id === id)
     cancelRename()
+    if (draft?.id === id) {
+      if (!title) return false
+      emit('create-topic', { ...draft, title })
+      return true
+    }
     if (!title || !node || title === node.title) return false
     emit('patch', id, { title })
     return true
   }
   const renameKeyDown = (event: KeyboardEvent) => {
     if (event.isComposing || event.keyCode === 229) return
+    if (
+      event.repeat &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      (event.key === 'Enter' || event.key === 'Tab')
+    ) {
+      event.preventDefault()
+      event.stopPropagation()
+      return
+    }
     if (event.key === 'Escape') {
       event.preventDefault()
       event.stopPropagation()
@@ -267,10 +391,108 @@
       event.preventDefault()
       event.stopPropagation()
       if (finishRename()) emit('save')
+      void nextTick().then(() => focusCanvas())
+    } else if (
+      event.key === 'Tab' &&
+      !event.shiftKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey
+    ) {
+      event.preventDefault()
+      event.stopPropagation()
+      if (pendingTopic.value && !editText.value.trim()) return
+      finishRename()
+      void nextTick().then(() => beginTopic(false))
+    } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+      event.preventDefault()
+      event.stopPropagation()
+      finishRename()
+      emit('save')
     }
   }
-  const focusCanvas = () => {
-    if (!editingId.value) host.value?.focus({ preventScroll: true })
+  const finishOnBlur = (id: string) => {
+    if (editingId.value === id) finishRename()
+  }
+  const toggleFold = (id: string) => {
+    const node = props.document.nodes.find((n) => n.id === id)
+    if (node) {
+      emit('select', id)
+      emit('patch', id, { collapsed: !node.collapsed })
+    }
+  }
+  const beginTyping = (event: InputEvent | CompositionEvent, id = activeId.value) => {
+    if (id !== activeId.value) return
+    if (editingId.value) return
+    if (event.type === 'beforeinput' && !(event as InputEvent).inputType?.startsWith('insert'))
+      return
+    editingId.value = activeId.value
+    editText.value = ''
+  }
+  const editorKeyDown = (event: KeyboardEvent, id = activeId.value) => {
+    if (id !== activeId.value) return
+    if (editingId.value) renameKeyDown(event)
+    else keyDown(event, true)
+  }
+  const focusCanvas = (event?: Event) => {
+    if (editingId.value) return
+    const touch =
+      (event && 'pointerType' in event && event.pointerType === 'touch') ||
+      (event?.type === 'click' && window.matchMedia?.('(pointer: coarse)')?.matches)
+    const input = !touch && !dragging.value?.moved && !panning?.moved ? editInput.value : undefined
+    ;(input || host.value)?.focus({ preventScroll: true })
+  }
+  const beginTopic = async (sibling: boolean) => {
+    contextMenu.value = undefined
+    if (pendingTopic.value && !editText.value.trim()) {
+      editInput.value?.focus()
+      return
+    }
+    if (editingId.value) {
+      finishRename()
+      await nextTick()
+    }
+    try {
+      const draft = draftMindTopic(props.document, activeId.value, sibling)
+      cancelPointer()
+      pendingTopic.value = draft
+      editingId.value = draft.id
+      editText.value = ''
+      await startRename(draft.id)
+    } catch (error) {
+      ElMessage.warning(error instanceof Error ? error.message : '请检查主题层级')
+    }
+  }
+  const openDetails = async () => {
+    finishRename()
+    await nextTick()
+    emit('edit')
+  }
+  const openContext = (event: MouseEvent, id: string) => {
+    finishRename()
+    emit('select', id)
+    contextMenu.value = {
+      id,
+      x: Math.max(8, Math.min(event.clientX, window.innerWidth - 196)),
+      y: Math.max(8, Math.min(event.clientY, window.innerHeight - 226))
+    }
+  }
+  const menuCommand = async (command: string) => {
+    const id = contextMenu.value?.id || activeId.value
+    contextMenu.value = undefined
+    if (command === 'child') return void beginTopic(false)
+    if (command === 'sibling') return void beginTopic(true)
+    if (command === 'rename') return void startRename(id)
+    if (command === 'notes') return void openDetails()
+    if (command === 'remove') return void emit('remove')
+    if (command === 'mode') {
+      dragMode.value = dragMode.value === 'move' ? 'reparent' : 'move'
+      return
+    }
+    finishRename()
+    await nextTick()
+    if (command === 'layout') emit('reset-layout')
+    if (command === 'cleanup') emit('clean-empty')
   }
   const startNode = (event: PointerEvent, id: string) => {
     if (event.button !== 0 || event.isPrimary === false) return
@@ -335,7 +557,7 @@
         if (Math.hypot(event.clientX - panning.startX, event.clientY - panning.startY) <= 6) return
         panning.moved = true
         capturePointer(event)
-        focusCanvas()
+        focusCanvas(event)
       }
       event.preventDefault()
       pan.x = panning.x + event.clientX - panning.startX
@@ -346,7 +568,7 @@
     if (!drag.moved && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) > 6) {
       drag.moved = true
       capturePointer(event)
-      focusCanvas()
+      focusCanvas(event)
     }
     if (!drag.moved) return
     event.preventDefault()
@@ -424,7 +646,13 @@
       pan.y -= event.deltaY
     }
   }
-  const keyDown = (event: KeyboardEvent) => {
+  const keyDown = (event: KeyboardEvent, fromProxy = false) => {
+    if (event.isComposing || event.keyCode === 229) return
+    const structural = !event.ctrlKey && !event.metaKey && !event.altKey
+    if (event.repeat && structural && ['Tab', 'Enter', 'Delete', 'Backspace'].includes(event.key)) {
+      event.preventDefault()
+      return
+    }
     if (event.key === 'Escape') {
       cancelPointer()
       return
@@ -435,17 +663,26 @@
       emit('save')
       return
     }
-    if ((event.target as HTMLElement).matches('input,textarea,[contenteditable=true]')) return
-    if (event.key === 'Tab') {
+    if (
+      (event.target as HTMLElement).matches('input,textarea,[contenteditable=true]') &&
+      !fromProxy
+    )
+      return
+    if (event.key === 'Tab' && structural && !event.shiftKey) {
       event.preventDefault()
-      emit('add', false)
-    } else if (event.key === 'Enter') {
+      void beginTopic(false)
+    } else if (event.key === 'Enter' && structural && !event.shiftKey) {
       event.preventDefault()
-      emit('add', true)
+      void beginTopic(true)
     } else if (event.key === 'F2' || event.key === ' ') {
       event.preventDefault()
-      void startRename(props.selectedId)
-    } else if (event.key === 'Delete' || event.key === 'Backspace') {
+      void startRename(activeId.value)
+    } else if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
+      event.preventDefault()
+      const id = mindNeighbor(layout.value, activeId.value, event.key)
+      emit('select', id)
+      void nextTick().then(() => focusCanvas())
+    } else if ((event.key === 'Delete' || event.key === 'Backspace') && structural) {
       event.preventDefault()
       emit('remove')
     } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
@@ -474,37 +711,43 @@
     () => props.document.rootId,
     () => {
       cancelRename()
+      editInput.value = undefined
       cancelPointer()
-      void fit()
+      contextMenu.value = undefined
+      void centerRoot()
     }
   )
-  watch(
-    () => props.selectedId,
-    async () => {
-      await nextTick()
-      if (dragging.value || panning) return
-      const p = layout.value.positions.find((p) => p.node.id === props.selectedId)
-      if (!p || !host.value) return
-      const x = p.x * zoom.value + pan.x,
-        y = p.y * zoom.value + pan.y
-      if (
-        x < 20 ||
-        y < 20 ||
-        x + p.width * zoom.value > host.value.clientWidth - 20 ||
-        y + p.height * zoom.value > host.value.clientHeight - 20
-      ) {
-        pan.x = host.value.clientWidth / 2 - (p.x + p.width / 2) * zoom.value
-        pan.y = host.value.clientHeight / 2 - (p.y + p.height / 2) * zoom.value
-      }
+  watch(activeId, async () => {
+    await nextTick()
+    if (dragging.value || panning) return
+    const p = layout.value.positions.find((p) => p.node.id === activeId.value)
+    if (!p || !host.value) return
+    const x = p.x * zoom.value + pan.x,
+      y = p.y * zoom.value + pan.y
+    if (
+      x < 20 ||
+      y < 20 ||
+      x + p.width * zoom.value > host.value.clientWidth - 20 ||
+      y + p.height * zoom.value > host.value.clientHeight - 20
+    ) {
+      pan.x = host.value.clientWidth / 2 - (p.x + p.width / 2) * zoom.value
+      pan.y = host.value.clientHeight / 2 - (p.y + p.height / 2) * zoom.value
     }
-  )
+  })
   onMounted(() => {
-    void fit()
+    void centerRoot().then(() => {
+      if (window.matchMedia('(pointer: fine)').matches) focusCanvas()
+      else host.value?.focus({ preventScroll: true })
+    })
   })
   useEventListener(window, 'pointermove', movePointer, { passive: false })
   useEventListener(window, 'pointerup', endPointer)
   useEventListener(window, 'pointercancel', cancelPointer)
   useEventListener(window, 'blur', cancelPointer)
+  useEventListener(window, 'pointerdown', (event) => {
+    if (contextMenu.value && !(event.target as HTMLElement)?.closest?.('.mindmap-context-menu'))
+      contextMenu.value = undefined
+  })
   onBeforeUnmount(cancelPointer)
 </script>
 
@@ -516,9 +759,9 @@
   .mindmap-tools {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
+    gap: 8px;
     align-items: center;
-    padding: 10px;
+    padding: 12px;
     border-bottom: 1px solid var(--el-border-color-lighter);
   }
 
@@ -526,25 +769,31 @@
     margin-left: 0;
   }
 
+  .mindmap-tools kbd {
+    margin-left: 8px;
+    font-family: inherit;
+    font-size: 10px;
+    font-weight: 400;
+    color: var(--el-text-color-secondary);
+  }
+
   .mindmap-spacer {
     flex: 1;
   }
 
-  .mindmap-scale {
-    min-width: 42px;
-    font-size: 12px;
-    text-align: center;
-  }
-
   .mindmap-viewport {
     position: relative;
-    height: min(64vh, 680px);
-    min-height: 350px;
+    height: min(70vh, 760px);
+    min-height: 420px;
     overflow: hidden;
     touch-action: none;
     cursor: grab;
-    background: radial-gradient(var(--el-border-color) 0.7px, transparent 0.7px) 0 0 / 20px 20px;
+    background: var(--el-bg-color);
     outline: none;
+  }
+
+  .mindmap-viewport:active {
+    cursor: grabbing;
   }
 
   .mindmap-world {
@@ -552,10 +801,6 @@
     top: 0;
     left: 0;
     transform-origin: 0 0;
-  }
-
-  .mindmap-viewport:active {
-    cursor: grabbing;
   }
 
   .mindmap-edges {
@@ -566,8 +811,8 @@
 
   .mindmap-edges path {
     fill: none;
-    stroke: #a4b3c5;
-    stroke-width: 2;
+    stroke: #b4c2d4;
+    stroke-width: 1.6px;
   }
 
   .mind-node {
@@ -575,24 +820,28 @@
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
+    align-items: flex-start;
     justify-content: center;
-    padding: 10px 12px;
+    padding: 8px 12px;
     color: var(--el-text-color-primary);
     cursor: grab;
     user-select: none;
     background: var(--el-bg-color);
-    border: 1px solid var(--el-border-color);
-    border-radius: 8px;
+    border: 1px solid var(--el-border-color-lighter);
+    border-radius: 6px;
   }
 
   .mind-node.is-root {
+    padding: 10px 16px;
     font-weight: 600;
     background: var(--el-color-primary-light-9);
+    border-color: var(--el-color-primary-light-7);
+    border-radius: 8px;
   }
 
   .mind-node.is-selected {
     outline: 2px solid var(--el-color-primary);
-    outline-offset: 2px;
+    outline-offset: 1px;
   }
 
   .mind-node.is-drop {
@@ -610,10 +859,15 @@
   }
 
   .mind-node-title {
-    font-size: 13px;
+    font-size: 14px;
     line-height: 18px;
     overflow-wrap: anywhere;
     white-space: pre-wrap;
+  }
+
+  .mind-title-line {
+    display: block;
+    white-space: pre;
   }
 
   .mind-node small {
@@ -623,44 +877,102 @@
     color: var(--el-text-color-secondary);
   }
 
-  .mind-title-line {
-    display: block;
-    white-space: pre;
-  }
-
   .mind-node-input {
+    position: absolute;
+    inset: 6px 8px;
     box-sizing: border-box;
-    width: 100%;
-    height: 100%;
-    font-size: 13px;
+    width: calc(100% - 16px);
+    height: calc(100% - 12px);
+    padding: 2px 3px;
+    font: inherit;
+    font-size: 14px;
     line-height: 18px;
     color: var(--el-text-color-primary);
     cursor: text;
     resize: none;
     user-select: text;
-    background: var(--el-bg-color);
+    background: transparent;
     border: 0;
     outline: none;
   }
 
+  .mind-node-input.is-proxy {
+    top: 12px;
+    left: 12px;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    pointer-events: none;
+    opacity: 0;
+  }
+
+  .mind-node.is-root .mind-node-input {
+    font-weight: 600;
+  }
+
+  .mind-add {
+    position: absolute;
+    top: 50%;
+    right: -11px;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    font-size: 15px;
+    line-height: 18px;
+    color: white;
+    cursor: pointer;
+    background: var(--el-color-primary);
+    border: 2px solid var(--el-bg-color);
+    border-radius: 50%;
+    transform: translateY(-50%);
+  }
+
   .mind-collapse {
     position: absolute;
-    right: -15px;
-    bottom: -10px;
-    min-width: 25px;
-    height: 22px;
+    right: -10px;
+    bottom: -12px;
+    min-width: 20px;
+    height: 20px;
     padding: 0 4px;
-    font-size: 11px;
+    font-size: 10px;
     color: var(--el-text-color-secondary);
     cursor: pointer;
     background: var(--el-bg-color);
     border: 1px solid var(--el-border-color);
-    border-radius: 11px;
+    border-radius: 10px;
+  }
+
+  .mindmap-zoom {
+    position: absolute;
+    right: 14px;
+    bottom: 14px;
+    display: flex;
+    gap: 2px;
+    align-items: center;
+    padding: 4px;
+    background: var(--el-bg-color);
+    border: 1px solid var(--el-border-color-lighter);
+    border-radius: 8px;
+    box-shadow: 0 2px 10px #00000006;
+  }
+
+  .mindmap-zoom button {
+    padding: 5px 8px;
+    font-size: 12px;
+    color: var(--el-text-color-regular);
+    cursor: pointer;
+    background: transparent;
+    border: 0;
+    border-radius: 4px;
+  }
+
+  .mindmap-zoom button:hover {
+    background: var(--el-fill-color-light);
   }
 
   .mindmap-help {
     padding: 9px 12px;
-    font-size: 12px;
+    font-size: 11px;
     line-height: 1.6;
     color: var(--el-text-color-secondary);
     border-top: 1px solid var(--el-border-color-lighter);
@@ -668,7 +980,7 @@
 
   .mindmap-drag-hint {
     position: absolute;
-    bottom: 16px;
+    bottom: 60px;
     left: 50%;
     padding: 8px 14px;
     font-size: 12px;
@@ -678,5 +990,50 @@
     border-radius: 6px;
     box-shadow: var(--el-box-shadow-light);
     transform: translateX(-50%);
+  }
+
+  .mindmap-context-menu {
+    position: fixed;
+    z-index: 3100;
+    display: grid;
+    width: 184px;
+    padding: 5px;
+    color: var(--el-text-color-primary);
+    background: var(--el-bg-color);
+    border: 1px solid var(--el-border-color-lighter);
+    border-radius: 8px;
+    box-shadow: var(--el-box-shadow-light);
+  }
+
+  .mindmap-context-menu button {
+    display: flex;
+    justify-content: space-between;
+    padding: 9px 10px;
+    font-size: 13px;
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+    background: transparent;
+    border: 0;
+    border-radius: 4px;
+  }
+
+  .mindmap-context-menu button:hover {
+    background: var(--el-fill-color-light);
+  }
+
+  .mindmap-context-menu button:disabled {
+    cursor: default;
+    opacity: 0.4;
+  }
+
+  .mindmap-context-menu button.is-danger {
+    color: var(--el-color-danger);
+  }
+
+  .mindmap-context-menu kbd {
+    font-family: inherit;
+    font-size: 11px;
+    color: var(--el-text-color-secondary);
   }
 </style>

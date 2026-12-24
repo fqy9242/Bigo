@@ -32,7 +32,7 @@
       >只记值得留下的内容。可以是“数学 →
       函数与极限”，也可以直接写一段复盘；不必每天把所有科目填一遍。</p
     >
-    <form class="review-quick-add" @submit.prevent="recordTopic"
+    <form v-if="mode !== 'mindmap'" class="review-quick-add" @submit.prevent="recordTopic"
       ><ElSelect
         v-model="subject"
         filterable
@@ -59,7 +59,8 @@
           @select="(id) => emit('select', id)"
           @patch="(id, patch) => emit('patch', id, patch)"
           @reparent="(id, parent) => emit('reparent', id, parent)"
-          @add="(sibling) => emit('add', sibling)"
+          @create-topic="(payload) => emit('create-topic', payload)"
+          @clean-empty="emit('clean-empty')"
           @remove="emit('remove')"
           @edit="emit('edit', selectedId)"
           @save="emit('save')"
@@ -86,7 +87,7 @@
           ></template
         >
       </div>
-      <div v-if="current" class="review-note">
+      <div v-if="current && mode !== 'mindmap'" class="review-note">
         <div class="review-note-header"
           ><ElInput
             :key="current.id"
@@ -123,6 +124,7 @@
   import StudyMindmap from './StudyMindmap.vue'
   import BigoMarkdownEditor from '@/components/business/bigo-markdown-editor/index.vue'
   import { appendReviewTopic } from '@/utils/bigo/study-review'
+  import type { MindTopicCreate } from '@/utils/bigo/mindmap-interactions'
   import type { StudyDoc, StudyNode } from '@/utils/bigo/study-plan'
   const props = defineProps<{
     document: StudyDoc
@@ -146,6 +148,8 @@
     (e: 'undo'): void
     (e: 'redo'): void
     (e: 'reset-layout'): void
+    (e: 'create-topic', payload: MindTopicCreate): void
+    (e: 'clean-empty'): void
   }>()
   const mode = ref('outline'),
     subject = ref(''),
@@ -257,7 +261,7 @@
   }
 
   .review-workspace.is-map {
-    grid-template-columns: minmax(0, 1.2fr) minmax(280px, 0.8fr);
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .review-outline {

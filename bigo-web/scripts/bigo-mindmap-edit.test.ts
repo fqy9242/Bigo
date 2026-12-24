@@ -57,6 +57,17 @@ const env: Record<string, any> = {
   editText: ref(''),
   editInput: ref<any>(),
   editInputs: ref<any>(),
+  pendingTopic: ref<any>(),
+  activeId: {
+    get value() {
+      return env.props.selectedId
+    }
+  },
+  canvasDocument: {
+    get value() {
+      return env.props.document
+    }
+  },
   dragging: ref<any>(),
   panning: undefined,
   pan: { x: 0, y: 0 },
@@ -152,7 +163,7 @@ assert.equal(captures, 1, '同一次拖动只需捕获一次')
 env.endPointer(pointer(140, 120))
 assert.equal(events.filter((e) => e[0] === 'patch').at(-1)?.[2].offsetX, 40)
 assert.match(descriptor.template!.content, /@dblclick\.stop="startRename/)
-assert.match(descriptor.template!.content, /@keydown="renameKeyDown"/)
+assert.match(descriptor.template!.content, /@keydown\.stop="editorKeyDown/)
 assert.deepEqual(
   compileTemplate({ source: descriptor.template!.content, filename: 'StudyMindmap.vue', id: 'map' })
     .errors,
