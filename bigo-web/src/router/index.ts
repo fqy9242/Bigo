@@ -19,5 +19,5 @@ export function initRouter(app: App<Element>): void {
   app.use(router)
 }
 
-// 主页路径，默认使用菜单第一个有效路径，配置后使用此路径
-export const HOME_PAGE_PATH = '/user/home'
+// 学习概览是固定首页，菜单排序不应改变 Logo 的落点。
+export const HOME_PAGE_PATH = '/user-home'

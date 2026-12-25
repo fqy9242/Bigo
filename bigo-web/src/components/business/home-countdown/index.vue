@@ -24,7 +24,9 @@
             ><span>天</span></template
           >
         </div>
-        <time :datetime="config.targetDate">{{ state.dateLabel }}</time>
+        <time :datetime="config.targetDate"
+          ><ElIcon aria-hidden="true"><Calendar /></ElIcon><span>{{ state.dateLabel }}</span></time
+        >
       </div>
       <p class="countdown-quote">{{ quote }}</p>
       <ElButton
@@ -132,7 +134,7 @@
 </template>
 
 <script setup lang="ts">
-  import { Setting } from '@element-plus/icons-vue'
+  import { Calendar, Setting } from '@element-plus/icons-vue'
   import { ElMessage, ElMessageBox } from 'element-plus'
   import { fetchHomeCountdown, fetchSaveHomeCountdown, fetchResetHomeCountdown } from '@/api/bigo'
   import { useUserStore } from '@/store/modules/user'
@@ -330,39 +332,71 @@
 
   .countdown-card {
     position: relative;
+    box-sizing: border-box;
     display: grid;
-    grid-template-columns: minmax(160px, auto) minmax(0, 1fr);
-    gap: 28px;
-    align-items: center;
-    padding: 22px 56px 22px 24px;
-    background: var(--el-bg-color);
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+    place-items: center center;
+    width: 100%;
+    min-height: 220px;
+    padding: 24px 56px 22px;
+    text-align: center;
+    background:
+      radial-gradient(ellipse at 50% -40%, var(--el-color-primary-light-9), transparent 70%),
+      var(--el-bg-color);
     border: 1px solid var(--el-border-color-lighter);
-    border-radius: 8px;
+    border-radius: 14px;
+    box-shadow: 0 5px 22px #182b4905;
   }
 
   .countdown-goal {
+    display: grid;
+    gap: 8px;
+    justify-items: center;
     min-width: 0;
+    max-width: 100%;
   }
 
   .countdown-title {
-    font-size: 15px;
+    max-width: 100%;
+    padding: 4px 12px;
+    font-size: 13px;
     font-weight: 600;
+    line-height: 1.5;
+    color: var(--el-color-primary);
     overflow-wrap: anywhere;
+    background: var(--el-color-primary-light-9);
+    border-radius: 20px;
   }
 
   .countdown-number {
     display: flex;
+    flex-wrap: wrap;
     gap: 8px;
     align-items: baseline;
-    margin: 6px 0;
+    justify-content: center;
+    margin: 0;
     font-size: 14px;
     font-variant-numeric: tabular-nums;
+    color: var(--el-text-color-secondary);
   }
 
   .countdown-number strong {
-    font-size: 44px;
-    font-weight: 650;
-    line-height: 1.15;
+    max-width: 100%;
+    font-size: clamp(48px, 6vw, 76px);
+    font-weight: 700;
+    line-height: 1.05;
+    color: var(--el-text-color-primary);
+    letter-spacing: -0.045em;
+    overflow-wrap: anywhere;
+  }
+
+  .countdown-goal time {
+    display: inline-flex;
+    gap: 6px;
+    align-items: center;
+    justify-content: center;
+    max-width: 100%;
   }
 
   .countdown-goal time,
@@ -373,27 +407,42 @@
   }
 
   .countdown-quote {
+    max-width: min(620px, 100%);
     margin: 0;
-    font-size: 16px;
-    line-height: 1.9;
+    font-size: 15px;
+    line-height: 1.8;
     color: var(--el-text-color-regular);
     overflow-wrap: anywhere;
   }
 
+  .countdown-quote::before {
+    display: block;
+    width: 28px;
+    height: 2px;
+    margin: 0 auto 10px;
+    content: '';
+    background: var(--el-color-primary-light-7);
+    border-radius: 2px;
+  }
+
   .countdown-settings-button {
     position: absolute;
-    top: 10px;
-    right: 10px;
+    top: 12px;
+    right: 12px;
+    width: 32px;
+    height: 32px;
+    color: var(--el-text-color-secondary);
   }
 
   .countdown-placeholder {
-    display: flex;
+    display: grid;
     gap: 12px;
-    align-items: center;
-    justify-content: space-between;
-    padding: 16px 20px;
+    place-items: center center;
+    min-height: 120px;
+    padding: 22px 36px;
+    text-align: center;
     border: 1px solid var(--el-border-color-lighter);
-    border-radius: 8px;
+    border-radius: 14px;
   }
 
   .countdown-placeholder strong {
@@ -434,7 +483,9 @@
   .countdown-preview {
     display: grid;
     gap: 7px;
+    justify-items: center;
     padding: 14px;
+    text-align: center;
     border: 1px solid var(--el-border-color-light);
     border-radius: 6px;
   }
@@ -469,11 +520,12 @@
     .countdown-card {
       grid-template-columns: minmax(0, 1fr);
       gap: 12px;
-      padding: 18px 48px 18px 18px;
+      min-height: 200px;
+      padding: 24px 44px 20px;
     }
 
     .countdown-number strong {
-      font-size: 36px;
+      font-size: clamp(44px, 12vw, 60px);
     }
 
     .countdown-quote {
@@ -482,7 +534,7 @@
     }
 
     .countdown-placeholder {
-      flex-wrap: wrap;
+      padding: 20px 24px;
     }
   }
 </style>

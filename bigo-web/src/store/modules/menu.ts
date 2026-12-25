@@ -31,7 +31,7 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { AppRouteRecord } from '@/types/router'
-import { getFirstMenuPath } from '@/utils'
+import { getMenuHomePath } from '@/utils'
 import { HOME_PAGE_PATH } from '@/router'
 
 /**
@@ -54,8 +54,7 @@ export const useMenuStore = defineStore('menuStore', () => {
    */
   const setMenuList = (list: AppRouteRecord[]) => {
     menuList.value = list
-    const firstMenuPath = getFirstMenuPath(list)
-    setHomePath(firstMenuPath || HOME_PAGE_PATH)
+    setHomePath(getMenuHomePath(list))
   }
 
   /**
@@ -108,4 +107,3 @@ export const useMenuStore = defineStore('menuStore', () => {
     clearRemoveRouteFns
   }
 })
-

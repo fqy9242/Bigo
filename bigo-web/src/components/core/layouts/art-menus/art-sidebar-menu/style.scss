@@ -9,6 +9,25 @@
     border-right: none !important;
   }
 
+  .logo-home-link,
+  .header {
+    color: inherit;
+    text-decoration: none;
+  }
+
+  .logo-home-link {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .logo-home-link:focus-visible,
+  .header:focus-visible {
+    border-radius: 6px;
+    outline: 2px solid var(--el-color-primary);
+    outline-offset: -3px;
+  }
+
   // 自定义滚动条宽度
   :deep(.el-scrollbar__bar.is-vertical) {
     width: 4px;

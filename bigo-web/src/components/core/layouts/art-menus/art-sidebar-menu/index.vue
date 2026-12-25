@@ -11,7 +11,13 @@
       class="dual-menu-left"
       :style="{ width: dualMenuShowText ? '80px' : '64px', background: getMenuTheme.background }"
     >
-      <ArtLogo class="logo" @click="navigateToHome" />
+      <RouterLink
+        :to="homePath"
+        class="logo-home-link"
+        aria-label="返回首页"
+        @click="handleMenuClose"
+        ><ArtLogo class="logo"
+      /></RouterLink>
 
       <ElScrollbar style="height: calc(100% - 135px)">
         <ul>
@@ -67,9 +73,11 @@
       :style="{ background: getMenuTheme.background }"
     >
       <!-- Logo、系统名称 -->
-      <div
+      <RouterLink
         class="header"
-        @click="navigateToHome"
+        :to="homePath"
+        aria-label="返回首页"
+        @click="handleMenuClose"
         :style="{
           background: getMenuTheme.background
         }"
@@ -85,7 +93,7 @@
         >
           {{ AppConfig.systemInfo.name }}
         </p>
-      </div>
+      </RouterLink>
       <ElScrollbar :style="scrollbarStyle">
         <ElMenu
           :class="'el-menu-' + getMenuTheme.theme"
@@ -146,7 +154,6 @@
   const MENU_CLOSE_WIDTH = MenuWidth.CLOSE
 
   const route = useRoute()
-  const router = useRouter()
   const settingStore = useSettingStore()
 
   const { getMenuOpenWidth, menuType, uniqueOpened, dualMenuShowText, menuOpen, getMenuTheme } =
@@ -256,13 +263,6 @@
   }
 
   const { homePath } = useCommon()
-
-  /**
-   * 导航到首页
-   */
-  const navigateToHome = (): void => {
-    router.push(homePath.value)
-  }
 
   /**
    * 切换菜单显示/隐藏

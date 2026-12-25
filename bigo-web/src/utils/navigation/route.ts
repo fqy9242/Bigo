@@ -83,3 +83,17 @@ export const getFirstMenuPath = (menuList: AppRouteRecord[]): string => {
 
   return ''
 }
+
+/** 学习平台优先回到学习概览；独立管理菜单仍保留自己的合法首页。 */
+export const getMenuHomePath = (menuList: AppRouteRecord[]): string => {
+  const hasStudyHome = (items: AppRouteRecord[]): boolean =>
+    Array.isArray(items) &&
+    items.some(
+      (item) =>
+        item.path === '/user-home' ||
+        item.path === 'user-home' ||
+        item.name === 'UserHome' ||
+        (item.children?.length && hasStudyHome(item.children))
+    )
+  return hasStudyHome(menuList) ? '/user-home' : getFirstMenuPath(menuList) || '/user-home'
+}

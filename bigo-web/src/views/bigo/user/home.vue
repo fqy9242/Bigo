@@ -1,12 +1,12 @@
 <template>
   <div class="user-home-page" data-test="today-workspace">
     <header class="home-heading">
-      <div>
+      <div class="home-heading-copy">
         <span class="home-date">{{ todayLabel }}</span>
         <h1>{{ greeting }}{{ profile?.name ? `，${profile.name}` : '' }}</h1>
         <p>今天先完成最重要的一件事。</p>
       </div>
-      <ElButton text circle aria-label="刷新学习概览" :loading="loading" @click="refreshAll">
+      <ElButton class="home-refresh" text circle aria-label="刷新学习概览" title="刷新学习概览" :loading="loading" @click="refreshAll">
         <ElIcon><Refresh /></ElIcon>
       </ElButton>
     </header>
@@ -566,11 +566,14 @@
 </script>
 
 <style scoped lang="scss">
-  .user-home-page { display: grid; gap: 18px; width: min(1240px, 100%); margin: 0 auto; padding: 24px; color: var(--el-text-color-primary); }
-  .home-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+  .user-home-page { box-sizing: border-box; display: grid; gap: 22px; width: min(1180px, 100%); margin: 0 auto; padding: 26px 28px; color: var(--el-text-color-primary); font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif; }
+  .home-heading { position: relative; display: grid; justify-items: center; padding: 4px 48px 0; text-align: center; }
+  .home-heading-copy { width: 100%; min-width: 0; max-width: 680px; }
+  .home-heading .home-refresh { position: absolute; top: 4px; right: 0; width: 32px; height: 32px; color: var(--el-text-color-secondary); }
+  .home-heading .home-refresh:hover { color: var(--el-color-primary); background: var(--el-color-primary-light-9); }
   .home-date, .section-kicker { color: var(--el-text-color-secondary); font-size: 12px; letter-spacing: .04em; }
-  .home-heading h1 { margin: 6px 0 4px; font-size: 25px; line-height: 1.25; }
-  .home-heading p { margin: 0; color: var(--el-text-color-secondary); font-size: 13px; }
+  .home-heading h1 { margin: 8px 0 6px; font-size: clamp(22px, 2.6vw, 28px); font-weight: 600; line-height: 1.4; letter-spacing: -.02em; overflow-wrap: anywhere; }
+  .home-heading p { margin: 0; color: var(--el-text-color-secondary); font-size: 13px; line-height: 1.7; }
   .today-desk { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(300px, .75fr); overflow: hidden; background: var(--el-bg-color); border: 1px solid var(--el-border-color-lighter); border-radius: 8px; }
   .daily-panel, .note-panel { min-width: 0; padding: 22px 24px; }
   .note-panel { border-left: 1px solid var(--el-border-color-lighter); }

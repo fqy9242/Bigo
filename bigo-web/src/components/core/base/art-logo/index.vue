@@ -1,7 +1,13 @@
 <!-- 系统logo -->
 <template>
   <div class="flex-cc">
-    <img :style="logoStyle" src="@imgs/common/logo.png" alt="logo" class="w-full h-full" />
+    <img
+      :style="logoStyle"
+      src="@imgs/common/logo.png"
+      alt="Bigo 学习平台"
+      :draggable="false"
+      class="w-full h-full"
+    />
   </div>
 </template>
 

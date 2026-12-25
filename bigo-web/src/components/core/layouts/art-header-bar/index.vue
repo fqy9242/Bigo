@@ -16,15 +16,17 @@
     >
       <div class="header-leading flex-c min-w-0 leading-15">
         <!-- 系统信息  -->
-        <div class="flex-c c-p" @click="toHome" v-if="isTopMenu">
+        <RouterLink class="flex-c c-p" :to="homePath" aria-label="返回首页" v-if="isTopMenu">
           <ArtLogo class="pl-4.5" />
           <p v-if="width >= 1400" class="my-0 mx-2 ml-2 text-lg">{{ AppConfig.systemInfo.name }}</p>
-        </div>
+        </RouterLink>
 
-        <ArtLogo
+        <RouterLink
           class="!hidden pl-3.5 overflow-hidden align-[-0.15em] fill-current"
-          @click="toHome"
-        />
+          :to="homePath"
+          aria-label="返回首页"
+          ><ArtLogo
+        /></RouterLink>
 
         <!-- 菜单按钮 -->
         <ArtIconButton
@@ -288,13 +290,6 @@
 
   const { homePath } = useCommon()
   const { refresh } = useCommon()
-
-  /**
-   * 跳转到首页
-   */
-  const toHome = (): void => {
-    router.push(homePath.value)
-  }
 
   /**
    * 刷新页面
