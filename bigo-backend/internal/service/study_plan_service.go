@@ -137,6 +137,12 @@ func normalizeStudyDocument(input dto.StudyDocument) (dto.StudyDocument, int, in
 		if node.OffsetX < -20000 || node.OffsetX > 20000 || node.OffsetY < -20000 || node.OffsetY > 20000 {
 			return fail("导图位置超出范围，请使用自动布局或拖动画布")
 		}
+		if image := node.Image; image != nil {
+			u, err := url.Parse(image.URL)
+			if err != nil || len(image.URL) > 1000 || strings.ContainsAny(image.URL, "\\\r\n\t") || u.User != nil || ((u.Scheme == "https" || u.Scheme == "http") && u.Hostname() == "") || (u.Scheme != "https" && u.Scheme != "http" && !(u.Scheme == "" && strings.HasPrefix(image.URL, "/") && !strings.HasPrefix(image.URL, "//"))) || image.Width < 32 || image.Width > 640 || image.Height < 24 || image.Height > 800 {
+				return fail("节点图片地址或显示尺寸不正确")
+			}
+		}
 		if node.EstimateMinutes < 0 || node.EstimateMinutes > 60000 {
 			return fail("预计时间应为0—60000分钟")
 		}

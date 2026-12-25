@@ -62,6 +62,7 @@ declare namespace Api {
   }
 
   namespace Bigo {
+    interface StudyNodeImage { url: string; width: number; height: number }
     interface StudyNode {
       id: string
       parentId: string
@@ -81,6 +82,7 @@ declare namespace Api {
       offsetX?: number
       offsetY?: number
       link: string
+      image?: StudyNodeImage
     }
     interface StudyDocument {
       version: 1

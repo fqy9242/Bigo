@@ -28,8 +28,23 @@ func (h *StudyPlanHandler) RegisterRoutes(r *gin.RouterGroup) {
 	g.POST("", h.Create)
 	g.POST("/import", h.Import)
 	g.GET("/:planId", h.Get)
+	g.GET("/:planId/images/:nodeId", h.Image)
 	g.PUT("/:planId", h.Save)
 	g.DELETE("/:planId", h.Delete)
+}
+func (h *StudyPlanHandler) Image(c *gin.Context) {
+	id, ok := positivePathID(c, "planId")
+	if !ok {
+		return
+	}
+	data, contentType, err := service.DefaultStudyPlanService.Image(c.Request.Context(), c.GetInt64("userID"), id, c.Param("nodeId"))
+	if err != nil {
+		studyError(c, err)
+		return
+	}
+	c.Header("Cache-Control", "private, no-store")
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Data(http.StatusOK, contentType, data)
 }
 func studyError(c *gin.Context, err error) {
 	code := 400

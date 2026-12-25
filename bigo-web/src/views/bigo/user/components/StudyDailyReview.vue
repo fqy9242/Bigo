@@ -56,6 +56,8 @@
           v-if="mode === 'mindmap'"
           :document="document"
           :selected-id="selectedId"
+          :document-key="documentKey"
+          :upload-image="uploadImage"
           @select="(id) => emit('select', id)"
           @patch="(id, patch) => emit('patch', id, patch)"
           @reparent="(id, parent) => emit('reparent', id, parent)"
@@ -108,6 +110,15 @@
             ? '这里可以写今天的整体总结、遇到的问题和明天的打算。'
             : '给这个知识点补充笔记、例题或疑问。'
         }}</p>
+        <ElImage
+          v-if="current.image"
+          class="review-topic-image"
+          :src="current.image.url"
+          :preview-src-list="[current.image.url]"
+          preview-teleported
+          fit="contain"
+          :draggable="false"
+        />
         <BigoMarkdownEditor
           v-model="notes"
           :min-height="320"
@@ -132,6 +143,7 @@
     history: Api.Bigo.StudyPlan[]
     hasMore: boolean
     uploadImage: (file: File) => Promise<string>
+    documentKey?: string
   }>()
   const emit = defineEmits<{
     (e: 'replace', doc: StudyDoc): void
@@ -292,6 +304,13 @@
 
   .review-note {
     min-width: 0;
+  }
+
+  .review-topic-image {
+    display: block;
+    max-width: 100%;
+    height: 220px;
+    margin-bottom: 16px;
   }
 
   .review-note-header {

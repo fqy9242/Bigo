@@ -7,7 +7,8 @@ import {
   validateStudyDocument,
   type MindLayout,
   type StudyDoc,
-  type StudyNode
+  type StudyNode,
+  type MindImage
 } from './study-plan'
 
 export interface MindTopicDraft {
@@ -18,6 +19,8 @@ export interface MindTopicDraft {
 }
 export interface MindTopicCreate extends MindTopicDraft {
   title: string
+  image?: MindImage
+  select?: boolean
 }
 function stableRootSides(doc: StudyDoc): StudyNode[] {
   let index = 0
@@ -81,11 +84,17 @@ export function previewMindTopic(
   nodes.splice(after < 0 ? nodes.length : after + 1, 0, node)
   return { ...doc, nodes }
 }
-export function insertMindTopic(doc: StudyDoc, draft: MindTopicDraft, title: string): StudyDoc {
+export function insertMindTopic(
+  doc: StudyDoc,
+  draft: MindTopicDraft,
+  title: string,
+  image?: MindImage
+): StudyDoc {
   if (!title.trim()) throw new Error('请输入主题名称')
   if (!doc.nodes.some((n) => n.id === draft.parentId) || doc.nodes.some((n) => n.id === draft.id))
     throw new Error('上级主题已变化，请重新添加')
   const next = previewMindTopic(doc, draft, title)
+  if (image) next.nodes.find((n) => n.id === draft.id)!.image = { ...image }
   const error = validateStudyDocument(next)
   if (error) throw new Error(error)
   return next
@@ -105,6 +114,7 @@ export function emptyMindTopicIds(doc: StudyDoc): Set<string> {
       node.kind === 'topic' &&
       placeholderTitles.has(node.title.trim()) &&
       !node.notes.trim() &&
+      !node.image &&
       !node.link &&
       !node.color &&
       !node.startDate &&

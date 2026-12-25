@@ -1,24 +1,31 @@
 package dto
 
+type StudyNodeImage struct {
+	URL    string `json:"url"`
+	Width  int    `json:"width"`
+	Height int    `json:"height"`
+}
+
 type StudyNode struct {
-	ID              string   `json:"id"`
-	ParentID        string   `json:"parentId"`
-	Title           string   `json:"title"`
-	Kind            string   `json:"kind"`
-	Status          string   `json:"status"`
-	Progress        int      `json:"progress"`
-	StartDate       string   `json:"startDate"`
-	EndDate         string   `json:"endDate"`
-	EstimateMinutes int      `json:"estimateMinutes"`
-	Notes           string   `json:"notes"`
-	Priority        string   `json:"priority"`
-	Collapsed       bool     `json:"collapsed"`
-	DependsOn       []string `json:"dependsOn"`
-	Color           string   `json:"color"`
-	Side            string   `json:"side"`
-	OffsetX         int      `json:"offsetX,omitempty"`
-	OffsetY         int      `json:"offsetY,omitempty"`
-	Link            string   `json:"link"`
+	ID              string          `json:"id"`
+	ParentID        string          `json:"parentId"`
+	Title           string          `json:"title"`
+	Kind            string          `json:"kind"`
+	Status          string          `json:"status"`
+	Progress        int             `json:"progress"`
+	StartDate       string          `json:"startDate"`
+	EndDate         string          `json:"endDate"`
+	EstimateMinutes int             `json:"estimateMinutes"`
+	Notes           string          `json:"notes"`
+	Priority        string          `json:"priority"`
+	Collapsed       bool            `json:"collapsed"`
+	DependsOn       []string        `json:"dependsOn"`
+	Color           string          `json:"color"`
+	Side            string          `json:"side"`
+	OffsetX         int             `json:"offsetX,omitempty"`
+	OffsetY         int             `json:"offsetY,omitempty"`
+	Link            string          `json:"link"`
+	Image           *StudyNodeImage `json:"image,omitempty"`
 }
 
 type StudyDocument struct {

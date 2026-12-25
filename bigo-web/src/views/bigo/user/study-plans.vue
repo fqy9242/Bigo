@@ -84,7 +84,7 @@
                 @click="saveDocument"
                 >保存</ElButton
               ><ElDropdown @command="projectCommand"
-                ><ElButton>更多</ElButton
+                ><ElButton :loading="imageExporting" :disabled="imageExporting">更多</ElButton
                 ><template #dropdown
                   ><ElDropdownMenu
                     ><ElDropdownItem command="settings">规划设置</ElDropdownItem
@@ -171,6 +171,7 @@
             :history="reviews"
             :has-more="reviews.length < totalReviews"
             :upload-image="uploadImage"
+            :document-key="`${owner}:${currentId}`"
             @replace="commit"
             @create-topic="createMindTopic"
             @clean-empty="clearEmptyTopics"
@@ -204,6 +205,8 @@
             :key="currentId"
             :document="document"
             :selected-id="selectedId"
+            :upload-image="uploadImage"
+            :document-key="`${owner}:${currentId}`"
             @select="selectedId = $event"
             @patch="patchNode"
             @reparent="reparent"
@@ -428,6 +431,16 @@
           </ElCollapseItem></ElCollapse
         >
         <ElFormItem label="备注 / 复盘"
+          ><div v-if="nodeDraft.image" class="node-picture-preview"
+            ><ElImage
+              :src="nodeDraft.image.url"
+              :preview-src-list="[nodeDraft.image.url]"
+              preview-teleported
+              fit="contain"
+              :draggable="false"
+            /><ElButton text type="danger" @click="nodeDraft.image = undefined"
+              >移除图片</ElButton
+            ></div
           ><BigoMarkdownEditor
             v-model="nodeDraft.notes"
             :min-height="180"
@@ -565,7 +578,8 @@
     fetchDeleteStudyPlan,
     fetchImportStudyPlan,
     fetchHomeCountdown,
-    fetchUploadImage
+    fetchUploadImage,
+    fetchStudyNodeImage
   } from '@/api/bigo'
   import BigoMarkdownEditor from '@/components/business/bigo-markdown-editor/index.vue'
   import StudyMindmap from './components/StudyMindmap.vue'
@@ -580,6 +594,7 @@
     studyWeekTasks
   } from '@/utils/bigo/study-week'
   import { newDailyStudyReview } from '@/utils/bigo/study-review'
+  import { exportMindmapImageSVG } from '@/utils/bigo/mindmap-images'
   import {
     draftMindTopic,
     insertMindTopic,
@@ -596,7 +611,6 @@
     makeStudyNode,
     newStudyDocument,
     patchStudyNode,
-    renderMindmapSVG,
     reparentStudyNode,
     repairStudyDependencies,
     resetMindmapOffsets,
@@ -999,8 +1013,8 @@
   const createMindTopic = (payload: MindTopicCreate) => {
     if (!document.value) return
     try {
-      commit(insertMindTopic(document.value, payload, payload.title))
-      selectedId.value = payload.id
+      commit(insertMindTopic(document.value, payload, payload.title, payload.image))
+      if (payload.select !== false) selectedId.value = payload.id
     } catch (error) {
       ElMessage.warning(error instanceof Error ? error.message : '主题未添加')
     }
@@ -1204,7 +1218,7 @@
     const node = document.value?.nodes.find((n) => n.id === id)
     if (!node) return
     selectedId.value = id
-    Object.assign(nodeDraft, JSON.parse(JSON.stringify(node)))
+    Object.assign(nodeDraft, { image: undefined }, JSON.parse(JSON.stringify(node)))
     nodeDates.value = node.startDate ? [node.startDate, node.endDate] : []
     nodeHours.value = node.estimateMinutes / 60
     nodeVisible.value = true
@@ -1395,9 +1409,26 @@
     a.click()
     setTimeout(() => URL.revokeObjectURL(url), 10000)
   }
+  const imageExporting = ref(false)
+  const buildExportSVG = async () => {
+    if (!document.value) throw new Error('请先打开导图')
+    if (document.value.nodes.some((node) => node.image) && dirty.value && !(await saveDocument()))
+      throw new Error('请等待当前保存完成后再导出图片')
+    const id = currentId.value,
+      user = owner.value,
+      snapshot = cloneStudyDoc(document.value)
+    const svg = await exportMindmapImageSVG(snapshot, (nodeId) => {
+      if (disposed || currentId.value !== id || owner.value !== user)
+        throw new Error('当前文档已切换')
+      return fetchStudyNodeImage(id, nodeId)
+    })
+    if (disposed || currentId.value !== id || owner.value !== user)
+      throw new Error('当前文档已切换，导出已停止')
+    return svg
+  }
   const exportPNG = async () => {
     if (!document.value) return
-    const svg = renderMindmapSVG(document.value),
+    const svg = await buildExportSVG(),
       match = /width="([\d.]+)" height="([\d.]+)"/.exec(svg)!
     const w = Number(match[1]),
       h = Number(match[2]),
@@ -1429,6 +1460,9 @@
     `${document.value!.title.replace(/[<>:"/\\|?*]/g, '_').slice(0, 80)}_${Date.now()}.${ext}`
   const projectCommand = async (command: string) => {
     if (!document.value) return
+    if (imageExporting.value) return
+    const isImageExport = command === 'svg' || command === 'png'
+    if (isImageExport) imageExporting.value = true
     try {
       if (command === 'settings') return void openCreate('settings')
       if (command === 'copy') return void copyPlan()
@@ -1443,7 +1477,7 @@
       if (command === 'freemind')
         return download(exportStudyFreeMind(document.value), exportName('mm'), 'application/xml')
       if (command === 'svg')
-        return download(renderMindmapSVG(document.value), exportName('svg'), 'image/svg+xml')
+        return download(await buildExportSVG(), exportName('svg'), 'image/svg+xml')
       if (command === 'png') return await exportPNG()
       if (command === 'delete') {
         const id = currentId.value,
@@ -1469,6 +1503,8 @@
       }
     } catch (error) {
       if (error instanceof Error) ElMessage.error(error.message)
+    } finally {
+      if (isImageExport) imageExporting.value = false
     }
   }
   const workspaceKey = (event: KeyboardEvent) => {
@@ -1806,6 +1842,14 @@
   .planning-dialog-body :deep(.el-select),
   .planning-dialog-body :deep(.el-date-editor) {
     width: 100%;
+  }
+  .node-picture-preview {
+    width: 100%;
+  }
+  .node-picture-preview :deep(.el-image) {
+    display: block;
+    height: 180px;
+    max-width: 100%;
   }
 
   .node-resource-link {

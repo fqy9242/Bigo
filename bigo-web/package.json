@@ -7,6 +7,7 @@
     "pnpm": ">=8.8.0"
   },
   "scripts": {
+    "test:bigo:mindmap-images": "tsx scripts/bigo-mindmap-images.test.ts",
     "test:bigo:mindmap-ux": "tsx scripts/bigo-mindmap-ux.test.ts",
     "test:bigo:mindmap-edit": "tsx scripts/bigo-mindmap-edit.test.ts",
     "test:bigo:mindmap-drag": "tsx scripts/bigo-mindmap-drag.test.ts",

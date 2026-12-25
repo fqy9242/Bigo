@@ -6,6 +6,7 @@
       >
       <ElButton size="small" @click="beginTopic(true)">同级主题 <kbd>Enter</kbd></ElButton>
       <ElButton size="small" @click="openDetails">笔记</ElButton>
+      <ElButton size="small" :loading="imageUploading" @click="chooseImages(false)">图片</ElButton>
       <ElDropdown @command="menuCommand"
         ><ElButton size="small">更多</ElButton
         ><template #dropdown
@@ -15,6 +16,13 @@
             <ElDropdownItem command="mode">{{
               dragMode === 'move' ? '切换为调整层级' : '切换为自由移动'
             }}</ElDropdownItem>
+            <ElDropdownItem v-if="selectedImage" command="image-preview" divided
+              >预览图片</ElDropdownItem
+            >
+            <ElDropdownItem v-if="selectedImage" command="image-larger">放大图片</ElDropdownItem>
+            <ElDropdownItem v-if="selectedImage" command="image-smaller">缩小图片</ElDropdownItem>
+            <ElDropdownItem v-if="selectedImage" command="image-replace">替换图片</ElDropdownItem>
+            <ElDropdownItem v-if="selectedImage" command="image-remove">移除图片</ElDropdownItem>
             <ElDropdownItem v-if="emptyCount" command="cleanup" divided
               >整理 {{ emptyCount }} 个空白主题</ElDropdownItem
             >
@@ -25,6 +33,7 @@
         >调整层级中</ElTag
       >
       <span class="mindmap-spacer" />
+      <span v-if="imageUploading" class="mindmap-upload-state">{{ imageUploadText }}</span>
       <ElButton v-if="emptyCount" size="small" text @click="emit('clean-empty')"
         >整理空白（{{ emptyCount }}）</ElButton
       >
@@ -43,6 +52,7 @@
       @dragstart.prevent
       @wheel.prevent="wheel"
       @keydown="keyDown"
+      @paste="pasteImages"
       @contextmenu.prevent="contextMenu = undefined"
     >
       <div
@@ -92,6 +102,13 @@
             v-model="editText"
             class="mind-node-input"
             :class="{ 'is-proxy': editingId !== position.node.id }"
+            :style="
+              position.node.image
+                ? {
+                    height: `${mindTitleLines(position.node.title, position.node.id === document.rootId ? 14 : 12).length * 18 + 4}px`
+                  }
+                : {}
+            "
             :maxlength="position.node.id === document.rootId ? 120 : 140"
             tabindex="-1"
             :aria-label="
@@ -109,7 +126,9 @@
             @keydown.stop="editorKeyDown($event, position.node.id)"
             @blur="finishOnBlur(position.node.id)"
           />
-          <template v-if="editingId !== position.node.id"
+          <div
+            class="mind-node-caption"
+            :style="{ visibility: editingId === position.node.id ? 'hidden' : undefined }"
             ><span class="mind-node-title"
               ><span
                 v-for="(line, index) in mindTitleLines(
@@ -126,8 +145,21 @@
                 position.node.kind === 'milestone' ? '◇ 里程碑' : statusLabel(position.node.status)
               }}
               · {{ position.node.progress }}%</small
-            ></template
+            ></div
           >
+          <img
+            v-if="position.node.image"
+            class="mind-node-picture"
+            :src="position.node.image.url"
+            :style="{
+              width: `${position.node.image.width}px`,
+              height: `${position.node.image.height}px`
+            }"
+            alt="主题图片，点击预览"
+            :draggable="false"
+            @click.stop="openImage(position.node.image.url)"
+            @dblclick.stop="openImage(position.node.image.url)"
+          />
           <button
             v-if="activeId === position.node.id && !editingId"
             class="mind-add"
@@ -169,7 +201,7 @@
       }}</div>
     </div>
     <footer class="mindmap-help"
-      >Tab 子主题 · Enter 同级 · 直接输入或双击编辑 · 方向键选择 · Alt/Option 拖动改层级</footer
+      >Tab 子主题 · Enter 同级 · Ctrl/⌘+V 粘贴截图 · 点击图片预览 · Alt/Option 拖动改层级</footer
     >
     <Teleport to="body"
       ><div
@@ -184,6 +216,13 @@
         ><button role="menuitem" @click="menuCommand('sibling')">添加同级 <kbd>Enter</kbd></button>
         <button role="menuitem" @click="menuCommand('rename')">编辑名称 <kbd>F2</kbd></button
         ><button role="menuitem" @click="menuCommand('notes')">笔记 / 详情</button>
+        <button role="menuitem" @click="menuCommand('image-add')">上传图片</button>
+        <button v-if="selectedImage" role="menuitem" @click="menuCommand('image-preview')"
+          >预览图片</button
+        >
+        <button v-if="selectedImage" role="menuitem" @click="menuCommand('image-remove')"
+          >移除图片</button
+        >
         <button
           role="menuitem"
           :disabled="contextMenu.id === document.rootId"
@@ -193,12 +232,34 @@
         >
       </div></Teleport
     >
+    <input
+      ref="imageInput"
+      type="file"
+      accept="image/png,image/jpeg,image/webp,image/gif"
+      :multiple="!imageReplacing"
+      class="mindmap-file-input"
+      @change="pickImages"
+    />
+    <ElImageViewer
+      v-if="previewImages.length"
+      :url-list="previewImages"
+      teleported
+      :hide-on-click-modal="true"
+      @close="previewImages = []"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
   import { useEventListener } from '@vueuse/core'
   import { ElMessage } from 'element-plus'
+  import {
+    clipboardMindImages,
+    mindImageFileError,
+    readMindImageSize,
+    resizeMindImage,
+    mindImageTitle
+  } from '@/utils/bigo/mindmap-images'
   import {
     draftMindTopic,
     previewMindTopic,
@@ -212,10 +273,17 @@
     mindTitleLines,
     studyBranch,
     translateMindmapBranch,
+    safeMindImage,
+    type MindImage,
     type StudyDoc,
     type StudyNode
   } from '@/utils/bigo/study-plan'
-  const props = defineProps<{ document: StudyDoc; selectedId: string }>()
+  const props = defineProps<{
+    document: StudyDoc
+    selectedId: string
+    documentKey?: string
+    uploadImage?: (file: File) => Promise<string>
+  }>()
   const emit = defineEmits<{
     (event: 'select', id: string): void
     (event: 'patch', id: string, patch: Partial<StudyNode>): void
@@ -230,6 +298,12 @@
     (event: 'clean-empty'): void
   }>()
   const host = ref<HTMLElement>()
+  const imageInput = ref<HTMLInputElement>(),
+    imageUploading = ref(false),
+    imageUploadText = ref(''),
+    imageReplacing = ref(false),
+    previewImages = ref<string[]>([])
+  let disposed = false
   const editInput = ref<HTMLTextAreaElement>()
   const pendingTopic = ref<MindTopicDraft>()
   const editingId = ref(''),
@@ -258,6 +332,9 @@
   const dragMode = ref('move')
   const contextMenu = ref<{ id: string; x: number; y: number }>()
   const emptyCount = computed(() => emptyMindTopicIds(props.document).size)
+  const selectedImage = computed(
+    () => props.document.nodes.find((node) => node.id === activeId.value)?.image
+  )
   const dragging = ref<{
     id: string
     x: number
@@ -474,12 +551,30 @@
     contextMenu.value = {
       id,
       x: Math.max(8, Math.min(event.clientX, window.innerWidth - 196)),
-      y: Math.max(8, Math.min(event.clientY, window.innerHeight - 226))
+      y: Math.max(8, Math.min(event.clientY, window.innerHeight - 300))
     }
   }
   const menuCommand = async (command: string) => {
     const id = contextMenu.value?.id || activeId.value
     contextMenu.value = undefined
+    if (command === 'image-add') return void chooseImages(false)
+    if (command === 'image-replace') return void chooseImages(true)
+    if (command === 'image-preview' && selectedImage.value)
+      return void openImage(selectedImage.value.url)
+    if (command === 'image-remove') {
+      emit('patch', id, { image: undefined })
+      emit('save')
+      return
+    }
+    if (command === 'image-larger' || command === 'image-smaller') {
+      if (selectedImage.value) {
+        emit('patch', id, {
+          image: resizeMindImage(selectedImage.value, command === 'image-larger' ? 1.25 : 0.8)
+        })
+        emit('save')
+      }
+      return
+    }
     if (command === 'child') return void beginTopic(false)
     if (command === 'sibling') return void beginTopic(true)
     if (command === 'rename') return void startRename(id)
@@ -493,6 +588,87 @@
     await nextTick()
     if (command === 'layout') emit('reset-layout')
     if (command === 'cleanup') emit('clean-empty')
+  }
+  const openImage = (url: string) => {
+    previewImages.value = [url]
+  }
+  const chooseImages = (replace: boolean) => {
+    if (!imageUploading.value) {
+      imageReplacing.value = replace
+      if (imageInput.value) imageInput.value.multiple = !replace
+      imageInput.value?.click()
+    }
+  }
+  const pasteImages = (event: ClipboardEvent) => {
+    const files = clipboardMindImages(event.clipboardData)
+    if (!files.length) return
+    event.preventDefault()
+    event.stopPropagation()
+    void insertImages(files, false)
+  }
+  const pickImages = (event: Event) => {
+    const input = event.target as HTMLInputElement,
+      files = Array.from(input.files || [])
+    input.value = ''
+    if (files.length) void insertImages(files, imageReplacing.value)
+  }
+  const insertImages = async (files: File[], replace = false) => {
+    if (imageUploading.value) return void ElMessage.warning('图片正在上传，请稍等')
+    if (!props.uploadImage) return void ElMessage.warning('图片上传尚未就绪')
+    if (files.length > 8) return void ElMessage.warning('一次最多添加8张图片')
+    const invalid = files.map(mindImageFileError).find(Boolean)
+    if (invalid) return void ElMessage.warning(invalid)
+    const key = props.documentKey,
+      root = props.document.rootId,
+      target = activeId.value
+    const sameScope = () => !disposed && props.documentKey === key && props.document.rootId === root
+    const targetExists = () =>
+      pendingTopic.value?.id === target || props.document.nodes.some((node) => node.id === target)
+    imageUploading.value = true
+    let changed = false
+    try {
+      for (let index = 0; index < files.length; index++) {
+        imageUploadText.value = `上传 ${index + 1}/${files.length}`
+        const size = await readMindImageSize(files[index])
+        if (!sameScope() || !targetExists()) return
+        const url = await props.uploadImage(files[index])
+        if (!sameScope() || !targetExists()) return
+        const image: MindImage = { url, ...size }
+        if (!safeMindImage(image)) throw new Error('上传返回的图片地址或尺寸不正确')
+        if (pendingTopic.value?.id === target) {
+          const draft = pendingTopic.value,
+            title = editText.value.trim() || mindImageTitle(files[index])
+          cancelRename()
+          emit('create-topic', { ...draft, title, image })
+        } else {
+          if (editingId.value === target) {
+            finishRename()
+            await nextTick()
+          }
+          const node = props.document.nodes.find((item) => item.id === target)
+          if (!node) return
+          if ((!node.image || replace) && index === 0) emit('patch', target, { image })
+          else {
+            const draft = draftMindTopic(props.document, target, node.kind !== 'topic')
+            emit('create-topic', {
+              ...draft,
+              title: mindImageTitle(files[index]),
+              image,
+              select: activeId.value === target
+            })
+          }
+        }
+        changed = true
+        await nextTick()
+      }
+    } catch (error) {
+      if (sameScope())
+        ElMessage.warning(error instanceof Error ? error.message : '图片添加失败，请重试')
+    } finally {
+      if (changed && sameScope()) emit('save')
+      imageUploading.value = false
+      imageUploadText.value = ''
+    }
   }
   const startNode = (event: PointerEvent, id: string) => {
     if (event.button !== 0 || event.isPrimary === false) return
@@ -748,7 +924,10 @@
     if (contextMenu.value && !(event.target as HTMLElement)?.closest?.('.mindmap-context-menu'))
       contextMenu.value = undefined
   })
-  onBeforeUnmount(cancelPointer)
+  onBeforeUnmount(() => {
+    disposed = true
+    cancelPointer()
+  })
 </script>
 
 <style scoped>
@@ -863,6 +1042,30 @@
     line-height: 18px;
     overflow-wrap: anywhere;
     white-space: pre-wrap;
+  }
+
+  .mind-node-caption {
+    flex: 0 0 auto;
+  }
+
+  .mind-node-picture {
+    display: block;
+    flex: 0 0 auto;
+    align-self: center;
+    margin-top: 8px;
+    cursor: zoom-in;
+    user-select: none;
+    object-fit: contain;
+    border-radius: 4px;
+  }
+
+  .mindmap-file-input {
+    display: none;
+  }
+
+  .mindmap-upload-state {
+    font-size: 12px;
+    color: var(--el-text-color-secondary);
   }
 
   .mind-title-line {

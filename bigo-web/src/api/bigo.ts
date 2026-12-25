@@ -12,6 +12,10 @@ export function fetchStudyPlans(page = 1, size = 100, kind = '') {
 export function fetchStudyPlan(id: number) {
   return request.get<Api.Bigo.StudyPlan>({ url: `/study-plans/${id}` })
 }
+export async function fetchStudyNodeImage(planId: number, nodeId: string): Promise<Blob> {
+  const result = await fetchDailyNoteBinary(`/study-plans/${planId}/images/${encodeURIComponent(nodeId)}`, { method: 'GET' }, 20000, '读取导图图片失败')
+  return result.blob
+}
 export function fetchStudyReviews(date = '', page = 1) {
   return request.get<{ items: Api.Bigo.StudyPlan[]; total: number }>({
     url: '/study-plans',

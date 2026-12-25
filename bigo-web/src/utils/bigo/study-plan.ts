@@ -1,6 +1,7 @@
 import { beijingDate } from './home-countdown'
 export type StudyDoc = Api.Bigo.StudyDocument
 export type StudyNode = Api.Bigo.StudyNode
+export type MindImage = Api.Bigo.StudyNodeImage
 export const STUDY_DAY = 86400000
 export const studyToday = () => beijingDate(new Date())
 export function studyDay(value: string): number | undefined {
@@ -154,6 +155,7 @@ export function validateStudyDocument(doc: StudyDoc): string {
     totalNotes += Array.from(n.notes).length
     if (Array.from(n.notes).length > 12000 || totalNotes > 200000) return '主题备注过长，请拆分文档'
     if (n.color && !/^#[0-9a-fA-F]{6}$/.test(n.color)) return '主题颜色格式错误'
+    if (n.image !== undefined && !safeMindImage(n.image)) return '节点图片地址或显示尺寸不正确'
     if (
       [n.offsetX, n.offsetY].some(
         (value) => value !== undefined && (!Number.isInteger(value) || Math.abs(value) > 20000)
@@ -224,6 +226,19 @@ export function safeStudyLink(value: string): boolean {
   } catch {
     return false
   }
+}
+export function safeMindImage(image: MindImage | undefined): boolean {
+  return (
+    !!image &&
+    typeof image.url === 'string' &&
+    safeStudyLink(image.url) &&
+    Number.isInteger(image.width) &&
+    image.width >= 32 &&
+    image.width <= 640 &&
+    Number.isInteger(image.height) &&
+    image.height >= 24 &&
+    image.height <= 800
+  )
 }
 export function patchStudyNode(doc: StudyDoc, id: string, patch: Partial<StudyNode>): StudyDoc {
   const next = cloneStudyDoc(doc),
@@ -522,6 +537,7 @@ export function layoutMindmap(doc: StudyDoc): MindLayout {
   const ownWidth = (node: StudyNode) =>
     Math.max(
       node.id === doc.rootId ? 180 : node.kind === 'topic' ? 88 : 128,
+      node.image ? node.image.width + (node.id === doc.rootId ? 32 : 24) : 0,
       Math.ceil(
         Math.max(
           ...mindTitleLines(node.title, node.id === doc.rootId ? 14 : 12).map((line) =>
@@ -533,6 +549,7 @@ export function layoutMindmap(doc: StudyDoc): MindLayout {
       )
     )
   const ownHeight = (node: StudyNode) =>
+    (node.image ? node.image.height + 8 : 0) +
     Math.max(
       node.id === doc.rootId ? 48 : node.kind === 'topic' ? 40 : 56,
       mindTitleLines(node.title, node.id === doc.rootId ? 14 : 12).length * 18 +
@@ -555,23 +572,26 @@ export function layoutMindmap(doc: StudyDoc): MindLayout {
   const root = doc.nodes.find((n) => n.id === doc.rootId)!
   const rootHeight = ownHeight(root)
   const rootWidth = ownWidth(root)
-  positions.push({ node: root, x: 0, y: 0, width: rootWidth, height: rootHeight, side: 1 })
-  const place = (node: StudyNode, depth: number, y: number, side: number) => {
+  const rootPosition = { node: root, x: 0, y: 0, width: rootWidth, height: rootHeight, side: 1 }
+  positions.push(rootPosition)
+  const place = (node: StudyNode, y: number, side: number, parent: MindPosition) => {
     const height = ownHeight(node),
-      width = ownWidth(node)
-    positions.push({
+      width = ownWidth(node),
+      gap = parent.node.id === doc.rootId ? 64 : Math.max(64, 260 - parent.width)
+    const position = {
       node,
-      x: side > 0 ? rootWidth + 64 + (depth - 1) * 260 : -64 - width - (depth - 1) * 260,
+      x: side > 0 ? parent.x + parent.width + gap : parent.x - gap - width,
       y: y - height / 2,
       width,
       height,
       side
-    })
+    }
+    positions.push(position)
     const list = node.collapsed ? [] : children.get(node.id) || []
     let cursor = y - (heights.get(node.id) || 64) / 2
     for (const child of list) {
       const h = heights.get(child.id) || 64
-      place(child, depth + 1, cursor + h / 2, side)
+      place(child, cursor + h / 2, side, position)
       cursor += h + 18
     }
   }
@@ -586,7 +606,7 @@ export function layoutMindmap(doc: StudyDoc): MindLayout {
         2
     for (const n of list) {
       const h = heights.get(n.id) || 64
-      place(n, 1, cursor + h / 2, sideIndex ? 1 : -1)
+      place(n, cursor + h / 2, sideIndex ? 1 : -1, rootPosition)
       cursor += h + 18
     }
   })
@@ -625,7 +645,10 @@ const xmlStudy = (text: string) =>
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&apos;')
-export function renderMindmapSVG(doc: StudyDoc): string {
+export function renderMindmapSVG(
+  doc: StudyDoc,
+  embeddedImages: Record<string, string> = {}
+): string {
   const layout = layoutMindmap({
     ...doc,
     nodes: doc.nodes.map((node) => ({ ...node, collapsed: false }))
@@ -638,18 +661,21 @@ export function renderMindmapSVG(doc: StudyDoc): string {
           p.node.id === doc.rootId ? 14 : 12
         )
           .map((line, i) => `<tspan x="${p.x + 12}" dy="${i ? 18 : 0}">${xmlStudy(line)}</tspan>`)
-          .join('')}</text></g>`
+          .join(
+            ''
+          )}</text>${p.node.image ? `<image x="${p.x + (p.width - p.node.image.width) / 2}" y="${p.y + p.height - p.node.image.height - 12}" width="${p.node.image.width}" height="${p.node.image.height}" href="${xmlStudy(embeddedImages[p.node.image.url] || p.node.image.url)}" preserveAspectRatio="xMidYMid meet"/>` : ''}</g>`
     )
     .join('')}</svg>`
 }
 export function exportStudyMarkdown(doc: StudyDoc): string {
+  const rootImage = doc.nodes.find((n) => n.id === doc.rootId)?.image
   return (
-    `# ${doc.title}\n\n${doc.nodes.find((n) => n.id === doc.rootId)?.notes ? doc.nodes.find((n) => n.id === doc.rootId)!.notes + '\n\n' : ''}` +
+    `# ${doc.title}\n\n${rootImage ? `![主题图片](${rootImage.url})\n\n` : ''}${doc.nodes.find((n) => n.id === doc.rootId)?.notes ? doc.nodes.find((n) => n.id === doc.rootId)!.notes + '\n\n' : ''}` +
     studyRows(doc, true)
       .filter((r) => r.depth)
       .map(
         ({ node, depth }) =>
-          `${'  '.repeat(depth - 1)}- ${node.kind !== 'topic' ? `[${node.status === 'done' ? 'x' : ' '}] ` : ''}${node.title.replace(/\n/g, ' ')}${
+          `${'  '.repeat(depth - 1)}- ${node.kind !== 'topic' ? `[${node.status === 'done' ? 'x' : ' '}] ` : ''}${node.title.replace(/\n/g, ' ')}${node.image ? `\n${'  '.repeat(depth)}![主题图片](${node.image.url})` : ''}${
             node.notes
               ? '\n' +
                 node.notes
