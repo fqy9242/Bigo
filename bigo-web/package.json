@@ -7,6 +7,7 @@
     "pnpm": ">=8.8.0"
   },
   "scripts": {
+    "test:bigo:no-demo-notices": "tsx scripts/bigo-no-demo-notifications.test.ts",
     "test:bigo:home-hero": "tsx scripts/bigo-home-hero.test.ts",
     "test:bigo:mindmap-images": "tsx scripts/bigo-mindmap-images.test.ts",
     "test:bigo:mindmap-ux": "tsx scripts/bigo-mindmap-ux.test.ts",
