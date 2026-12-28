@@ -120,6 +120,8 @@ func main() {
 			todoHandler := handler.NewTodoHandler()
 			todoHandler.RegisterRoutes(protectedV1)
 
+			handler.NewMemoryCardHandler().RegisterRoutes(protectedV1)
+
 			studyPlanHandler := handler.NewStudyPlanHandler()
 			studyPlanHandler.RegisterRoutes(protectedV1)
 

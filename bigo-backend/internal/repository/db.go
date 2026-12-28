@@ -80,6 +80,7 @@ func autoMigrate() {
 		&model.LearningDriveFile{},
 		&model.DailyNote{},
 		&model.TodoItem{},
+		&model.MemoryCard{},
 		&model.DailyQuestionConfig{},
 		&model.DailyQuestionAssignment{},
 		&model.SystemEmailSetting{},

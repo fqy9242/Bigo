@@ -111,6 +111,11 @@
     </section>
 
     <section class="quick-grid">
+      <button type="button" class="quick-item memory-entry" @click="router.push({ name: 'UserMemoryCards' })">
+        <span class="quick-icon is-memory"><ElIcon><Postcard /></ElIcon></span>
+        <span class="quick-copy"><strong>记忆卡片</strong><small>{{ memoryHomeText(memorySummary) }}</small></span>
+        <ElIcon class="quick-arrow"><ArrowRight /></ElIcon>
+      </button>
       <button type="button" class="quick-item" @click="router.push({ name: 'UserPlans', query: { review: studyToday() } })">
         <span class="quick-icon is-todo"><ElIcon><Notebook /></ElIcon></span>
         <span class="quick-copy"><strong>每日复盘</strong><small>记下今日所学，整理知识导图</small></span>
@@ -240,7 +245,10 @@
 
 <script setup lang="ts">
   import { useMediaQuery } from '@vueuse/core'
-  import { ArrowRight, Calendar, Check, Collection, DataAnalysis, EditPen, List, Notebook, Refresh, Setting, Timer, Warning } from '@element-plus/icons-vue'
+  import { ArrowRight, Calendar, Check, Collection, DataAnalysis, EditPen, List, Notebook, Postcard, Refresh, Setting, Timer, Warning } from '@element-plus/icons-vue'
+  import { fetchMemorySummary, type MemorySummary } from '@/api/memory-cards'
+  import { useMemoryDay } from '@/composables/useMemoryDay'
+  import { memoryHomeText } from '@/utils/bigo/memory-cards'
   import BigoTodoCenter from '@/components/business/bigo-todo-center/index.vue'
   import HomeCountdown from '@/components/business/home-countdown/index.vue'
   import { useUserStore } from '@/store/modules/user'
@@ -279,6 +287,20 @@
   const todayNote = ref<Api.Bigo.DailyNote>()
   const todos = ref<Api.Bigo.TodoItem[]>([])
   const todoVisible = ref(false)
+  const memorySummary = ref<MemorySummary>()
+  const memoryDay = useMemoryDay()
+  let memoryRequest = 0
+  async function refreshMemorySummary() {
+    const version = ++memoryRequest
+    const owner = userStore.info.userId
+    const summary = await fetchMemorySummary().catch(() => undefined)
+    if (version === memoryRequest && owner === userStore.info.userId) memorySummary.value = summary
+  }
+  watch(memoryDay, refreshMemorySummary)
+  watch(() => userStore.info.userId, (owner) => {
+    memorySummary.value = undefined
+    if (owner) void refreshMemorySummary()
+  })
   const dailyToday = ref<Api.Bigo.DailyQuestionToday>()
   const dailyError = ref('')
   const configVisible = ref(false)
@@ -368,6 +390,7 @@
 
   async function refreshAll(): Promise<void> {
     countdownRefreshToken.value++
+    void refreshMemorySummary()
     loading.value = true
     const results = await Promise.allSettled([
       fetchHomeStats(), fetchProfile(), fetchStatsAnalysis(), fetchBankList('all'), fetchWrongBooks(), fetchDailyNotes(todayDate()), fetchTodos()
@@ -609,6 +632,11 @@
   .quick-icon.is-warning { color: #b7791f; background: #fff7df; }
   .quick-icon.is-bank { color: var(--el-color-primary); background: var(--el-color-primary-light-9); }
   .quick-icon.is-todo { color: #0f766e; background: #e7f6f3; }
+  .quick-icon.is-memory { color: #6554c0; background: #f0edff; }
+  @media (prefers-reduced-motion: no-preference) {
+    .is-memory .el-icon { transition: transform .22s ease; }
+    .memory-entry:hover .el-icon:first-child { transform: rotate(-8deg) scale(1.1); }
+  }
   .quick-copy { display: grid; gap: 4px; min-width: 0; flex: 1; }
   .quick-copy strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .quick-copy small { color: var(--el-text-color-secondary); font-size: 12px; }

@@ -95,6 +95,18 @@ export const bigoUserRoutes: AppRouteRecord[] = [
     }
   },
   {
+    path: '/user-memory-cards',
+    name: 'UserMemoryCards',
+    component: '/bigo/user/memory-cards',
+    meta: {
+      title: '记忆卡片',
+      icon: 'ri:stack-line',
+      isHide: true,
+      activePath: '/user-home',
+      roles: ['R_USER', 'R_ADMIN', 'R_SUPER']
+    }
+  },
+  {
     path: '/user-daily-notes',
     name: 'UserDailyNotes',
     component: '/bigo/user/daily-notes',
