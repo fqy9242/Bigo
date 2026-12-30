@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"bigo-backend-go/internal/config"
 	"bigo-backend-go/internal/model"
@@ -156,5 +157,77 @@ func TestBotImportStatusAndRedaction(t *testing.T) {
 	}
 	if !strings.Contains(botOCRReason(context.DeadlineExceeded), "超时") {
 		t.Fatal("missing deadline classification")
+	}
+}
+
+func TestWeixinResumeDoesNotBlockStartupOrOtherBindings(t *testing.T) {
+	mock := newTaskTestDB(t)
+	mock.MatchExpectationsInOrder(false)
+	mock.ExpectQuery("SELECT .*FROM .weixin_bot_binding. WHERE active").WithArgs(true).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1).AddRow(2))
+	svc := &WeixinBotService{client: newWXClient(), workers: make(map[int64]context.CancelFunc)}
+	svc.key = "unit-test"
+	for _, id := range []int64{1, 2} {
+		sealed, err := svc.seal(wxScope(id, "bot", "token"), "fixture")
+		if err != nil {
+			t.Fatal(err)
+		}
+		mock.ExpectQuery("SELECT b.*FROM weixin_bot_binding AS b JOIN user_account").WithArgs(id, true, 1).
+			WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "bot_id", "base_url", "token_cipher"}).
+				AddRow(id, id, "bot", wxBase, sealed))
+		mock.ExpectQuery("SELECT .*FROM .study_bot_event.").WithArgs(wxApp, id, "pending", 1).
+			WillReturnRows(sqlmock.NewRows([]string{"id"}))
+	}
+	polling := make(chan string, 2)
+	svc.client.http.Transport = botTestTransport(func(req *http.Request) (*http.Response, error) {
+		polling <- req.URL.Path
+		<-req.Context().Done()
+		return nil, req.Context().Err()
+	})
+	returned := make(chan struct{})
+	go func() {
+		svc.resume()
+		close(returned)
+	}()
+	// Stop both workers before the shared test database is restored, even
+	// if a regression starts the second one only after the first exits.
+	t.Cleanup(func() {
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			svc.mu.Lock()
+			for _, stop := range svc.workers {
+				stop()
+			}
+			idle := len(svc.workers) == 0
+			svc.mu.Unlock()
+			select {
+			case <-returned:
+				if idle {
+					return
+				}
+			default:
+			}
+			time.Sleep(time.Millisecond)
+		}
+		t.Error("Weixin workers did not stop")
+	})
+	timeout := time.After(2 * time.Second)
+	select {
+	case <-returned:
+	case <-timeout:
+		t.Fatal("Weixin long polling blocked HTTP startup")
+	}
+	for i := 0; i < 2; i++ {
+		select {
+		case path := <-polling:
+			if path != "/ilink/bot/getupdates" {
+				t.Fatal(path)
+			}
+		case <-timeout:
+			t.Fatal("not all active bindings started polling")
+		}
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
 	}
 }

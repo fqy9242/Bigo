@@ -94,7 +94,9 @@ func (s *WeixinBotService) resume() {
 		return
 	}
 	for _, row := range rows {
-		s.run(row.ID)
+		// run long-polls until unbound. Never block HTTP startup or later
+		// users on the first active binding. run guards duplicate workers.
+		go s.run(row.ID)
 	}
 }
 
