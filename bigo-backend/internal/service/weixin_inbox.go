@@ -193,10 +193,7 @@ func (s *WeixinBotService) drain(ctx context.Context, b model.WeixinBinding, tok
 		work, cancel := context.WithTimeout(ctx, 10*time.Minute)
 		err = s.handle(work, b, token, m)
 		cancel()
-		state, reason := "done", ""
-		if err != nil {
-			state, reason = "failed", "回执发送未确认，请先核对错题本"
-		}
+		state, reason := botState(event.ID, err)
 		repository.DB.Model(&model.StudyBotEvent{}).Where("id = ?", event.ID).Update("state", state)
 		repository.DB.Model(&b).Updates(map[string]any{"last_error": reason, "last_message_at": time.Now()})
 		if errors.Is(err, errWXExpired) {
@@ -226,6 +223,8 @@ func (s *WeixinBotService) handle(ctx context.Context, b model.WeixinBinding, to
 	// Picture alone is a complete command. A caption can never switch books.
 	if len(images) == 0 && cmd != "记错题" {
 		switch cmd {
+		case "补识别":
+			return botRetryOCR(ctx, b.UserID, arg, reply)
 		case "错题本", "当前", "列表", "切换", "切换错题本":
 			return botBookCommand(b.UserID, cmd, arg, reply)
 		case "今日", "早报":
@@ -238,7 +237,7 @@ func (s *WeixinBotService) handle(ctx context.Context, b model.WeixinBinding, to
 		return reply("直接发一张题图即可记录，不用打字。\n「错题本」查看当前本；「切换 高数」更换默认本。")
 	}
 	if len(images) > 6 {
-		return reply("一次最多 6 张，请分开发送。")
+		return botFailure(reply, "一次最多 6 张，请分开发送。")
 	}
 	if cmd == "记错题" {
 		message = arg
@@ -248,13 +247,13 @@ func (s *WeixinBotService) handle(ctx context.Context, b model.WeixinBinding, to
 	}
 	book, err := DefaultWrongBookService.ensureDefaultImportBook(b.UserID)
 	if err != nil {
-		return reply("读取默认导入本失败，请在 Bigo 错题本检查。")
+		return botFailure(reply, "读取默认导入本失败，请在 Bigo 错题本检查。")
 	}
 	var parts []aiImportFilePart
 	for i, img := range images {
 		part, err := s.client.image(ctx, img, i)
 		if err != nil {
-			return reply(err.Error())
+			return botFailure(reply, err.Error())
 		}
 		parts = append(parts, part)
 	}

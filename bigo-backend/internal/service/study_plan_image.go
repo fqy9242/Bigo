@@ -51,6 +51,11 @@ func (s *StudyPlanService) Image(ctx context.Context, userID, planID int64, node
 	if raw == "" {
 		return nil, "", errors.New("该主题没有图片")
 	}
+	return readOwnedStudyImage(ctx, userID, raw)
+}
+
+// Only read files stored under the signed-in user's configured image prefix.
+func readOwnedStudyImage(ctx context.Context, userID int64, raw string) ([]byte, string, error) {
 	target, err := studyImageExportURL(raw, userID)
 	if err != nil {
 		return nil, "", err

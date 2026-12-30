@@ -162,11 +162,7 @@ func (s *QQBotService) processNext(q *qqClient) (bool, error) {
 	if err == nil && json.Unmarshal([]byte(raw), &msg) == nil && time.Since(e.CreatedAt) < time.Hour && s.active() == q {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 		defer cancel()
-		if err := s.handleMessage(ctx, q, e.BindingID, msg); err == nil {
-			state = "done"
-		} else {
-			log.Printf("QQ event %d reply failed", e.ID)
-		}
+		state, _ = botState(e.ID, s.handleMessage(ctx, q, e.BindingID, msg))
 	}
 	return true, repository.DB.Model(&model.StudyBotEvent{}).Where("id = ?", e.ID).Update("state", state).Error
 }
@@ -233,11 +229,11 @@ func (s *QQBotService) handleMessage(ctx context.Context, q *qqClient, bindingID
 		}
 		book, err := DefaultWrongBookService.ensureDefaultImportBook(uid)
 		if err != nil {
-			return reply("未找到默认导入本，请到错题本页面检查设置。")
+			return botFailure(reply, "未找到默认导入本，请到错题本页面检查设置。")
 		}
 		parts, err := q.images(ctx, msg.Attachments)
 		if err != nil {
-			return reply(err.Error())
+			return botFailure(reply, err.Error())
 		}
 		if s.active() != q {
 			return nil
@@ -250,6 +246,8 @@ func (s *QQBotService) handleMessage(ctx context.Context, q *qqClient, bindingID
 		return botRecord(ctx, uid, *book, arg, parts, reply)
 	}
 	switch cmd {
+	case "补识别":
+		return botRetryOCR(ctx, uid, arg, reply)
 	case "错题本", "列表", "当前", "切换", "切换错题本":
 		return botBookCommand(uid, cmd, arg, reply)
 	case "今日", "早报", "今日复习":
@@ -272,9 +270,18 @@ func (s *QQBotService) handleMessage(ctx context.Context, q *qqClient, bindingID
 }
 
 func botRecord(ctx context.Context, uid int64, book model.WrongBook, arg string, parts []aiImportFilePart, reply func(string) error) error {
-	result, err := DefaultWrongBookService.importWrongBookParts(ctx, uid, book, arg, parts, nil)
+	result, err := DefaultWrongBookService.importWrongBookParts(ctx, uid, book, arg, parts, nil, true)
 	if err != nil {
-		return reply("录入未确认，请先在「" + book.Name + "」核对。可检查题图、AI 与存储配置后再试。")
+		return botImportFailure(err, book.Name, reply)
+	}
+	if strings.HasPrefix(result.Reply, pendingReply) && len(result.CreatedItems) > 0 {
+		text := "「" + book.Name + "」" + result.Reply
+		if next := result.CreatedItems[0].NextReviewAt; next != "" {
+			text += "\n下次复习：" + next
+		} else {
+			text += "\n此本未开启定期复习"
+		}
+		return &botOutcome{"photo_saved", strings.SplitN(result.Reply, "\n", 2)[0], reply(text)}
 	}
 	line := strings.SplitN(result.Reply, "\n", 2)[0]
 	if len(result.CreatedItems) > 0 {

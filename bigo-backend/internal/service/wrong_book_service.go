@@ -1063,10 +1063,10 @@ func (s *WrongBookService) AIAdd(
 	if message == "" && len(imageParts) == 0 {
 		return nil, errors.New("没有可识别的题图")
 	}
-	return s.importWrongBookParts(ctx, userID, *book, message, imageParts, warnings)
+	return s.importWrongBookParts(ctx, userID, *book, message, imageParts, warnings, false)
 }
 
-func (s *WrongBookService) importWrongBookParts(ctx context.Context, userID int64, ownedBook model.WrongBook, message string, imageParts []aiImportFilePart, warnings []string) (*dto.WrongBookAIAddVO, error) {
+func (s *WrongBookService) importWrongBookParts(ctx context.Context, userID int64, ownedBook model.WrongBook, message string, imageParts []aiImportFilePart, warnings []string, allowPhotoFallback bool) (*dto.WrongBookAIAddVO, error) {
 	book := &ownedBook
 	bookID := book.ID
 	if userID <= 0 || userID != book.UserID || bookID <= 0 {
@@ -1080,27 +1080,62 @@ func (s *WrongBookService) importWrongBookParts(ctx context.Context, userID int6
 	for left, right := 0, len(history)-1; left < right; left, right = left+1, right-1 {
 		history[left], history[right] = history[right], history[left]
 	}
-	questions, err := DefaultAiService.ParseWrongBookQuestions(ctx, message, imageParts, history)
-	if err != nil {
-		return nil, err
+	// Reserve time for storage and the receipt if OCR is unavailable. Only
+	// the bot explicitly opts in; a failed Web API import remains an error.
+	ocrCtx := ctx
+	if allowPhotoFallback && len(imageParts) > 0 {
+		var cancel context.CancelFunc
+		ocrCtx, cancel = context.WithTimeout(ctx, 4*time.Minute)
+		defer cancel()
+	}
+	questions, ocrErr := DefaultAiService.ParseWrongBookQuestions(ocrCtx, message, imageParts, history)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	photoOnly := ocrErr != nil
+	if ocrErr != nil {
+		if !allowPhotoFallback || len(imageParts) == 0 {
+			return nil, &wrongImportError{stage: "ocr", cause: ocrErr}
+		}
+		questions = nil
 	}
 
+	preparedImageURLs := make(map[string][]string, len(questions))
 	imageURLs := make([]string, 0, len(imageParts))
 	for _, part := range imageParts {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		var key string
+		if photoOnly {
+			question := pendingPhotoDraft(part.Data)
+			key = wrongBookAIQuestionKey(question)
+			if _, duplicate := preparedImageURLs[key]; duplicate {
+				continue
+			}
+			questions = append(questions, question)
+		}
 		uploaded, err := DefaultStorageService.UploadImageData(userID, part.Name, part.MIME, part.Data)
 		if err != nil {
-			return nil, fmt.Errorf("题图保存失败: %w", err)
+			return nil, &wrongImportError{stage: "storage", cause: fmt.Errorf("题图保存失败: %w", err)}
 		}
 		imageURLs = append(imageURLs, uploaded.URL)
+		if photoOnly {
+			preparedImageURLs[key] = []string{uploaded.URL}
+		}
 	}
 	imageJSON := marshalStringSlice(imageURLs)
 	userContent := message
 	if userContent == "" {
 		userContent = fmt.Sprintf("上传了 %d 张题图，请帮我记录错题。", len(imageURLs))
 	}
-	preparedImageURLs := make(map[string][]string, len(questions))
 	imageWarnings := make([]string, 0)
 	for _, question := range questions {
+		if photoOnly {
+			// Keep the exact original. A single photo can contain multiple
+			// questions, so never guess crop regions, answers or question count.
+			break
+		}
 		var urls []string
 		if aiQuestionUsesOriginalImage(question, len(imageParts)) {
 			var questionWarnings []string
@@ -1131,6 +1166,9 @@ func (s *WrongBookService) importWrongBookParts(ctx context.Context, userID int6
 			replyWarnings = append(replyWarnings, fmt.Sprintf("已合并 %d 条重复识别结果", plan.MergedCount))
 		}
 		reply = buildWrongBookAIReply(plan.NewQuestions, len(plan.RefreshItems), replyWarnings)
+		if photoOnly {
+			reply = fmt.Sprintf("%s（%d 张）。%s", pendingReply, len(questions), botOCRReason(ocrErr))
+		}
 
 		userMessage := model.WrongBookAIMessage{WrongBookID: bookID, UserID: userID, RoleType: "user", Content: userContent, ImageURLsJSON: imageJSON}
 		if err := tx.Create(&userMessage).Error; err != nil {
@@ -1145,30 +1183,39 @@ func (s *WrongBookService) importWrongBookParts(ctx context.Context, userID int6
 			affected = append(affected, plan.RefreshItems[index])
 		}
 		for _, question := range plan.NewQuestions {
-			useOriginalImage, questionImageURLs := wrongBookStoredQuestionImages(
-				question,
-				len(imageParts),
-				preparedImageURLs,
-				imageURLs,
-			)
+			useOriginalImage, questionImageURLs := true, preparedImageURLs[wrongBookAIQuestionKey(question)]
+			if !photoOnly {
+				useOriginalImage, questionImageURLs = wrongBookStoredQuestionImages(question, len(imageParts), preparedImageURLs, imageURLs)
+			}
 			item := model.WrongBookItem{
-				WrongBookID:      bookID,
-				UserID:           userID,
-				SourceType:       wrongBookSourceAI,
-				QuestionTitle:    strings.TrimSpace(question.Title),
-				QuestionType:     normalizeQuestionType(question.Type),
-				QuestionChapter:  strings.TrimSpace(question.Chapter),
-				OptionsJSON:      marshalStringSlice(cleanOptionList(question.Options)),
-				Answer:           strings.TrimSpace(question.Answer),
-				Analysis:         strings.TrimSpace(question.Analysis),
-				ImageURLsJSON:    marshalStringSlice(questionImageURLs),
-				UseOriginalImage: &useOriginalImage,
-				NextReviewAt:     firstWrongBookReviewAt(*book, now),
+				WrongBookID:       bookID,
+				UserID:            userID,
+				SourceType:        wrongBookSourceAI,
+				QuestionTitle:     strings.TrimSpace(question.Title),
+				QuestionType:      normalizeQuestionType(question.Type),
+				QuestionChapter:   strings.TrimSpace(question.Chapter),
+				OptionsJSON:       marshalStringSlice(cleanOptionList(question.Options)),
+				Answer:            strings.TrimSpace(question.Answer),
+				Analysis:          strings.TrimSpace(question.Analysis),
+				ImageURLsJSON:     marshalStringSlice(questionImageURLs),
+				UseOriginalImage:  &useOriginalImage,
+				ImageChoiceManual: photoOnly,
+				NextReviewAt:      firstWrongBookReviewAt(*book, now),
 			}
 			if err := tx.Create(&item).Error; err != nil {
 				return err
 			}
 			affected = append(affected, item)
+		}
+		if photoOnly {
+			if len(affected) == 0 {
+				return errors.New("未保存题图")
+			}
+			ids := make([]string, 0, len(affected))
+			for _, item := range affected {
+				ids = append(ids, fmt.Sprintf("#%d", item.ID))
+			}
+			reply += "\n编号：" + strings.Join(ids, "、") + "。恢复后发「补识别 " + ids[0] + "」，无需重发图片。"
 		}
 		assistantMessage := model.WrongBookAIMessage{WrongBookID: bookID, UserID: userID, RoleType: "assistant", Content: reply}
 		return tx.Create(&assistantMessage).Error
