@@ -723,7 +723,13 @@
       clearingItems.value = false
     }
   }
-  defineExpose({ clearAll: () => clearItems('all'), clearingItems, booksLoading })
+  async function refresh() {
+    if (booksLoading.value) return
+    const previous = selectedBookId.value
+    await loadBooks()
+    if (previous === selectedBookId.value) await loadItems()
+  }
+  defineExpose({ clearAll: () => clearItems('all'), clearingItems, booksLoading, refresh })
   async function removeItem(item: Api.Bigo.WrongBookItem): Promise<void> {
     if (!selectedBookId.value) return
     await ElMessageBox.confirm('确定从当前错题本移除这道题吗？', '移除题目', { type: 'warning' })
@@ -935,6 +941,11 @@
   }
   watch([selectedBookId, includeMastered, reviewScope, questionTypeFilter], () => void loadItems())
   onMounted(() => void loadBooks())
+  let activatedOnce = false
+  onActivated(() => {
+    if (activatedOnce) void refresh()
+    activatedOnce = true
+  })
 </script>
 
 <style lang="scss" scoped>

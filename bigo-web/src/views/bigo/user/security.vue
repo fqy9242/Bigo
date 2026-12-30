@@ -1,6 +1,8 @@
 <template>
   <main v-loading="loading" class="security-page">
-    <header><h1>账号与安全</h1><p>管理找回邮箱和登录密码。</p></header>
+    <header><h1>账号与安全</h1></header>
+    <WeixinBinding :key="'wx-' + userStore.info.userId" />
+    <QQBotBinding :key="'qq-' + userStore.info.userId" />
     <ElCard shadow="never">
       <template #header>找回邮箱</template>
       <p>账号：{{ security.account }}</p
@@ -82,6 +84,8 @@
   } from '@/api/auth'
   import { newPasswordError, validRecoveryCode } from '@/utils/bigo/account-recovery'
   import { useUserStore } from '@/store/modules/user'
+  import WeixinBinding from './components/WeixinBinding.vue'
+  import QQBotBinding from './components/QQBotBinding.vue'
   defineOptions({ name: 'UserSecurity' })
   const userStore = useUserStore(),
     security = ref({ account: '', recoveryEmail: '' })
@@ -169,6 +173,7 @@
 <style scoped>
   .security-page {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 18px;
     width: min(840px, 100%);
     margin: 0 auto;

@@ -77,6 +77,16 @@ export const bigoAdminRoutes: AppRouteRecord = {
       }
     },
     {
+      path: 'qq-bot',
+      name: 'AdminQQBot',
+      component: '/bigo/admin/qq-bot',
+      meta: {
+        title: 'QQ 机器人',
+        icon: 'ri:qq-line',
+        roles: ['R_ADMIN', 'R_SUPER']
+      }
+    },
+    {
       path: 'email-settings',
       name: 'AdminEmailSettings',
       component: '/bigo/admin/email-settings',

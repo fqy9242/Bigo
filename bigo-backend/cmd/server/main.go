@@ -53,6 +53,8 @@ func main() {
 	}
 	service.DefaultPaperGradeTaskService.Start()
 	service.InitReminderService(cfg.Email)
+	service.DefaultQQBot.Start(cfg.Email.EncryptionKey)
+	service.DefaultWeixinBot.Start(cfg.Email.EncryptionKey)
 	service.DefaultReminderService.Start()
 	service.DefaultTodoService.StartReminderWorker()
 	service.DefaultDataBackupService.Start()
@@ -68,12 +70,16 @@ func main() {
 		// 注册认证路由 (开放)
 		authHandler := handler.NewAuthHandler()
 		authHandler.RegisterRoutes(apiV1)
+		qqBot := handler.NewQQBotHandler()
+		qqBot.RegisterWebhook(apiV1)
 
 		// 需要 Token 认证的路由组
 		protectedV1 := apiV1.Group("")
 		protectedV1.Use(middleware.JWTAuthMiddleware())
 		{
 			protectedV1.GET("/auth/me", authHandler.Me)
+			qqBot.RegisterRoutes(protectedV1)
+			handler.RegisterWeixinBotRoutes(protectedV1)
 
 			// 注册用户路由
 			userHandler := handler.NewUserHandler()

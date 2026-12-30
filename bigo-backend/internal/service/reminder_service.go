@@ -72,7 +72,7 @@ func (s *ReminderService) Start() {
 		log.Println("Wrong-book email reminders disabled: SMTP is not configured.")
 	}
 	go func() {
-		nextRun := initialReminderWorkerRun(time.Now())
+		nextRun := initialReminderWorkerRun(time.Now().In(userStudyLocation))
 		for {
 			delay := time.Until(nextRun)
 			if delay < 0 {
@@ -80,16 +80,11 @@ func (s *ReminderService) Start() {
 			}
 			timer := time.NewTimer(delay)
 			<-timer.C
-			var runErr error
-			if !s.currentConfig().Enabled() {
-				nextRun = nextReminderWorkerRun(time.Now(), false)
-				continue
-			}
-			runErr = s.SendDueReminders()
+			runErr := s.SendDueReminders()
 			if runErr != nil {
-				log.Printf("wrong-book reminder scan failed and will retry at %s: %v", nextReminderWorkerRun(time.Now(), true).Format(time.RFC3339), runErr)
+				log.Printf("wrong-book reminder scan failed: %v", runErr)
 			}
-			nextRun = nextReminderWorkerRun(time.Now(), runErr != nil)
+			nextRun = nextReminderWorkerRun(time.Now().In(userStudyLocation), runErr != nil)
 		}
 	}()
 }
@@ -121,33 +116,63 @@ func (s *ReminderService) SendTestAddress(recipient string) error {
 }
 
 func (s *ReminderService) SendDueReminders() error {
-	if s == nil || !s.currentConfig().Enabled() {
-		return errors.New("邮件服务尚未配置")
-	}
 	s.sendMu.Lock()
 	defer s.sendMu.Unlock()
-	now := time.Now()
+	now := time.Now().In(userStudyLocation)
+	// Email and QQ have independent subscriptions, receipts and retry state.
+	return s.sendMorning(now, DefaultQQBot)
+}
+
+func (s *ReminderService) sendMorning(now time.Time, bot *QQBotService) error {
+	mailEnabled := s.currentConfig().Enabled()
+	q := bot.active()
+	var deliveryErrors []error
+	bindings := make(map[int64]model.QQBotBinding)
+	var userIDs []int64
+	if q != nil {
+		var rows []model.QQBotBinding
+		err := repository.DB.Table("qq_bot_binding AS b").Select("b.*").
+			Joins("JOIN user_account AS u ON u.id = b.user_id AND u.deleted_at IS NULL").
+			Where("b.app_id = ? AND b.open_id IS NOT NULL AND b.bound_at <= ? AND (b.daily_pdf OR b.daily_digest)", q.app, morningCutoff(now)).Find(&rows).Error
+		if err != nil {
+			deliveryErrors = append(deliveryErrors, errQQStorage)
+		} else {
+			for _, b := range rows {
+				if b.DailyDigest {
+					deliveryErrors = append(deliveryErrors, bot.deliverDigest(q, b, now))
+				}
+				if b.DailyPDF {
+					bindings[b.UserID] = b
+					userIDs = append(userIDs, b.UserID)
+				}
+			}
+		}
+	}
+	if !mailEnabled && len(userIDs) == 0 {
+		return errors.Join(deliveryErrors...)
+	}
 	dueDayEnd := reminderDueDayEnd(now)
 	var items []model.WrongBookItem
 	if err := repository.DB.
 		Joins("JOIN wrong_book ON wrong_book.id = wrong_book_item.wrong_book_id AND wrong_book.deleted_at IS NULL").
-		Where("wrong_book.reminder_enabled = ? AND wrong_book.email_enabled = ?", true, true).
-		Where("wrong_book.reminder_email <> ''").
+		Where("wrong_book.reminder_enabled = ?", true).
+		Where("((? AND wrong_book.email_enabled = ? AND wrong_book.reminder_email <> '') OR wrong_book.user_id IN ?)", mailEnabled, true, userIDs).
 		Where("wrong_book_item.mastered = ? AND wrong_book_item.next_review_at IS NOT NULL AND wrong_book_item.next_review_at < ?", false, dueDayEnd).
-		Order("wrong_book_item.wrong_book_id asc, wrong_book_item.next_review_at asc").
+		Order("wrong_book_item.wrong_book_id asc, wrong_book_item.next_review_at asc, wrong_book_item.id asc").
 		Find(&items).Error; err != nil {
 		return err
 	}
 
 	groups := make(map[int64]*dueReminderGroup)
 	for _, item := range items {
-		if reminderWasSentToday(item, now) {
-			continue
-		}
 		group := groups[item.WrongBookID]
 		if group == nil {
 			var book model.WrongBook
 			if err := repository.DB.First(&book, item.WrongBookID).Error; err != nil {
+				deliveryErrors = append(deliveryErrors, err)
+				continue
+			}
+			if !book.ReminderEnabled {
 				continue
 			}
 			group = &dueReminderGroup{Book: book}
@@ -165,10 +190,36 @@ func (s *ReminderService) SendDueReminders() error {
 		bookIDs = append(bookIDs, bookID)
 	}
 	sort.Slice(bookIDs, func(i, j int) bool { return bookIDs[i] < bookIDs[j] })
-	var deliveryErrors []error
 	for _, bookID := range bookIDs {
 		group := groups[bookID]
-		if err := s.sendGroup(*group); err != nil {
+		mail := mailEnabled && group.Book.EmailEnabled && group.Book.ReminderEmail != "" && groupNeedsMail(group.Items, now)
+		binding, push := bindings[group.Book.UserID]
+		var job *model.QQBotDelivery
+		if push {
+			var err error
+			job, err = claimQQDelivery(binding.ID, bookID, now)
+			if err != nil {
+				deliveryErrors = append(deliveryErrors, err)
+			}
+		}
+		if !mail && job == nil {
+			continue
+		}
+		pdf, code, err := dailyReviewPaper(group.Book, group.Items, now)
+		if err != nil {
+			if job != nil {
+				deliveryErrors = append(deliveryErrors, finishQQDelivery(job, errors.New("生成复习卷失败")))
+			}
+			deliveryErrors = append(deliveryErrors, fmt.Errorf("复习卷 %d 生成失败: %w", bookID, err))
+			continue
+		}
+		if job != nil {
+			deliveryErrors = append(deliveryErrors, bot.deliverPDF(q, binding, job, group.Book, code, pdf))
+		}
+		if !mail {
+			continue
+		}
+		if err := s.sendGroup(*group, pdf, code); err != nil {
 			log.Printf("wrong-book reminder email failed for book %d: %v", bookID, err)
 			deliveryErrors = append(deliveryErrors, fmt.Errorf("错题本 %d: %w", bookID, err))
 			continue
@@ -255,7 +306,16 @@ func (s *ReminderService) SendTest(userID, bookID int64) error {
 	)
 }
 
-func (s *ReminderService) sendGroup(group dueReminderGroup) error {
+func groupNeedsMail(items []model.WrongBookItem, now time.Time) bool {
+	for _, item := range items {
+		if !reminderWasSentToday(item, now) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *ReminderService) sendGroup(group dueReminderGroup, pdfData []byte, paperCode string) error {
 	questionCount := len(wrongBookPaperQuestions(group.Items))
 	lines := []string{
 		fmt.Sprintf("你的错题本“%s”有 %d 道题已到复习时间。", group.Book.Name, questionCount),
@@ -269,15 +329,6 @@ func (s *ReminderService) sendGroup(group dueReminderGroup) error {
 	}
 	if len(group.ItemIDs) > len(group.Questions) {
 		lines = append(lines, fmt.Sprintf("……另有 %d 道题", len(group.ItemIDs)-len(group.Questions)))
-	}
-	pdfData, paperCode, paperID, err := DefaultWrongBookService.createReviewPaper(
-		group.Book.UserID,
-		group.Book,
-		group.Items,
-		false,
-	)
-	if err != nil {
-		return fmt.Errorf("生成当日复习 PDF 失败: %w", err)
 	}
 	lines = append(
 		lines,
@@ -303,10 +354,7 @@ func (s *ReminderService) sendGroup(group dueReminderGroup) error {
 		log.Printf("wrong-book reminder email delivered for book %d: paper=%s questions=%d attachment_bytes=%d", group.Book.ID, paperCode, questionCount, len(pdfData))
 		return nil
 	}
-	cleanupErr := DefaultWrongBookService.DeletePaper(group.Book.UserID, group.Book.ID, paperID)
-	if cleanupErr != nil {
-		return errors.Join(mailErr, fmt.Errorf("清理未发送试卷 %s 失败: %w", paperCode, cleanupErr))
-	}
+	// The exam may already have arrived in QQ. Keep the same code on retries.
 	return mailErr
 }
 

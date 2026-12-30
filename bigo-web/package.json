@@ -7,6 +7,7 @@
     "pnpm": ">=8.8.0"
   },
   "scripts": {
+    "test:bigo:qq-bot": "tsx scripts/bigo-qq-bot.test.ts",
     "test:bigo:memory-cards": "tsx scripts/bigo-memory-cards.test.ts",
     "test:bigo:no-demo-notices": "tsx scripts/bigo-no-demo-notifications.test.ts",
     "test:bigo:home-hero": "tsx scripts/bigo-home-hero.test.ts",

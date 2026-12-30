@@ -1063,7 +1063,15 @@ func (s *WrongBookService) AIAdd(
 	if message == "" && len(imageParts) == 0 {
 		return nil, errors.New("没有可识别的题图")
 	}
+	return s.importWrongBookParts(ctx, userID, *book, message, imageParts, warnings)
+}
 
+func (s *WrongBookService) importWrongBookParts(ctx context.Context, userID int64, ownedBook model.WrongBook, message string, imageParts []aiImportFilePart, warnings []string) (*dto.WrongBookAIAddVO, error) {
+	book := &ownedBook
+	bookID := book.ID
+	if userID <= 0 || userID != book.UserID || bookID <= 0 {
+		return nil, errors.New("错题本不存在或无权限")
+	}
 	var history []model.WrongBookAIMessage
 	if err := repository.DB.Where("wrong_book_id = ? AND user_id = ?", bookID, userID).
 		Order("id desc").Limit(wrongBookAIHistoryLimit).Find(&history).Error; err != nil {
@@ -1104,7 +1112,14 @@ func (s *WrongBookService) AIAdd(
 
 	affected := make([]model.WrongBookItem, 0, len(questions))
 	reply := ""
-	if err := repository.DB.Transaction(func(tx *gorm.DB) error {
+	if err := repository.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// Serialize simultaneous Web/QQ/Weixin imports for this book. Refresh
+		// its schedule after OCR and do not write into a deleted book.
+		var current model.WrongBook
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND user_id = ?", bookID, userID).First(&current).Error; err != nil {
+			return err
+		}
+		book = &current
 		var existingItems []model.WrongBookItem
 		if err := tx.Unscoped().Where("wrong_book_id = ?", bookID).Find(&existingItems).Error; err != nil {
 			return err

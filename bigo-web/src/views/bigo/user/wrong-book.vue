@@ -8,6 +8,9 @@
         </div>
       </div>
       <div class="hero-actions">
+        <ElButton type="primary" plain @click="router.push({ name: 'UserSecurity' })">
+          <ElIcon><ChatDotRound /></ElIcon>微信 / QQ 录题
+        </ElButton>
         <ElButton
           type="danger"
           plain
@@ -157,6 +160,7 @@
   import { fetchBankDetail, fetchBankList, fetchExportWrongBookPdf } from '@/api/bigo'
   import { buildPaperDownloadFilename } from '@/utils/bigo/wrong-book'
   import {
+    ChatDotRound,
     CircleCheck,
     Collection,
     DocumentChecked,
@@ -258,7 +262,7 @@
       query: { mode: 'sequential' }
     })
   const goToBanks = () => router.push({ name: 'UserBanks' })
-  const refreshAll = () => loadBanks()
+  const refreshAll = () => Promise.all([loadBanks(), bookManager.value?.refresh()])
   const reloadSelectedBank = () => void loadSelectedBank(selectedBankId.value)
 
   const exportWrongBook = async () => {
@@ -320,6 +324,7 @@
   }
   .hero-actions {
     display: flex;
+    flex-wrap: wrap;
     gap: 8px;
     align-items: center;
   }
